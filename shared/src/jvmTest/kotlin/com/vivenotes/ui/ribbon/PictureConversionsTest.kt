@@ -1,5 +1,6 @@
-package com.vivenotes.ui.ribbon.document
+package com.vivenotes.ui.ribbon
 
+import androidx.compose.ui.geometry.Offset
 import com.vivenotes.ai.AiModelInstallState
 import com.vivenotes.ai.AiModels
 import com.vivenotes.ai.AiModelsState
@@ -49,10 +50,12 @@ class PictureConversionsTest {
     private val pictures = Pictures()
     private val models = Models()
     private var reads = 0
+    private var readBytes: ByteArray? = null
     private var reading: suspend ((PictureReadingProgress) -> Unit) -> PictureDocument = { document(paragraph("Notes")) }
     private val reader = object : PictureReader {
         override suspend fun read(bytes: ByteArray, onProgress: (PictureReadingProgress) -> Unit): PictureDocument {
             reads++
+            readBytes = bytes
             return reading(onProgress)
         }
     }
@@ -226,7 +229,7 @@ class PictureConversionsTest {
 
         conversions.convert(picture)
 
-        assertSame(picture, conversions.asking)
+        assertSame(picture, (conversions.asking as ConversionSource.PagePicture).picture)
         assertNull(conversions.running.value)
         conversions.answer(null)
         advanceUntilIdle()
@@ -310,11 +313,150 @@ class PictureConversionsTest {
         assertEquals(0, models.downloads)
     }
 
+    /** An image file as Import ▸ Text from image hands it over: the file's bytes, nothing stored. */
+    private val photo = byteArrayOf(9, 8, 7, 6)
+
+    @Test
+    fun anImageFilesTextLandsUnderThePagesContentWhereAnImportWouldAndOneUndoTakesItAway() = runTest {
+        placement.visibleOrigin = { Offset(30f, 60f) }
+        reading = { document(paragraph("Board"), PictureElement.Formula("e^{i\\pi}", PixelBox(0f, 0f, 10f, 10f))) }
+        val conversions = conversions()
+        canvasAnswers(height = 50f, contentBottom = 440f)
+
+        conversions.convertImage(photo)
+        assertNull(conversions.running.value!!.pictureId)
+        advanceUntilIdle()
+
+        assertSame(photo, readBytes)
+        assertEquals(0, pictures.imports)
+        val added = outlines - picture
+        val text = added.filterIsInstance<Outline.Text>().single()
+        assertEquals(listOf("Board"), text.blocks.map { it.text })
+        assertEquals(30f + IMPORT_MARGIN, text.x)
+        assertEquals(440f + IMPORT_MARGIN, text.y)
+        assertEquals("e^{i\\pi}", added.filterIsInstance<Outline.Equation>().single().latex)
+        assertEquals(CanvasScrollTarget(state.selectedPageId!!, text.y), placement.scrollTarget)
+        assertNull(conversions.running.value)
+        assertNull(conversions.message)
+
+        state = state.undoStructure()
+
+        assertEquals(listOf<Outline>(picture), outlines)
+    }
+
+    @Test
+    fun anImageFilesTextOnAnEmptyPageStartsWhereTheUserIsLooking() = runTest {
+        state = pageWith(emptyList())
+        placement.visibleOrigin = { Offset(30f, 600f) }
+        val conversions = conversions()
+        canvasAnswers(height = 50f, contentBottom = 0f)
+
+        conversions.convertImage(photo)
+        advanceUntilIdle()
+
+        val text = outlines.single()
+        assertEquals(30f + IMPORT_MARGIN, text.x)
+        assertEquals(600f + IMPORT_MARGIN, text.y)
+    }
+
+    @Test
+    fun anImageFilesFiguresAreStoredButTheFileIsNot() = runTest {
+        reading = { document(paragraph("Plot"), PictureElement.Figure(PixelBox(0f, 0f, 10f, 10f), byteArrayOf(1, 1))) }
+        val conversions = conversions()
+        canvasAnswers(height = 50f, contentBottom = 440f)
+
+        conversions.convertImage(photo)
+        advanceUntilIdle()
+
+        assertEquals(1, pictures.imports)
+        assertEquals("crop-2", (outlines - picture).filterIsInstance<Outline.Image>().single().attachmentId)
+    }
+
+    @Test
+    fun anImageFileWaitsOnTheLayoutQuestionAndReadsWithoutIt() = runTest {
+        models.layout(AiModelInstallState.NotInstalled)
+        val conversions = conversions()
+
+        conversions.convertImage(photo)
+
+        assertSame(photo, (conversions.asking as ConversionSource.ImageFile).bytes)
+        assertEquals(0, reads)
+        canvasAnswers(height = 50f, contentBottom = 440f)
+        conversions.answer(false)
+        advanceUntilIdle()
+
+        assertSame(photo, readBytes)
+        assertEquals(0, models.downloads)
+        assertEquals(listOf("Notes"), (outlines - picture).filterIsInstance<Outline.Text>().single().blocks.map { it.text })
+    }
+
+    @Test
+    fun anImageFileWhileAPictureIsReadStartsNothing() = runTest {
+        reading = { awaitCancellation() }
+        val conversions = conversions()
+
+        conversions.convert(picture)
+        advanceUntilIdle()
+        conversions.convertImage(photo)
+        advanceUntilIdle()
+
+        assertEquals(1, reads)
+        assertEquals(picture.id, conversions.running.value?.pictureId)
+        conversions.stop()
+    }
+
+    @Test
+    fun anImageFileWhosePageWasLeftWhileItWasReadGetsNothingPlaced() = runTest {
+        val release = CompletableDeferred<Unit>()
+        reading = { release.await(); document(paragraph("late")) }
+        val conversions = conversions()
+
+        conversions.convertImage(photo)
+        advanceUntilIdle()
+        state = state.selectPage(state.selectedSection!!.pages.first { it.id != state.selectedPageId }.id)
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(Strings.the_page_changed_before_the_text_could_be_placed, conversions.message)
+        assertTrue(state.notebooks.flatMap { it.sections }.flatMap { it.pages }.none { page ->
+            page.document.outlines.any { it is Outline.Text && it.blocks.any { block -> block.text == "late" } }
+        })
+    }
+
+    @Test
+    fun anImageFileChosenAfterItsPageWentSaysSoAndReadsNothing() = runTest {
+        state = state.copy(selectedPageId = "")
+        val conversions = conversions()
+
+        conversions.convertImage(photo)
+        advanceUntilIdle()
+
+        assertEquals(Strings.the_page_changed_before_the_text_could_be_placed, conversions.message)
+        assertEquals(0, reads)
+        assertNull(conversions.running.value)
+    }
+
+    @Test
+    fun anImageFileThatIsNotAPictureSaysSo() = runTest {
+        reading = { throw PictureUnreadableException() }
+        val conversions = conversions()
+
+        conversions.convertImage(photo)
+        advanceUntilIdle()
+
+        assertEquals(Strings.this_picture_could_not_be_read, conversions.message)
+        assertEquals(listOf<Outline>(picture), outlines)
+    }
+
     /** Holds the one picture this test reads, and stores figure crops as pictures of 400×200. */
     private class Pictures : PictureLibrary {
         val files = mutableMapOf("sha" to byteArrayOf(1, 2, 3))
+        var imports = 0
         override suspend fun choose(): ImportedPicture? = null
-        override suspend fun import(bytes: ByteArray) = ImportedPicture("crop-${bytes.size}", 400, 200)
+        override suspend fun import(bytes: ByteArray): ImportedPicture {
+            imports++
+            return ImportedPicture("crop-${bytes.size}", 400, 200)
+        }
         override suspend fun bytes(attachmentId: String): ByteArray? = files[attachmentId]
     }
 

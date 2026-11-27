@@ -1,8 +1,9 @@
 package com.vivenotes.picturereading
 
 /**
- * Convert to text's reader: a stored picture's bytes in, what it says out. The desktop reads on its
- * recognition engine; a platform without one passes none, and the command is not offered.
+ * Convert to text's reader: a picture's bytes in — a stored picture's, or an image file's as they are
+ * on disk for Import ▸ Text from image — and what it says out. The desktop reads on its recognition
+ * engine; a platform without one passes none, and neither command is offered.
  */
 interface PictureReader {
     /**

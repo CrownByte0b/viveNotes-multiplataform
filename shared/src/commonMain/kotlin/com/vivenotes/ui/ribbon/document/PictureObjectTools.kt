@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import com.vivenotes.ui.canvas.SelectionColorPicker
 import com.vivenotes.ui.components.TooltipIconButton
 import com.vivenotes.ui.components.WavyLoadingIndicator
+import com.vivenotes.ui.ribbon.PictureConversionTags
 import com.vivenotes.ui.icons.ObjectSymbols
 
 internal object PictureObjectTags {

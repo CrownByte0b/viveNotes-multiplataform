@@ -1300,6 +1300,8 @@
     <!-- File ▸ Import: Android's file_import_notebook and file_import_file. -->
     <string name="import_file_notebook">Notebook</string>
     <string name="import_file_file">File</string>
+    <!-- File ▸ Import ▸ Text from image: an image file's text and formulas read onto the page; also its chooser's title. -->
+    <string name="import_text_from_image">Text from image</string>
     <string name="import_file_title">Import file</string>
     <string name="import_file_insert">Insert</string>
     <!-- %1$d = pages chosen; %2$d = pages in the file, which picks the form -->

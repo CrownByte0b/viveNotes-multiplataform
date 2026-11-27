@@ -1,4 +1,4 @@
-package com.vivenotes.ui.ribbon.document
+package com.vivenotes.ui.ribbon
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column

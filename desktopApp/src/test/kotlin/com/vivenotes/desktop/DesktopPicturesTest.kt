@@ -89,6 +89,47 @@ class DesktopPicturesTest {
         assertTrue(openedOnUiThread, "Swing dialogs belong on the UI thread")
     }
 
+    /**
+     * Import ▸ Text from image: the chosen file's bytes exactly as they are on disk — a 3000-pixel
+     * photo is not shrunk to the store's 2048 — and nothing is stored. The dialog says what it is for.
+     */
+    @Test
+    fun anOriginalIsTheFileUntouchedAndNothingIsStored() = runBlocking {
+        val bytes = Surface.makeRasterN32Premul(3000, 20).use {
+            it.makeImageSnapshot().encodeToData(EncodedImageFormat.JPEG)!!.bytes
+        }
+        val file = File(directory, "board.jpg").apply { writeBytes(bytes) }
+        val titles = mutableListOf<String>()
+        val pictures = DesktopPictures(library.attachments) { title -> titles += title; file }
+
+        assertContentEquals(bytes, pictures.chooseOriginal())
+
+        assertEquals(listOf("Text from image"), titles)
+        assertTrue(File(library.directory, "attachments").listFiles().orEmpty().isEmpty())
+        assertNull(DesktopPictures(library.attachments) { null }.chooseOriginal())
+        assertNull(DesktopPictures(library.attachments) { File(directory, "gone.jpg") }.chooseOriginal())
+        pictures.choose()
+        assertEquals(listOf("Text from image", "Insert picture"), titles)
+    }
+
+    @Test
+    fun theOriginalsDialogAlsoOpensAsItsOwnSwingEvent() = runBlocking {
+        var insideCaller = false
+        var openedInsideCaller: Boolean? = null
+        val pictures = DesktopPictures(library.attachments) {
+            openedInsideCaller = insideCaller
+            null
+        }
+        val done = CompletableDeferred<ByteArray?>()
+        SwingUtilities.invokeLater {
+            insideCaller = true
+            CoroutineScope(Dispatchers.Unconfined).launch { done.complete(pictures.chooseOriginal()) }
+            insideCaller = false
+        }
+        assertNull(withTimeout(10_000) { done.await() })
+        assertEquals(false, openedInsideCaller, "the dialog ran inside the caller's event")
+    }
+
     @Test
     fun theDialogOffersOnlyPicturesSkiaCanRead() {
         listOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "svg").forEach { assertTrue(it in PictureFileExtensions, it) }

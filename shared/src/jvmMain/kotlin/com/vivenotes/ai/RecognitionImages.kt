@@ -64,13 +64,14 @@ internal fun Image.cropped(left: Int, top: Int, width: Int, height: Int): Image 
 
 /**
  * Every pixel as unpremultiplied sRGB ARGB, row by row: what Android's `Bitmap.getPixels` returns,
- * so the preprocessing below reads channels exactly as Android's does.
+ * so the preprocessing below reads channels exactly as Android's does. [left], [top], [width] and
+ * [height] read only that rectangle of the picture.
  */
-internal fun Image.argbPixels(): IntArray {
+internal fun Image.argbPixels(left: Int = 0, top: Int = 0, width: Int = this.width, height: Int = this.height): IntArray {
     val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL, ColorSpace.sRGB)
     Bitmap().use { bitmap ->
         check(bitmap.allocPixels(info)) { Strings.cannot_allocate_a_value_value_raster(width, height) }
-        check(readPixels(bitmap, 0, 0)) { Strings.cannot_read_the_picture_s_pixels }
+        check(readPixels(bitmap, left, top)) { Strings.cannot_read_the_picture_s_pixels }
         val bytes = bitmap.readPixels(info, width * 4, 0, 0) ?: error(Strings.cannot_read_the_picture_s_pixels)
         return IntArray(width * height) { index ->
             val offset = index * 4

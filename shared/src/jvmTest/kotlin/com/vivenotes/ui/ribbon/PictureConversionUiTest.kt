@@ -1,4 +1,4 @@
-package com.vivenotes.ui.ribbon.document
+package com.vivenotes.ui.ribbon
 
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.getValue
@@ -33,6 +33,7 @@ import com.vivenotes.picturereading.PictureReader
 import com.vivenotes.picturereading.PictureReadingProgress
 import com.vivenotes.picturereading.PixelBox
 import com.vivenotes.picturereading.TextPiece
+import com.vivenotes.ui.ribbon.document.PictureObjectTags
 import com.vivenotes.ui.shell.WorkspaceScreen
 import com.vivenotes.ui.shell.WorkspaceTestTags
 import com.vivenotes.ui.theme.ViveNotesTheme

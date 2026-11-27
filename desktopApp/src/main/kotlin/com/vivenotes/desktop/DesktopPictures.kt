@@ -21,7 +21,8 @@ import java.io.File
  * as the Picture menu's other sources, and the attachment store to keep whatever comes from any of
  * them. Reading and re-encoding happen off the UI thread.
  *
- * [chooseFile] shows a modal dialog, which runs an event loop of its own until it closes, so it is
+ * [chooseFile] shows a modal dialog titled with its argument, which runs an event loop of its own
+ * until it closes, so it is
  * started as its own Swing event. A coroutine launched from a click resumes on Compose's frame
  * dispatcher, inside Swing's paint; a modal loop opened there re-entered Compose's rendering and
  * Swing's painting — coroutine machinery errors, "No such child" paint failures, and a hung
@@ -31,13 +32,20 @@ internal class DesktopPictures(
     private val store: AttachmentStore,
     override val online: OnlineImages? = null,
     override val camera: PictureCamera? = null,
-    private val chooseFile: () -> File?,
+    private val chooseFile: (title: String) -> File?,
 ) : PictureLibrary {
 
     override suspend fun choose(): ImportedPicture? {
-        val file = withContext(FlatpakFileDialogs.dispatcher) { chooseFile() } ?: return null
-        val bytes = withContext(Dispatchers.IO) { runCatching { file.readBytes() }.getOrNull() } ?: return null
+        val bytes = chosenBytes(Strings.insert_picture) ?: return null
         return store.import(bytes)
+    }
+
+    /** The chosen file's bytes untouched: Import ▸ Text from image reads them, and nothing is stored. */
+    override suspend fun chooseOriginal(): ByteArray? = chosenBytes(Strings.import_text_from_image)
+
+    private suspend fun chosenBytes(title: String): ByteArray? {
+        val file = withContext(FlatpakFileDialogs.dispatcher) { chooseFile(title) } ?: return null
+        return withContext(Dispatchers.IO) { runCatching { file.readBytes() }.getOrNull() }
     }
 
     override suspend fun import(bytes: ByteArray): ImportedPicture? = store.import(bytes)
@@ -55,9 +63,9 @@ internal class DesktopPictures(
  * Asks for one picture with the system dialog: GTK on Linux, under X11 and under JBR's native
  * Wayland toolkit alike, and the native dialog on Windows. Null when the user cancels.
  */
-internal fun choosePictureFile(owner: Frame?): File? {
-    if (FlatpakFileDialogs.enabled) return FlatpakFileDialogs.choose(Strings.insert_picture, PictureFileExtensions)
-    val dialog = FileDialog(owner, Strings.insert_picture, FileDialog.LOAD)
+internal fun choosePictureFile(owner: Frame?, title: String = Strings.insert_picture): File? {
+    if (FlatpakFileDialogs.enabled) return FlatpakFileDialogs.choose(title, PictureFileExtensions)
+    val dialog = FileDialog(owner, title, FileDialog.LOAD)
     dialog.isMultipleMode = false
     dialog.setFilenameFilter { _, name -> name.substringAfterLast('.', "").lowercase() in PictureFileExtensions }
     // Windows ignores filename filters but reads a pattern list from the file name field.

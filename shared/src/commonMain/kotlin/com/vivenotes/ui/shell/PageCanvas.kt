@@ -240,7 +240,7 @@ internal fun PageCanvas(
     onEquationChange: (com.vivenotes.workspace.PendingDrawEquation) -> Unit = {},
     onImageBackground: (Int?) -> Unit = {},
     /** The picture toolkit's Convert to text; null where nothing reads pictures. */
-    pictureConversion: com.vivenotes.ui.ribbon.document.PictureConversionActions? = null,
+    pictureConversion: com.vivenotes.ui.ribbon.PictureConversionActions? = null,
     onToggleTodo: (outlineId: String, blockId: String) -> Unit,
     /** Applies a text command and gives the keyboard back to the text box. */
     onTextCommand: ((WorkspaceState) -> WorkspaceState) -> Unit,

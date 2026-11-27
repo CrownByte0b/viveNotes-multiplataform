@@ -1,4 +1,4 @@
-package com.vivenotes.ui.ribbon.document
+package com.vivenotes.ui.ribbon
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,24 +40,46 @@ internal sealed interface ConversionStage {
     data object Placing : ConversionStage
 }
 
-/** The conversion under way: which picture, on which page, and how far along. */
-internal data class PictureConversion(val pictureId: String, val pageId: String, val stage: ConversionStage)
+/** What a conversion reads, which also says where what it finds lands. */
+internal sealed interface ConversionSource {
+    /** Convert to text: a picture on the page, read from its stored copy; what it says lands under it. */
+    data class PagePicture(val picture: Outline.Image) : ConversionSource
 
-/** What the canvas's picture toolkit needs of Convert to text: the picture being read, and the two actions. */
+    /**
+     * File ▸ Import ▸ Text from image: an image file's own bytes, at the size it was taken rather
+     * than the one the attachment store would shrink it to, and never stored. What it says lands
+     * under the page's content, as an imported document's pages do.
+     */
+    class ImageFile(val bytes: ByteArray) : ConversionSource
+}
+
+/**
+ * The conversion under way: which picture (none for an image file, which is not on the page), on
+ * which page, and how far along.
+ */
+internal data class PictureConversion(val pictureId: String?, val pageId: String, val stage: ConversionStage)
+
+/**
+ * What the canvas's picture toolkit needs of Convert to text: whether anything is being read, which
+ * picture that is, and the two actions.
+ */
 internal class PictureConversionActions(
+    val running: Boolean,
     val convertingPictureId: String?,
     val convert: (Outline.Image) -> Unit,
     val stop: () -> Unit,
 )
 
 /**
- * Convert to text (PR10, PR11): a picture's text and formulas read and placed under it as editable
- * objects, one at a time. The picture toolkit starts it; the bar over the canvas shows it and stops it.
+ * Convert to text (PR10, PR11) and File ▸ Import ▸ Text from image: a picture's text and formulas
+ * read and placed as editable objects, one conversion at a time. The picture toolkit starts the one,
+ * the File tab's Import menu the other; the bar over the canvas shows either and stops it.
  *
  * Without the layout model it first asks whether to fetch it ([asking]); a conversion that waits on
  * the download shows the download's progress, then reads. What it finds is placed by the road an
- * import takes — measured by the canvas, stacked, inserted as one Undo — under the picture when
- * nothing is below it there, and under everything on the page otherwise, so nothing is covered.
+ * import takes — measured by the canvas, stacked, inserted as one Undo. A page's picture gets it
+ * under the picture when nothing is below it there, and under everything on the page otherwise, so
+ * nothing is covered; an image file's lands where an import would ([importTop]).
  */
 internal class PictureConversions(
     private val reader: PictureReader,
@@ -79,32 +101,40 @@ internal class PictureConversions(
     var message by mutableStateOf<String?>(null)
         private set
 
-    /** The picture waiting on the question of the layout model. */
-    var asking by mutableStateOf<Outline.Image?>(null)
+    /** What is waiting on the question of the layout model. */
+    var asking by mutableStateOf<ConversionSource?>(null)
         private set
 
     private var job: Job? = null
 
     /** The toolkit's Convert to text. A conversion already running is left to finish. */
-    fun convert(picture: Outline.Image) {
-        if (_running.value != null || job?.isActive == true) return
+    fun convert(picture: Outline.Image) = begin(ConversionSource.PagePicture(picture))
+
+    /**
+     * Import ▸ Text from image: [bytes], an image file as it is on disk, read and placed on the open
+     * page. A conversion already running is left to finish.
+     */
+    fun convertImage(bytes: ByteArray) = begin(ConversionSource.ImageFile(bytes))
+
+    private fun begin(source: ConversionSource) {
+        if (_running.value != null || job?.isActive == true || asking != null) return
         when (models?.state?.value?.pictureLayout) {
-            null, AiModelInstallState.Installed -> start(picture, waitForLayout = false)
-            is AiModelInstallState.Downloading, AiModelInstallState.Verifying -> start(picture, waitForLayout = true)
-            AiModelInstallState.NotInstalled, is AiModelInstallState.Failed -> asking = picture
+            null, AiModelInstallState.Installed -> start(source, waitForLayout = false)
+            is AiModelInstallState.Downloading, AiModelInstallState.Verifying -> start(source, waitForLayout = true)
+            AiModelInstallState.NotInstalled, is AiModelInstallState.Failed -> asking = source
         }
     }
 
     /** The question's answer: download first, read without it, or (null) not at all. */
     fun answer(download: Boolean?) {
-        val picture = asking ?: return
+        val source = asking ?: return
         asking = null
         when (download) {
             true -> {
                 models?.downloadPictureLayout()
-                start(picture, waitForLayout = true)
+                start(source, waitForLayout = true)
             }
-            false -> start(picture, waitForLayout = false)
+            false -> start(source, waitForLayout = false)
             null -> log.event("picture") { "conversion declined at the layout question" }
         }
     }
@@ -118,24 +148,35 @@ internal class PictureConversions(
         message = null
     }
 
-    private fun start(picture: Outline.Image, waitForLayout: Boolean) {
-        val pageId = read().selectedPage?.takeIf { it.editable }?.id ?: return
+    private fun start(source: ConversionSource, waitForLayout: Boolean) {
+        // An image file is chosen in a dialog, and the page it was meant for can go while it is open.
+        val pageId = read().selectedPage?.takeIf { it.editable }?.id ?: run {
+            message = Strings.the_page_changed_before_the_text_could_be_placed
+            log.event("picture") { "not started: no editable page" }
+            return
+        }
         message = null
-        _running.value = PictureConversion(picture.id, pageId,
+        _running.value = PictureConversion((source as? ConversionSource.PagePicture)?.picture?.id, pageId,
             if (waitForLayout) ConversionStage.Downloading(0f) else ConversionStage.Reading(PictureReadingProgress.Layout))
-        log.event("picture") { "conversion started" }
+        when (source) {
+            is ConversionSource.PagePicture -> log.event("picture") { "conversion started" }
+            is ConversionSource.ImageFile -> log.event("picture") { "conversion started from an image file of ${source.bytes.size} bytes" }
+        }
         job = scope.launch {
             try {
                 if (waitForLayout && !layoutInstalled()) {
                     message = Strings.layout_model_download_failed
                     return@launch
                 }
-                val bytes = pictures.bytes(picture.attachmentId) ?: throw PictureUnreadableException()
+                val bytes = when (source) {
+                    is ConversionSource.PagePicture -> pictures.bytes(source.picture.attachmentId) ?: throw PictureUnreadableException()
+                    is ConversionSource.ImageFile -> source.bytes
+                }
                 val document = reader.read(bytes) { progress ->
                     _running.update { it?.copy(stage = ConversionStage.Reading(progress)) }
                 }
                 _running.update { it?.copy(stage = ConversionStage.Placing) }
-                place(document, picture.id, pageId)
+                place(document, source, pageId)
             } catch (cancelled: CancellationException) {
                 log.event("picture") { "conversion stopped" }
                 throw cancelled
@@ -176,7 +217,7 @@ internal class PictureConversions(
         return outcome == AiModelInstallState.Installed
     }
 
-    private suspend fun place(document: PictureDocument, pictureId: String, pageId: String) {
+    private suspend fun place(document: PictureDocument, source: ConversionSource, pageId: String) {
         if (document.isEmpty) {
             message = Strings.no_text_or_formulas_were_found_in_this_picture
             log.event("picture") { "nothing found" }
@@ -193,9 +234,11 @@ internal class PictureConversions(
             message = Strings.no_text_or_formulas_were_found_in_this_picture
             return
         }
-        val picture = read().selectedPage?.takeIf { it.id == pageId && it.editable }
-            ?.document?.outlines?.firstOrNull { it.id == pictureId } as? Outline.Image
-        if (picture == null) {
+        val page = read().selectedPage?.takeIf { it.id == pageId && it.editable }
+        val picture = (source as? ConversionSource.PagePicture)?.let { pagePicture ->
+            page?.document?.outlines?.firstOrNull { it.id == pagePicture.picture.id } as? Outline.Image
+        }
+        if (page == null || source is ConversionSource.PagePicture && picture == null) {
             message = Strings.the_page_changed_before_the_text_could_be_placed
             log.event("picture") { "not placed: the page or picture changed" }
             return
@@ -203,13 +246,21 @@ internal class PictureConversions(
         val frames = placement.measure(outlines, MEASURE_TIMEOUT_MS + outlines.size * MEASURE_ALLOWANCE_MS)
             ?: PasteFrames(outlines.associate { it.id to it.documentHeight() })
         val stacked = stackPastedOutlines(outlines, frames.heights)
-        val below = picture.y + picture.height
-        val contentBottom = frames.contentBottom ?: estimatedContentBottom(pageId)
-        // Under the picture when nothing is below it, otherwise under everything: never over anything.
-        val top = if (contentBottom <= below + CONTENT_SLACK) below + PLACEMENT_MARGIN else contentBottom + PLACEMENT_MARGIN
+        val left: Float
+        val top: Float
+        if (picture != null) {
+            val below = picture.y + picture.height
+            val contentBottom = frames.contentBottom ?: estimatedContentBottom(pageId)
+            // Under the picture when nothing is below it, otherwise under everything: never over anything.
+            left = picture.x
+            top = if (contentBottom <= below + CONTENT_SLACK) below + PLACEMENT_MARGIN else contentBottom + PLACEMENT_MARGIN
+        } else {
+            left = importLeft(placement)
+            top = importTop(page, placement, frames.contentBottom)
+        }
         var landed = false
         change { current ->
-            val next = current.insertClipboardOutlines(pageId, stacked, picture.x, top)
+            val next = current.insertClipboardOutlines(pageId, stacked, left, top)
             landed = next !== current
             next
         }

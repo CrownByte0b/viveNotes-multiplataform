@@ -24,6 +24,13 @@ interface PictureLibrary {
     suspend fun choose(): ImportedPicture?
 
     /**
+     * Lets the user choose a picture file and returns its bytes as they are on disk — not stored, not
+     * shrunk — for Import ▸ Text from image, which reads a photo at the size it was taken. Null when
+     * they cancel, the file cannot be read, or the platform has no chooser. Called as [choose] is.
+     */
+    suspend fun chooseOriginal(): ByteArray? = null
+
+    /**
      * Stores a picture already in memory — one downloaded or photographed rather than chosen — as
      * Android's `AttachmentStore.import(bytes)` does. Null when the bytes are not a picture.
      */

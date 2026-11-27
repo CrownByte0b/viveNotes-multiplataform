@@ -87,7 +87,7 @@ internal fun WorkspacePage(
     /** The equation toolkit's Math: the formula in the Math pane. Null where there is no pane. */
     onOpenEquationInMath: ((com.vivenotes.model.Outline.Equation) -> Unit)? = null,
     /** The picture toolkit's Convert to text; null where nothing reads pictures. */
-    pictureConversion: com.vivenotes.ui.ribbon.document.PictureConversionActions? = null,
+    pictureConversion: com.vivenotes.ui.ribbon.PictureConversionActions? = null,
 ) {
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)

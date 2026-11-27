@@ -59,7 +59,7 @@ import com.vivenotes.ui.components.TooltipIconButton
 import com.vivenotes.ui.components.onSecondaryPress
 import com.vivenotes.ui.icons.DocumentSymbols
 import com.vivenotes.ui.icons.ObjectSymbols
-import com.vivenotes.ui.ribbon.document.PictureConversionActions
+import com.vivenotes.ui.ribbon.PictureConversionActions
 import com.vivenotes.ui.ribbon.document.PictureObjectTools
 import com.vivenotes.ui.ribbon.document.PictureToolkitConversion
 import com.vivenotes.ui.ribbon.draw.*
@@ -306,7 +306,7 @@ internal fun CanvasObjectToolkit(
                         }
                         val conversion = if (single == null || pictureConversion == null) null
                             else pictureConversion.convertingPictureId.let { converting ->
-                                if (converting != null && converting != single.id) null
+                                if (pictureConversion.running && converting != single.id) null
                                 else PictureToolkitConversion(converting == single.id,
                                     onConvert = { pictureConversion.convert(single) }, onStop = pictureConversion.stop)
                             }

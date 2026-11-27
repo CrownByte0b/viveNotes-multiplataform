@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.vivenotes.ui.components.ScaledDropdownMenu
 import com.vivenotes.ui.icons.NavigationSymbols
+import com.vivenotes.ui.icons.ObjectSymbols
 import com.vivenotes.ui.icons.ViewSymbols
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,10 +41,11 @@ object FileRibbonTags {
     const val ExportPdf = "file-export-pdf"
     const val ExportNotebook = "file-export-notebook"
 
-    /** The Import button, whose menu holds [ImportNotebook] and [ImportFile]. */
+    /** The Import button, whose menu holds [ImportNotebook], [ImportFile] and [ImportTextFromImage]. */
     const val Import = "file-import"
     const val ImportNotebook = "file-import-notebook"
     const val ImportFile = "file-import-file"
+    const val ImportTextFromImage = "file-import-text-from-image"
     const val TransferDialog = "file-transfer-dialog"
     const val TransferBackdrop = "file-transfer-backdrop"
     const val TransferProgress = "file-transfer-progress"
@@ -72,6 +74,10 @@ internal fun FileRibbon(
     onExportPdf: () -> Unit = {},
     /** Import ▸ File: a document's pages onto the open page. */
     onImportFile: () -> Unit = {},
+    /** Import ▸ Text from image: an image file's text onto the open page; null where nothing can read pictures. */
+    onImportTextFromImage: (() -> Unit)? = null,
+    /** An editable page is open and no picture is being read: an image's text can land. */
+    textFromImageAvailable: Boolean = false,
 ) {
     val accent = ribbonStyle.accent
     val neutral = ribbonStyle.normalText
@@ -103,11 +109,14 @@ internal fun FileRibbon(
             modifier = Modifier.testTag(FileRibbonTags.ExportNotebook),
         ) { TwoToneIcon(exportIcon) }
         ImportButton(
-            enabled = actions != null && !transferRunning,
+            enabled = (actions != null || onImportTextFromImage != null) && !transferRunning,
+            notebookAvailable = actions != null,
             fileAvailable = actions?.fileImporter != null && pageOpen,
             icon = importIcon,
             onImportNotebook = { actions?.importNotebook() },
             onImportFile = onImportFile,
+            onImportTextFromImage = onImportTextFromImage,
+            textFromImageAvailable = textFromImageAvailable,
         )
         RibbonDivider()
         FileCommand(Strings.delete_notebook, deleteIcon, FileRibbonTags.DeleteNotebook,
@@ -116,16 +125,20 @@ internal fun FileRibbon(
 }
 
 /**
- * Bringing something in: a notebook, which is always possible, or a file's pages, which need an open
- * page to land on. Android's `ImportButton`.
+ * Bringing something in: a notebook, which is always possible, or a file's pages or an image's text,
+ * which need an open page to land on. Android's `ImportButton`, with Text from image added: Android
+ * has no reader of pictures.
  */
 @Composable
 private fun ImportButton(
     enabled: Boolean,
+    notebookAvailable: Boolean,
     fileAvailable: Boolean,
     icon: ImageVector,
     onImportNotebook: () -> Unit,
     onImportFile: () -> Unit,
+    onImportTextFromImage: (() -> Unit)?,
+    textFromImageAvailable: Boolean,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
@@ -141,6 +154,7 @@ private fun ImportButton(
             DropdownMenuItem(
                 text = { Text(Strings.import_file_notebook) },
                 leadingIcon = { Icon(NavigationSymbols.Book, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                enabled = notebookAvailable,
                 onClick = {
                     open = false
                     onImportNotebook()
@@ -156,6 +170,16 @@ private fun ImportButton(
                     onImportFile()
                 },
                 modifier = Modifier.testTag(FileRibbonTags.ImportFile),
+            )
+            if (onImportTextFromImage != null) DropdownMenuItem(
+                text = { Text(Strings.import_text_from_image) },
+                leadingIcon = { Icon(ObjectSymbols.ConvertToText, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                enabled = textFromImageAvailable,
+                onClick = {
+                    open = false
+                    onImportTextFromImage()
+                },
+                modifier = Modifier.testTag(FileRibbonTags.ImportTextFromImage),
             )
         }
     }

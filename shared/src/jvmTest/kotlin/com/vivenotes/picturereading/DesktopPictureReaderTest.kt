@@ -154,6 +154,110 @@ class DesktopPictureReaderTest {
         }
     }
 
+    @Test
+    fun `a picture the store could keep is found and read as it is`() {
+        val images = decodeForReading(png(raster(2048, 600) { it.clear(Color.WHITE) }))!!
+        images.use {
+            assertTrue(it.finding === it.pixels)
+            assertEquals(2048 to 600, it.pixels.width to it.pixels.height)
+        }
+    }
+
+    /** Import ▸ Text from image: a photo past the store's size keeps its pixels, and is found on the store's copy. */
+    @Test
+    fun `a larger photo is read at its own size and found on a copy at the store's`() {
+        val photo = raster(4096, 1000) { canvas ->
+            canvas.clear(Color.WHITE)
+            Paint().use { paint ->
+                paint.color = Color.BLACK
+                canvas.drawRect(org.jetbrains.skia.Rect.makeXYWH(4001f, 0f, 1f, 1000f), paint)
+            }
+        }
+        val images = decodeForReading(png(photo))!!
+        images.use {
+            assertEquals(4096 to 1000, it.pixels.width to it.pixels.height)
+            // The store's own rounding: 1000 × 2048 / 4096.
+            assertEquals(2048 to 500, it.finding.width to it.finding.height)
+            val column = it.pixels.argbPixels(4000, 500, 3, 1)
+            assertEquals(listOf(WHITE, BLACK, WHITE), column.toList())
+        }
+    }
+
+    @Test
+    fun `a photo past the pixel budget is shrunk to it before it is read`() {
+        val images = decodeForReading(png(raster(4000, 1000) { it.clear(Color.WHITE) }), maxPixels = 1_000_000)!!
+        images.use {
+            assertEquals(2000 to 500, it.pixels.width to it.pixels.height)
+            assertTrue("within the store's size it is found on itself", it.finding === it.pixels)
+        }
+    }
+
+    /**
+     * Regression: a 4096-pixel photo of 16-pixel print handed to detection whole was fitted to its
+     * 960 pixels in one bilinear pass, which skipped most of the ink: two of its twenty lines were
+     * found, where the store's copy (shrunk to 2048 first, as the store shrinks) gave eighteen. Found
+     * on that copy, it reads.
+     */
+    @Test
+    fun `small print on a large photo is found on the store's copy and read`() = runBlocking {
+        val models = settledStore()
+        val engine = OnnxInkRecognitionEngine(models)
+        try {
+            val document = withTimeout(60_000) { DesktopPictureReader(engine, models).read(smallPrint()) }
+            val read = document.elements.filterIsInstance<PictureElement.Paragraph>()
+                .joinToString(" ") { it.plainText }.lowercase().split(Regex("[^a-z]+")).toMutableList()
+            val words = SMALL_PRINT.flatMap { it.split(' ') }.map { it.trim('.', ',').lowercase() }
+            val found = words.count { read.remove(it) }
+            assertTrue("read $found of ${words.size} words", found >= words.size / 2)
+        } finally {
+            engine.close()
+            models.close()
+        }
+    }
+
+    @Test
+    fun `what is found on the copy comes back in the photo's own pixels`() = runBlocking {
+        val models = settledStore()
+        val engine = OnnxInkRecognitionEngine(models)
+        val images = decodeForReading(smallPrint())!!
+        try {
+            val recognizer = DesktopPictureRecognizer(images.pixels, engine, false, images.finding)
+            assertEquals(4096 to 3072, recognizer.width to recognizer.height)
+
+            val lines = withTimeout(60_000) { recognizer.lines() }
+
+            assertEquals(engine.detectTextLines(images.finding).map { it.scaled(2f, 2f) }, lines)
+            assertTrue("${lines.size} lines", lines.size >= SMALL_PRINT.size / 2)
+            val band = SMALL_PRINT_TOP - SMALL_PRINT_SIZE..SMALL_PRINT_TOP + SMALL_PRINT.size * SMALL_PRINT_SIZE * 1.6f + SMALL_PRINT_SIZE
+            assertTrue("$lines", lines.all { it.top in band && it.bottom in band && it.left >= 250f })
+        } finally {
+            images.close()
+            engine.close()
+            models.close()
+        }
+    }
+
+    /** A 4096×3072 photo of twenty lines in 16-pixel Inter, the app's own font, so it renders alike everywhere. */
+    private fun smallPrint(): ByteArray {
+        val typeface = org.jetbrains.skia.FontMgr.default.makeFromFile("src/commonMain/composeResources/font/inter.ttf")
+        val photo = raster(4096, 3072) { canvas ->
+            canvas.clear(Color.WHITE)
+            Paint().use { paint ->
+                paint.color = Color.BLACK
+                paint.isAntiAlias = true
+                val font = Font(typeface, SMALL_PRINT_SIZE)
+                SMALL_PRINT.forEachIndexed { index, text ->
+                    canvas.drawString(text, 300f, SMALL_PRINT_TOP + index * SMALL_PRINT_SIZE * 1.6f, font, paint)
+                }
+            }
+        }
+        return png(photo)
+    }
+
+    private fun png(image: Image): ByteArray = image.use {
+        it.encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.use { data -> data.bytes }
+    }
+
     /** A printed page: a title at 60 px, then a paragraph of three lines at 34 px. */
     private fun page(): Image {
         val typeface = textTypeface()
@@ -198,4 +302,18 @@ class DesktopPictureReaderTest {
         check(store.state.value.pictureLayout == AiModelInstallState.Installed) { "the development profile's layout model failed verification" }
         return store
     }
+}
+
+private const val WHITE = 0xFFFFFFFF.toInt()
+private const val BLACK = 0xFF000000.toInt()
+
+private const val SMALL_PRINT_SIZE = 16f
+private const val SMALL_PRINT_TOP = 400f
+private val SMALL_PRINT = (1..5).flatMap {
+    listOf(
+        "The classical problem of the calculus of variations is that of finding",
+        "a function on an interval minimizing a functional of the form shown",
+        "below, where the integrand depends on the function and its derivative.",
+        "Euler and Lagrange found the equation every such minimizer satisfies.",
+    )
 }

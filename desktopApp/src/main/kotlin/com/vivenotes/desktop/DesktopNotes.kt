@@ -198,7 +198,7 @@ internal class DesktopNotes(
 
     /** Pictures for a window: its file dialog opens over [owner]. */
     fun pictures(owner: Frame?): PictureLibrary =
-        DesktopPictures(library.attachments, onlineImages, camera) { choosePictureFile(owner) }
+        DesktopPictures(library.attachments, onlineImages, camera) { title -> choosePictureFile(owner, title) }
 
     /** `.vive` export and import for a window: their file dialogs open over [owner]. */
     fun notebookFiles(owner: Frame?): NotebookFiles = DesktopNotebookFiles(

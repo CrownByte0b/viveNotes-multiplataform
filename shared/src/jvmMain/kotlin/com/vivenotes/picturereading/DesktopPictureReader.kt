@@ -5,6 +5,7 @@ import com.vivenotes.ai.OnnxInkRecognitionEngine
 import com.vivenotes.ai.argbPixels
 import com.vivenotes.ai.cropped
 import com.vivenotes.ai.raster
+import com.vivenotes.data.AttachmentStore
 import com.vivenotes.data.decodePictureImage
 import com.vivenotes.diagnostics.DebugLog
 import com.vivenotes.model.ocr.TextDetection
@@ -14,13 +15,21 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
+import org.jetbrains.skia.SamplingMode
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.sqrt
 import kotlin.time.TimeSource
 
 /**
- * Convert to text on the desktop: the stored picture decoded at the size the attachment store keeps
- * (longest side 2048), read through the process's one recognition engine (PR12).
+ * Convert to text on the desktop, read through the process's one recognition engine (PR12): a
+ * page's stored picture (longest side at most 2048), or an image file as it is on disk for Import ▸
+ * Text from image.
+ *
+ * A picture larger than the store keeps is found on a copy at the store's size and read from its own
+ * pixels ([ReadingImages]): layout and line detection see what they see on the stored picture, and
+ * the lines, formulas and figures are cut from the full resolution.
  */
 class DesktopPictureReader(
     private val engine: OnnxInkRecognitionEngine,
@@ -29,11 +38,14 @@ class DesktopPictureReader(
 ) : PictureReader {
     override suspend fun read(bytes: ByteArray, onProgress: (PictureReadingProgress) -> Unit): PictureDocument {
         val started = TimeSource.Monotonic.markNow()
-        val image = withContext(Dispatchers.Default) { decodePictureImage(bytes) } ?: throw PictureUnreadableException()
-        return image.use { picture ->
+        val images = withContext(Dispatchers.Default) { decodeForReading(bytes) } ?: throw PictureUnreadableException()
+        return images.use { picture ->
             val formulas = models.state.value.formulaReady
-            log.event("picture") { "reading ${picture.width}x${picture.height}, formulas=$formulas" }
-            val document = readPicture(DesktopPictureRecognizer(picture, engine, formulas), onProgress)
+            log.event("picture") {
+                val found = if (picture.finding === picture.pixels) "" else ", found on ${picture.finding.width}x${picture.finding.height}"
+                "reading ${picture.pixels.width}x${picture.pixels.height}$found, formulas=$formulas"
+            }
+            val document = readPicture(DesktopPictureRecognizer(picture.pixels, engine, formulas, picture.finding), onProgress)
             log.event("picture") {
                 val counts = document.elements.groupingBy { it::class.simpleName }.eachCount()
                 "read in ${started.elapsedNow().inWholeMilliseconds} ms: $counts"
@@ -43,18 +55,86 @@ class DesktopPictureReader(
     }
 }
 
-/** One decoded picture's recognition, on [engine]. */
+/**
+ * A picture decoded for reading: [pixels], what the lines, formulas and figures are cut from, and
+ * [finding], the copy layout and line detection run on — the same image unless [pixels] is larger
+ * than the attachment store keeps.
+ */
+internal class ReadingImages(val pixels: Image, val finding: Image) : AutoCloseable {
+    override fun close() {
+        if (finding !== pixels) finding.close()
+        pixels.close()
+    }
+}
+
+/**
+ * [bytes] decoded for reading, or null when they are not a picture.
+ *
+ * Up to the store's size it is the picture itself, as before. A larger one — a photo straight off a
+ * camera — is decoded once into a raster, so every line and formula is cut from decoded pixels,
+ * shrunk only past [maxPixels], and found on a copy shrunk the way the store shrinks a picture it
+ * keeps. Detection fits its input to 960 pixels in one bilinear pass; handed a 4096-pixel photo of
+ * 16-pixel print, that pass skipped most of the ink and found two of its twenty lines, where the
+ * store's copy gave eighteen.
+ */
+internal fun decodeForReading(bytes: ByteArray, maxPixels: Long = MAX_READ_PIXELS): ReadingImages? {
+    val decoded = decodePictureImage(bytes) ?: return null
+    if (max(decoded.width, decoded.height) <= AttachmentStore.MAX_DIMENSION) return ReadingImages(decoded, decoded)
+    val pixels = decoded.use { encoded ->
+        val pixelCount = encoded.width.toLong() * encoded.height
+        val scale = if (pixelCount > maxPixels) sqrt(maxPixels.toDouble() / pixelCount).toFloat() else 1f
+        resampled(encoded, scale)
+    }
+    val scale = AttachmentStore.MAX_DIMENSION.toFloat() / max(pixels.width, pixels.height)
+    return ReadingImages(pixels, if (scale < 1f) resampled(pixels, scale) else pixels)
+}
+
+/**
+ * [image] scaled by [scale] into a raster, with the attachment store's filter and rounding (its
+ * `reencode`), or copied pixel for pixel at a scale of 1.
+ */
+private fun resampled(image: Image, scale: Float): Image {
+    val width = (image.width * scale).toInt().coerceAtLeast(1)
+    val height = (image.height * scale).toInt().coerceAtLeast(1)
+    return raster(width, height) { canvas ->
+        if (width == image.width && height == image.height) canvas.drawImage(image, 0f, 0f)
+        else canvas.drawImageRect(image, Rect.makeWH(image.width.toFloat(), image.height.toFloat()),
+            Rect.makeWH(width.toFloat(), height.toFloat()), SamplingMode.MITCHELL, null, true)
+    }
+}
+
+/**
+ * The most pixels a picture is read at: a 50-megapixel camera's full-size photo (8160×6120) whole.
+ * Past it the picture is shrunk to this many, which is still far more than any model takes in.
+ */
+internal const val MAX_READ_PIXELS = 8192L * 6144L
+
+/**
+ * One decoded picture's recognition, on [engine]: found on [finding] (the picture itself, or a
+ * smaller copy of it) with what was found scaled back to [image], and read from [image].
+ */
 internal class DesktopPictureRecognizer(
     private val image: Image,
     private val engine: OnnxInkRecognitionEngine,
     override val formulasAvailable: Boolean,
+    private val finding: Image = image,
 ) : PictureRecognizer {
     override val width: Int get() = image.width
     override val height: Int get() = image.height
 
-    override suspend fun layout(): List<LayoutDetection>? = engine.detectLayout(image)
+    private val scaleX = image.width.toFloat() / finding.width
+    private val scaleY = image.height.toFloat() / finding.height
 
-    override suspend fun lines(): List<TextDetection.Quad> = engine.detectTextLines(image)
+    override suspend fun layout(): List<LayoutDetection>? = engine.detectLayout(finding)?.let { rows ->
+        if (finding === image) rows
+        else rows.map { row ->
+            row.copy(box = PixelBox(row.box.left * scaleX, row.box.top * scaleY, row.box.right * scaleX, row.box.bottom * scaleY))
+        }
+    }
+
+    override suspend fun lines(): List<TextDetection.Quad> = engine.detectTextLines(finding).let { quads ->
+        if (finding === image) quads else quads.map { it.scaled(scaleX, scaleY) }
+    }
 
     override suspend fun readLines(lines: List<PictureLine>, masks: List<PixelBox>, onRead: () -> Unit): List<LineText?> {
         if (lines.isEmpty()) return emptyList()
@@ -92,32 +172,36 @@ internal class DesktopPictureRecognizer(
  * back into.
  */
 internal fun masked(image: Image, masks: List<PixelBox>): Image {
-    val pixels = image.argbPixels()
+    val paper = masks.map { paperAround(image, it) }
     return raster(image.width, image.height) { canvas ->
         canvas.drawImage(image, 0f, 0f)
         Paint().use { paint ->
-            masks.forEach { box ->
-                paint.color = paperAround(pixels, image.width, image.height, box)
+            masks.forEachIndexed { index, box ->
+                paint.color = paper[index]
                 canvas.drawRect(Rect.makeLTRB(box.left, box.top, box.right, box.bottom), paint)
             }
         }
     }
 }
 
-private fun paperAround(pixels: IntArray, width: Int, height: Int, box: PixelBox): Int {
-    val ring = box.padded(MASK_RING, width, height)
-    val left = floor(ring.left).toInt().coerceIn(0, width - 1)
-    val top = floor(ring.top).toInt().coerceIn(0, height - 1)
-    val right = (ceil(ring.right).toInt() - 1).coerceIn(0, width - 1)
-    val bottom = (ceil(ring.bottom).toInt() - 1).coerceIn(0, height - 1)
+/** Only the ring's own rectangle is read: a full-size photo's every pixel would be hundreds of megabytes. */
+private fun paperAround(image: Image, box: PixelBox): Int {
+    val ring = box.padded(MASK_RING, image.width, image.height)
+    val left = floor(ring.left).toInt().coerceIn(0, image.width - 1)
+    val top = floor(ring.top).toInt().coerceIn(0, image.height - 1)
+    val right = (ceil(ring.right).toInt() - 1).coerceIn(left, image.width - 1)
+    val bottom = (ceil(ring.bottom).toInt() - 1).coerceIn(top, image.height - 1)
+    val width = right - left + 1
+    val height = bottom - top + 1
+    val pixels = image.argbPixels(left, top, width, height)
     val samples = ArrayList<Int>()
-    for (x in left..right) {
-        samples += pixels[top * width + x]
-        samples += pixels[bottom * width + x]
+    for (x in 0 until width) {
+        samples += pixels[x]
+        samples += pixels[(height - 1) * width + x]
     }
-    for (y in top..bottom) {
-        samples += pixels[y * width + left]
-        samples += pixels[y * width + right]
+    for (y in 0 until height) {
+        samples += pixels[y * width]
+        samples += pixels[y * width + width - 1]
     }
     if (samples.isEmpty()) return WHITE
     fun channel(shift: Int) = samples.map { (it ushr shift) and 0xFF }.sorted()[samples.size / 2]

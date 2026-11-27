@@ -10,15 +10,12 @@ import com.vivenotes.fileimport.ImportedFile
 import com.vivenotes.model.Outline
 import com.vivenotes.model.newId
 import com.vivenotes.richtext.CanvasPasteItem
-import com.vivenotes.ui.canvas.contentEdge
 import com.vivenotes.ui.shell.CanvasPlacement
 import com.vivenotes.ui.shell.CanvasScrollTarget
 import com.vivenotes.workspace.PasteFrames
 import com.vivenotes.workspace.WorkspaceState
 import com.vivenotes.workspace.documentHeight
-import com.vivenotes.workspace.isUnwritten
 import com.vivenotes.workspace.stackPastedOutlines
-import com.vivenotes.workspace.titleFloor
 
 /**
  * Puts the pages of an open document on the canvas, under whatever is already there, as one step of
@@ -56,7 +53,7 @@ internal class ImportedPages(
         val top = importTop(layout.contentBottom)
         var landed = false
         change { current ->
-            val next = current.insertClipboardOutlines(pageId, layout.outlines, placement.visibleOrigin().x + INSERT_MARGIN, top)
+            val next = current.insertClipboardOutlines(pageId, layout.outlines, com.vivenotes.ui.ribbon.importLeft(placement), top)
             landed = next !== current
             next
         }
@@ -78,28 +75,9 @@ internal class ImportedPages(
         return StackedPaste(stackPastedOutlines(outlines, frames.heights), frames.contentBottom)
     }
 
-    /**
-     * The height an imported document starts at: a margin under the page's last content, or on a page
-     * with nothing on it, where the user is looking.
-     *
-     * [contentBottom] is the canvas's own figure, which knows how its text wrapped. A page no canvas
-     * answered for gets the document's estimate; better a rough place below the content than on top.
-     * A text box nobody wrote in is a place for a caret, not content: Android never saves one.
-     */
-    private fun importTop(contentBottom: Float?): Float {
-        val page = state().selectedPage?.takeIf { it.editable }
-        val written = page?.document?.outlines.orEmpty().filterNot { it is Outline.Text && it.isUnwritten() }
-        val ink = page?.ink?.takeIf { it.strokes.isNotEmpty() }
-        if (page != null && written.isEmpty() && ink == null) {
-            val titleFloor = page.document.style.titleFloor
-            return maxOf(placement.visibleOrigin().y + INSERT_MARGIN, titleFloor)
-        }
-        val bottom = contentBottom ?: maxOf(
-            written.maxOfOrNull { it.y + it.documentHeight() } ?: 0f,
-            ink?.contentEdge()?.y ?: 0f,
-        )
-        return bottom + INSERT_MARGIN
-    }
+    /** The height an imported document starts at: [com.vivenotes.ui.ribbon.importTop] on the open page. */
+    private fun importTop(contentBottom: Float?): Float =
+        com.vivenotes.ui.ribbon.importTop(state().selectedPage?.takeIf { it.editable }, placement, contentBottom)
 
     private suspend fun importedObjects(
         importer: FileImportService,
@@ -156,7 +134,7 @@ internal class ImportedPages(
 
     companion object {
         /** Android's `INSERT_MARGIN`: a picture's distance from the view's corner, and from what is above. */
-        internal const val INSERT_MARGIN = 24f
+        internal const val INSERT_MARGIN = com.vivenotes.ui.ribbon.IMPORT_MARGIN
 
         /** How long the import waits for the canvas to measure what it brings. */
         internal const val PASTE_LAYOUT_TIMEOUT_MS = 2_000L

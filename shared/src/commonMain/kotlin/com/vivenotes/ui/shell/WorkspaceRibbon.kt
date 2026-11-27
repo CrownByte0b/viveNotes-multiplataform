@@ -34,6 +34,9 @@ internal fun WorkspaceRibbon(
     onExportPdf: () -> Unit,
     /** File ▸ Import ▸ File. */
     onImportFile: () -> Unit = {},
+    /** File ▸ Import ▸ Text from image; null where nothing reads pictures. */
+    onImportTextFromImage: (() -> Unit)? = null,
+    textFromImageAvailable: Boolean = false,
     onShapeSettingsChange: (ShapeToolSettings) -> Unit,
     onInkSettingsChange: (InkSettings) -> Unit,
     canvasDark: Boolean,
@@ -63,7 +66,8 @@ internal fun WorkspaceRibbon(
             transferRunning = state.notebookTransfer.running, actions = fileActions,
             onCloseNotebook = { onNotebookConfirmation("close") },
             onDeleteNotebook = { onNotebookConfirmation("delete") }, onExportPdf = onExportPdf,
-            onImportFile = onImportFile)
+            onImportFile = onImportFile, onImportTextFromImage = onImportTextFromImage,
+            textFromImageAvailable = textFromImageAvailable)
         RibbonTab.Draw -> DrawRibbon(state, onStateChange, onShapeSettingsChange, onInkSettingsChange,
             state.selectedPage?.let { if (canvasPalette(it.document.style, canvasDark).background.luminance() < .45f) Color.White else Color.Black } ?: Color.Black,
             calculatorAvailable = formulaReady, calculatorOpen = calculatorOpen, onToggleCalculator = { onToggleCalculator() })

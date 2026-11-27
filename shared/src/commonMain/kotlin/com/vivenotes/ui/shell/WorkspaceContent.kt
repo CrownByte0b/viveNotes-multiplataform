@@ -124,6 +124,7 @@ internal fun WorkspaceContent(
     val canvasControl = remember { CanvasViewControl() }
     val placement = remember { CanvasPlacement() }
     val importRequests = remember { com.vivenotes.ui.ribbon.file.ImportFileRequests() }
+    val textFromImage = remember { com.vivenotes.ui.ribbon.file.TextFromImageRequests() }
     val importScope = rememberCoroutineScope()
     var openPane by remember { mutableStateOf<DockedPane?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -225,12 +226,13 @@ internal fun WorkspaceContent(
     val currentOnStateChange by rememberUpdatedState(onStateChange)
     val pictureConversions = remember(pictureReader, pictures, aiModels, placement, conversionScope) {
         if (pictureReader == null || pictures == null) null
-        else com.vivenotes.ui.ribbon.document.PictureConversions(pictureReader, pictures, aiModels, placement,
+        else com.vivenotes.ui.ribbon.PictureConversions(pictureReader, pictures, aiModels, placement,
             conversionScope, { currentState }, { currentOnStateChange(it) }, debugLog)
     }
     val runningConversion = pictureConversions?.running?.collectAsState()?.value
     val pictureConversionActions = pictureConversions?.let { conversions ->
-        com.vivenotes.ui.ribbon.document.PictureConversionActions(runningConversion?.pictureId, conversions::convert, conversions::stop)
+        com.vivenotes.ui.ribbon.PictureConversionActions(runningConversion != null, runningConversion?.pictureId,
+            conversions::convert, conversions::stop)
     }
     val currentBindings by rememberUpdatedState(bindings)
     val shortcuts = WorkspaceShortcuts({ currentState }, onStateChange, ::applyEditorCommand, navigation,
@@ -306,6 +308,11 @@ internal fun WorkspaceContent(
                 onNotebookConfirmation = { notebookConfirmation = it },
                 onExportPdf = onExportPdf,
                 onImportFile = { fileActions?.fileImporter?.let { importRequests.choose(it, importScope, debugLog) } },
+                onImportTextFromImage = pictureConversions?.let { conversions ->
+                    pictures?.let { library -> { textFromImage.choose(library, conversions, importScope, debugLog) } }
+                },
+                textFromImageAvailable = state.selectedPage?.editable == true && runningConversion == null &&
+                    pictureConversions?.asking == null && !textFromImage.choosing,
                 onShapeSettingsChange = onShapeSettingsChange,
                 onInkSettingsChange = onInkSettingsChange,
                 canvasDark = canvasDark,
@@ -342,8 +349,8 @@ internal fun WorkspaceContent(
             StorageErrorBanner(state.storageError)
             state.graphError?.let { StatusBanner(it) }
             pictureConversions?.let { conversions ->
-                com.vivenotes.ui.ribbon.document.PictureConversionMessage(conversions)
-                com.vivenotes.ui.ribbon.document.PictureConversionBar(conversions)
+                com.vivenotes.ui.ribbon.PictureConversionMessage(conversions)
+                com.vivenotes.ui.ribbon.PictureConversionBar(conversions)
             }
 
             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -512,7 +519,7 @@ internal fun WorkspaceContent(
             com.vivenotes.ui.ribbon.file.ImportFileWindow(importer, importSource, { currentState }, onStateChange,
                 pictures, placement, debugLog, onDismiss = importRequests::close)
         }
-        pictureConversions?.let { com.vivenotes.ui.ribbon.document.PictureLayoutQuestion(it) }
+        pictureConversions?.let { com.vivenotes.ui.ribbon.PictureLayoutQuestion(it) }
         graphSliders?.let { id -> state.selectedPage?.document?.outlines?.firstOrNull { it.id == id } as? Outline.Graph }
             ?.let { graph ->
                 GraphSlidersDialog(
