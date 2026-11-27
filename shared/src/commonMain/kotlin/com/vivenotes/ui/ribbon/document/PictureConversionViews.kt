@@ -98,7 +98,7 @@ internal fun PictureLayoutQuestion(conversions: PictureConversions) {
         title = Strings.download_the_layout_model,
         icon = ObjectSymbols.ConvertToText,
         onDismiss = { conversions.answer(null) },
-        maxWidth = 460.dp,
+        maxWidth = 560.dp,
         modifier = Modifier.testTag(PictureConversionTags.Question),
         content = {
             Text(Strings.the_layout_model_finds_value(formatModelBytes(AiModelCatalog.pictureLayoutBytes)),

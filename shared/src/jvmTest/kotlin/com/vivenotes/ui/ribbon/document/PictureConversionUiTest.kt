@@ -1,5 +1,6 @@
 package com.vivenotes.ui.ribbon.document
 
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
@@ -144,6 +146,20 @@ class PictureConversionUiTest {
         onAllNodesWithTag(PictureConversionTags.Message).assertCountEquals(0)
         assertEquals(0, models.downloads)
         assertEquals(1, reads)
+    }
+
+    /** Each answer reads on one line: a wrapped "Download and convert" stood taller than the rest. */
+    @Test
+    fun theQuestionsAnswersEachFitOnOneLine() = runDesktopComposeUiTest(width = 1400, height = 1000) {
+        setWorkspace(Models(AiModelInstallState.NotInstalled)) { }
+
+        onNodeWithTag(WorkspaceTestTags.primeObject(picture.id)).performClick()
+        onNodeWithTag(PictureConversionTags.Convert).performClick()
+        onNodeWithTag(PictureConversionTags.Question).assertIsDisplayed()
+        for (tag in listOf(PictureConversionTags.CancelQuestion, PictureConversionTags.WithoutLayout,
+            PictureConversionTags.Download)) {
+            onNodeWithTag(tag).assertIsDisplayed().assertHeightIsEqualTo(ButtonDefaults.MinHeight)
+        }
     }
 
     @Test
