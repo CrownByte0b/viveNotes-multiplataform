@@ -109,6 +109,8 @@ internal fun WorkspaceContent(
     onExportPdf: () -> Unit,
     aiModels: AiModels?,
     drawMath: DrawMath?,
+    /** Convert to text's reader; without it the picture toolkit offers no conversion. */
+    pictureReader: com.vivenotes.picturereading.PictureReader?,
     developmentBuild: Boolean,
     debugLog: DebugLog,
     search: ContentSearchService?,
@@ -219,6 +221,17 @@ internal fun WorkspaceContent(
             editorFocusRequest++
         }
     }
+    val conversionScope = rememberCoroutineScope()
+    val currentOnStateChange by rememberUpdatedState(onStateChange)
+    val pictureConversions = remember(pictureReader, pictures, aiModels, placement, conversionScope) {
+        if (pictureReader == null || pictures == null) null
+        else com.vivenotes.ui.ribbon.document.PictureConversions(pictureReader, pictures, aiModels, placement,
+            conversionScope, { currentState }, { currentOnStateChange(it) }, debugLog)
+    }
+    val runningConversion = pictureConversions?.running?.collectAsState()?.value
+    val pictureConversionActions = pictureConversions?.let { conversions ->
+        com.vivenotes.ui.ribbon.document.PictureConversionActions(runningConversion?.pictureId, conversions::convert, conversions::stop)
+    }
     val currentBindings by rememberUpdatedState(bindings)
     val shortcuts = WorkspaceShortcuts({ currentState }, onStateChange, ::applyEditorCommand, navigation,
         viewActions, TextClipboardActions(rememberTextClipboard(), ::applyEditorCommand, LocalClipboardHtml.current),
@@ -328,6 +341,10 @@ internal fun WorkspaceContent(
             }
             StorageErrorBanner(state.storageError)
             state.graphError?.let { StatusBanner(it) }
+            pictureConversions?.let { conversions ->
+                com.vivenotes.ui.ribbon.document.PictureConversionMessage(conversions)
+                com.vivenotes.ui.ribbon.document.PictureConversionBar(conversions)
+            }
 
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val showNotebookPane = maxWidth >= 1040.dp && state.navigationVisible && !horizontalTabs
@@ -409,6 +426,7 @@ internal fun WorkspaceContent(
                                 openPane = DockedPane.Math
                                 debugLog.event("math") { "equation opened in pane" }
                             },
+                            pictureConversion = pictureConversionActions,
                         )
                     }
                     WorkspaceDockedPane(
@@ -494,6 +512,7 @@ internal fun WorkspaceContent(
             com.vivenotes.ui.ribbon.file.ImportFileWindow(importer, importSource, { currentState }, onStateChange,
                 pictures, placement, debugLog, onDismiss = importRequests::close)
         }
+        pictureConversions?.let { com.vivenotes.ui.ribbon.document.PictureLayoutQuestion(it) }
         graphSliders?.let { id -> state.selectedPage?.document?.outlines?.firstOrNull { it.id == id } as? Outline.Graph }
             ?.let { graph ->
                 GraphSlidersDialog(

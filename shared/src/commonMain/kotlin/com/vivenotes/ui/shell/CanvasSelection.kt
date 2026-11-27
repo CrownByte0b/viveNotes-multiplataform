@@ -59,7 +59,9 @@ import com.vivenotes.ui.components.TooltipIconButton
 import com.vivenotes.ui.components.onSecondaryPress
 import com.vivenotes.ui.icons.DocumentSymbols
 import com.vivenotes.ui.icons.ObjectSymbols
+import com.vivenotes.ui.ribbon.document.PictureConversionActions
 import com.vivenotes.ui.ribbon.document.PictureObjectTools
+import com.vivenotes.ui.ribbon.document.PictureToolkitConversion
 import com.vivenotes.ui.ribbon.draw.*
 import com.vivenotes.ui.ribbon.draw.ShapeObjectTools
 import com.vivenotes.workspace.TableEdit
@@ -211,6 +213,8 @@ internal fun CanvasObjectToolkit(
     onOpenEquationInMath: ((Outline.Equation) -> Unit)? = null,
     onGroupSelection: () -> Unit = {},
     groupingEnabled: Boolean = true,
+    /** Convert to text, where something can read pictures. */
+    pictureConversion: PictureConversionActions? = null,
     curveVertexMode: CurveVertexMode? = null,
     onCurveVertexMode: ((CurveVertexMode) -> Unit)? = null,
     shapePreview: Outline.Shape? = null,
@@ -295,7 +299,18 @@ internal fun CanvasObjectToolkit(
                         GraphActions(state.selectedPrimeObjects.filterIsInstance<Outline.Graph>(), actions)
                     }
                     state.selectedImages.takeIf { it.isNotEmpty() }?.let { images ->
-                        PictureObjectTools(images.map { it.backgroundArgb }.distinct().singleOrNull(), onImageBackground)
+                        // One picture, on a page that takes what it reads, while no other is being read.
+                        val single = images.singleOrNull()?.takeIf {
+                            state.selectedObjectIds.size == 1 && state.selectedTextOutlineIds.isEmpty() &&
+                                state.selectedPage?.editable == true
+                        }
+                        val conversion = if (single == null || pictureConversion == null) null
+                            else pictureConversion.convertingPictureId.let { converting ->
+                                if (converting != null && converting != single.id) null
+                                else PictureToolkitConversion(converting == single.id,
+                                    onConvert = { pictureConversion.convert(single) }, onStop = pictureConversion.stop)
+                            }
+                        PictureObjectTools(images.map { it.backgroundArgb }.distinct().singleOrNull(), onImageBackground, conversion)
                     }
                     TooltipIconButton(Strings.delete_selection, onClick = onDeleteObjects, tooltipPosition = TooltipAnchorPosition.Above,
                         modifier = Modifier.size(32.dp).testTag(WorkspaceTestTags.ObjectDelete)) {

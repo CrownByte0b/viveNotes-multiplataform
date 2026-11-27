@@ -9,7 +9,11 @@ sealed interface AiModelInstallState {
     data object NotInstalled : AiModelInstallState
     data object Verifying : AiModelInstallState
     data object Installed : AiModelInstallState
-    data class Downloading(val downloadedBytes: Long, val totalBytes: Long) : AiModelInstallState
+    data class Downloading(val downloadedBytes: Long, val totalBytes: Long) : AiModelInstallState {
+        /** How far along, from 0 to 1; 0 while the size is unknown. */
+        val fraction: Float
+            get() = if (totalBytes == 0L) 0f else (downloadedBytes.toDouble() / totalBytes).toFloat().coerceIn(0f, 1f)
+    }
     data class Failed(val message: String) : AiModelInstallState
 }
 
@@ -25,6 +29,11 @@ data class AiModelsState(
     val uniMerNetSmall: AiModelInstallState = AiModelInstallState.Verifying,
     /** The model formula recognition runs — see [formulaEngineInUse]. */
     val formulaEngine: FormulaEngine = DEFAULT_FORMULA_ENGINE,
+    /**
+     * PP-DocLayoutV3, which finds a picture's titles, paragraphs, formulas and figures for Convert
+     * to text. A download of its own, never fetched unasked; without it a picture is read line by line.
+     */
+    val pictureLayout: AiModelInstallState = AiModelInstallState.Verifying,
 ) {
     fun formula(engine: FormulaEngine): AiModelInstallState = when (engine) {
         FormulaEngine.UniMerNetSmall -> uniMerNetSmall
@@ -61,6 +70,15 @@ interface AiModels {
 
     /** Makes an installed formula model the one recognition runs. */
     fun selectFormulaEngine(engine: FormulaEngine)
+
+    /**
+     * Downloads the picture layout model. Repeated requests share the download under way. A
+     * platform without the model offers no download, and this does nothing there.
+     */
+    fun downloadPictureLayout() {}
+
+    /** Removes the installed picture layout model from this device. */
+    fun deletePictureLayout() {}
 }
 
 /** One pinned file of a downloadable model package. */
@@ -195,6 +213,33 @@ object AiModelCatalog {
 
     /** A formula model's whole download, for its row in the Models pane. */
     fun downloadBytes(engine: FormulaEngine): Long = formulaArtifacts(engine).sumOf(ModelArtifact::bytes)
+
+    /**
+     * PaddlePaddle's own ONNX export of PP-DocLayoutV3 (Apache-2.0), the layout module of
+     * PaddleOCR-VL-1.5, pinned to one revision of its Hugging Face repository so the file under the
+     * URL cannot change beneath the pin.
+     *
+     * It was trained for photographed pages — skewed, curved, unevenly lit — which is what a picture
+     * of lecture notes or a whiteboard is. Its 25 classes include display and inline formulas, and it
+     * ranks its regions in reading order in the same pass. The post-processing is inside the graph:
+     * it returns 300 rows of class, score, box and rank.
+     */
+    const val PICTURE_LAYOUT_URL =
+        "https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx/resolve/" +
+            "46bbdf188bb0a772c08aed74882ce7e51a8f1ea6/inference.onnx"
+
+    val PICTURE_LAYOUT_MODEL = ModelArtifact(
+        fileName = "pp-doclayoutv3.onnx",
+        bytes = 130_502_049L,
+        sha256 = "45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba",
+        url = PICTURE_LAYOUT_URL,
+    )
+
+    /** The picture layout package: one graph. */
+    val pictureLayoutArtifacts: List<ModelArtifact> get() = listOf(PICTURE_LAYOUT_MODEL)
+
+    /** The picture layout model's download, for its row in the Models pane. */
+    val pictureLayoutBytes: Long get() = pictureLayoutArtifacts.sumOf(ModelArtifact::bytes)
 
     /** What the bundled OCR costs on disk. */
     val bundledTextBytes: Long get() = BUNDLED_TEXT.sumOf(BundledArtifact::bytes)

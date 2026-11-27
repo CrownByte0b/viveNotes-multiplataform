@@ -56,12 +56,17 @@ object ModelsTags {
     fun use(engine: FormulaEngine): String = "models-formula-use-${engine.name}"
     fun progress(engine: FormulaEngine): String = "models-formula-progress-${engine.name}"
     fun progressIndicator(engine: FormulaEngine): String = "${progress(engine)}-indicator"
+    const val PictureLayout = "models-picture-layout"
+    const val PictureLayoutDownload = "models-picture-layout-download"
+    const val PictureLayoutDelete = "models-picture-layout-delete"
+    const val PictureLayoutProgress = "models-picture-layout-progress"
 }
 
 /**
  * Settings → Models, docked beside the canvas: Android's Integrated pane. Its Math group lists the
  * formula recognition models, one row each — Download until installed, then Use and Delete, with
- * the model in use marked "In use". Text is the bundled OCR, which has nothing to do.
+ * the model in use marked "In use". Text is the bundled OCR, which has nothing to do. Pictures is
+ * Convert to text's layout model, a desktop addition: Download, then Delete.
  */
 @Composable
 internal fun ModelsPane(models: AiModels?, onClose: () -> Unit) {
@@ -83,6 +88,38 @@ internal fun ModelsPane(models: AiModels?, onClose: () -> Unit) {
                 }
             }
             PaneGroup(Strings.text) { TextModelRow(state.handwritingText) }
+            PaneGroup(Strings.pictures_group) {
+                PictureLayoutRow(state.pictureLayout, onDownload = models::downloadPictureLayout,
+                    onDelete = models::deletePictureLayout)
+            }
+        }
+    }
+}
+
+/** Convert to text's layout model: there is only one, so it is downloaded or deleted, never chosen. */
+@Composable
+private fun PictureLayoutRow(install: AiModelInstallState, onDownload: () -> Unit, onDelete: () -> Unit) {
+    ModelRow(
+        title = Strings.pp_doclayoutv3,
+        detail = Strings.finds_titles_paragraphs_and_formulas_value(formatModelBytes(AiModelCatalog.pictureLayoutBytes)),
+        first = true,
+        modifier = Modifier.testTag(ModelsTags.PictureLayout),
+    ) {
+        when (install) {
+            AiModelInstallState.Installed -> Row(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.weight(1f))
+                DeleteButton(ModelsTags.PictureLayoutDelete, onDelete)
+            }
+            AiModelInstallState.NotInstalled -> DownloadButton(Strings.download, ModelsTags.PictureLayoutDownload, onDownload)
+            AiModelInstallState.Verifying -> ProgressLine(Strings.verifying, fraction = null, ModelsTags.PictureLayoutProgress)
+            is AiModelInstallState.Downloading -> {
+                val fraction = install.fraction
+                ProgressLine(Strings.downloading_value((fraction * 100).roundToInt()), fraction, ModelsTags.PictureLayoutProgress)
+            }
+            is AiModelInstallState.Failed -> {
+                ErrorLine(install.message)
+                DownloadButton(Strings.retry, ModelsTags.PictureLayoutDownload, onDownload)
+            }
         }
     }
 }
@@ -132,23 +169,12 @@ private fun FormulaModelRow(
                     ) { Text(Strings.use) }
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(
-                    onClick = onDelete,
-                    shape = MaterialTheme.shapes.small,
-                    contentPadding = CompactButtonPadding,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag(ModelsTags.delete(engine)),
-                ) {
-                    Icon(ObjectSymbols.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(Strings.delete)
-                }
+                DeleteButton(ModelsTags.delete(engine), onDelete)
             }
             AiModelInstallState.NotInstalled -> DownloadButton(Strings.download, ModelsTags.download(engine), onDownload)
             AiModelInstallState.Verifying -> ProgressLine(Strings.verifying, fraction = null, ModelsTags.progress(engine))
             is AiModelInstallState.Downloading -> {
-                val fraction = if (install.totalBytes == 0L) 0f
-                    else (install.downloadedBytes.toDouble() / install.totalBytes).toFloat().coerceIn(0f, 1f)
+                val fraction = install.fraction
                 ProgressLine(Strings.downloading_value((fraction * 100).roundToInt()), fraction, ModelsTags.progress(engine))
             }
             is AiModelInstallState.Failed -> {
@@ -192,6 +218,21 @@ private fun ModelRow(
         Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
         Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.fillMaxWidth().padding(top = 8.dp), content = content)
+    }
+}
+
+@Composable
+private fun DeleteButton(tag: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.small,
+        contentPadding = CompactButtonPadding,
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        modifier = Modifier.testTag(tag),
+    ) {
+        Icon(ObjectSymbols.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(Strings.delete)
     }
 }
 

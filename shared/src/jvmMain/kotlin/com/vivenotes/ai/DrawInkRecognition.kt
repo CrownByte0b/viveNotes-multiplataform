@@ -29,10 +29,17 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
+/**
+ * [shared] is the process's recognition engine when it has one — Convert to text reads on it too,
+ * and two engines would each load the formula model — and is left for its owner to close. Without
+ * it this makes, and closes, its own.
+ */
 class DesktopDrawMath(private val models: AiModelStore, override val engine: MathEngine,
     private val log: DebugLog = DebugLog(),
+    shared: OnnxInkRecognitionEngine? = null,
 ) : DrawMath, AutoCloseable {
-    private val recognition = OnnxInkRecognitionEngine(models, log = log)
+    private val ownsRecognition = shared == null
+    private val recognition = shared ?: OnnxInkRecognitionEngine(models, log = log)
     override suspend fun readFormula(ink: InkPage, lines: List<Outline.Shape>): String {
         check(models.state.value.formulaReady) { Strings.install_a_formula_model_in_settings_models }
         val image = withContext(Dispatchers.Default) {
@@ -43,7 +50,9 @@ class DesktopDrawMath(private val models: AiModelStore, override val engine: Mat
         }
     }
     override suspend fun holdFormulaModel(): Nothing = recognition.keepFormulaModelLoaded()
-    override fun close() = recognition.close()
+    override fun close() {
+        if (ownsRecognition) recognition.close()
+    }
 }
 
 /**

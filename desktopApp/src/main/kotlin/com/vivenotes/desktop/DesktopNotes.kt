@@ -73,10 +73,20 @@ internal class DesktopNotes(
     /** Scratch space for this profile: where Import ▸ File stages the document it reads. */
     private val cacheDirectory: File = File(System.getProperty("java.io.tmpdir"), "vivenotes-cache"),
 ) {
+    /** The process's one recognition engine, for Draw's math and Convert to text alike. */
+    private val recognitionDelegate = lazy { aiModels?.let { com.vivenotes.ai.OnnxInkRecognitionEngine(it, log = log) } }
     private val drawMathDelegate = lazy {
-        if (aiModels != null && mathRuntime != null) com.vivenotes.ai.DesktopDrawMath(aiModels, mathRuntime.engine, log) else null
+        if (aiModels != null && mathRuntime != null) {
+            com.vivenotes.ai.DesktopDrawMath(aiModels, mathRuntime.engine, log, recognitionDelegate.value)
+        } else null
     }
     val drawMath: com.vivenotes.ui.ribbon.draw.DrawMath? get() = drawMathDelegate.value
+
+    /** Convert to text's reader of pictures, on the shared engine; none without the models. */
+    val pictureReader: com.vivenotes.picturereading.PictureReader? by lazy {
+        val models = aiModels ?: return@lazy null
+        recognitionDelegate.value?.let { com.vivenotes.picturereading.DesktopPictureReader(it, models, log) }
+    }
     val search = com.vivenotes.search.DesktopContentSearch(library.repository, library.attachments,
         com.vivenotes.search.SearchProcessPool(log = log), log)
     /** What browsers and documents copy as HTML, so a paste keeps their headings, lists and marks. */
@@ -266,6 +276,7 @@ internal class DesktopNotes(
                     // A model download or an install under way stops here; neither leaves a half
                     // package that later reads as installed.
                     if (drawMathDelegate.isInitialized()) drawMathDelegate.value?.close()
+                    if (recognitionDelegate.isInitialized()) recognitionDelegate.value?.close()
                     aiModels?.close()
                     mathRuntime?.close()
                     search.close()

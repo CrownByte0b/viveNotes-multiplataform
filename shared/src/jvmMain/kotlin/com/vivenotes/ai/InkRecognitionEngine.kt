@@ -278,36 +278,18 @@ class OnnxInkRecognitionEngine(
      */
     override suspend fun recognizeImageText(image: Image): ImageTextResult =
         withContext(inferenceDispatcher) {
-            val input = preprocessDetection(image, channelOrder = DetectionChannelOrder.Bgr)
-            val probability = inLane {
-                val detector = session(ModelKind.Detect)
-                OnnxTensor.createTensor(
-                    environment,
-                    FloatBuffer.wrap(input.values),
-                    longArrayOf(1, 3, input.height.toLong(), input.width.toLong()),
-                ).use { tensor ->
-                    detector.run(mapOf(detector.inputNames.first() to tensor)).use { output ->
-                        ownedFloatArray((output[0] as OnnxTensor).floatBuffer, input.width * input.height)
-                    }
-                }
-            }
-            val quads = ppOcrV6SmallQuads(probability, input.width, input.height)
+            val quads = detectQuads(image)
             if (quads.isEmpty()) return@withContext ImageTextResult.Empty
 
-            // Detection ran on the aligned, side-limited copy; the crops come out of the picture at
-            // the size it actually is, which is where the resolution the recognizer needs is.
-            val scaleX = image.width.toFloat() / input.width
-            val scaleY = image.height.toFloat() / input.height
             // Bounds the strips alive at once: a picture with two hundred lines would otherwise crop
             // all two hundred before the first reached the graph.
             val inFlight = Semaphore(parallelism * 2)
             val lines = coroutineScope {
-                quads.map { detected ->
+                quads.map { quad ->
                     async {
                         inFlight.withPermit {
                             // A cancelled pass has to stop between lines rather than after the last.
                             ensureActive()
-                            val quad = detected.scaled(scaleX, scaleY)
                             val strip = cropQuad(image, quad) ?: return@withPermit null
                             val line = try {
                                 readLine(strip)
@@ -333,6 +315,101 @@ class OnnxInkRecognitionEngine(
                 },
                 meanConfidence = lines.map { it.confidence }.average().toFloat(),
             )
+        }
+
+    /**
+     * The detector's lines in [image], in its own pixels and in no particular order.
+     *
+     * Detection runs on the aligned, side-limited copy; the quads are scaled back to the picture at
+     * the size it actually is, which is where the resolution the recognizer needs is.
+     */
+    private suspend fun detectQuads(image: Image): List<TextDetection.Quad> {
+        val input = preprocessDetection(image, channelOrder = DetectionChannelOrder.Bgr)
+        val probability = inLane {
+            val detector = session(ModelKind.Detect)
+            OnnxTensor.createTensor(
+                environment,
+                FloatBuffer.wrap(input.values),
+                longArrayOf(1, 3, input.height.toLong(), input.width.toLong()),
+            ).use { tensor ->
+                detector.run(mapOf(detector.inputNames.first() to tensor)).use { output ->
+                    ownedFloatArray((output[0] as OnnxTensor).floatBuffer, input.width * input.height)
+                }
+            }
+        }
+        val scaleX = image.width.toFloat() / input.width
+        val scaleY = image.height.toFloat() / input.height
+        return ppOcrV6SmallQuads(probability, input.width, input.height).map { it.scaled(scaleX, scaleY) }
+    }
+
+    /** Convert to text's lines: every one the detector finds in [image], in its pixels. */
+    suspend fun detectTextLines(image: Image): List<TextDetection.Quad> =
+        withContext(inferenceDispatcher) { detectQuads(image) }
+
+    /**
+     * [quads] of [image] read side by side in the lanes, each with its trimmed text, confidence and
+     * character edges; null where no strip could be cut. Nothing is filtered: a formula reads as
+     * nonsense with low confidence, and that nonsense is what tells it from words. [onRead] runs once
+     * per quad, on whichever thread read it.
+     */
+    suspend fun readTextLines(
+        image: Image,
+        quads: List<TextDetection.Quad>,
+        onRead: () -> Unit = {},
+    ): List<com.vivenotes.picturereading.LineText?> = withContext(inferenceDispatcher) {
+        val inFlight = Semaphore(parallelism * 2)
+        coroutineScope {
+            quads.map { quad ->
+                async {
+                    inFlight.withPermit {
+                        ensureActive()
+                        val strip = cropQuad(image, quad)
+                        if (strip == null) {
+                            onRead()
+                            return@withPermit null
+                        }
+                        val line = try {
+                            readLine(strip)
+                        } finally {
+                            strip.close()
+                        }
+                        onRead()
+                        val reading = line.reading
+                        com.vivenotes.picturereading.LineText(reading.text.trim(), reading.confidence,
+                            reading.edges(line.columnShare, line.lineShare))
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    /**
+     * PP-DocLayoutV3's rows for [image] — class, score, box in [image]'s pixels and reading rank for
+     * each of its 300 queries — or null when the layout model is not installed.
+     *
+     * The graph is the official export with its post-processing inside: it takes the 800-square RGB
+     * picture scaled to [0, 1] with no mean or deviation, the size it was given, and the scale back
+     * to the source, and returns boxes already in source pixels.
+     */
+    suspend fun detectLayout(image: Image): List<com.vivenotes.picturereading.LayoutDetection>? =
+        withContext(inferenceDispatcher) {
+            models.installedPictureLayoutFile() ?: return@withContext null
+            val pixels = preprocessLayout(image)
+            inLane {
+                val session = session(ModelKind.Layout)
+                OnnxTensor.createTensor(environment, FloatBuffer.wrap(floatArrayOf(LAYOUT_SIZE.toFloat(), LAYOUT_SIZE.toFloat())),
+                    longArrayOf(1, 2)).use { shape ->
+                    OnnxTensor.createTensor(environment, FloatBuffer.wrap(pixels),
+                        longArrayOf(1, 3, LAYOUT_SIZE.toLong(), LAYOUT_SIZE.toLong())).use { picture ->
+                        OnnxTensor.createTensor(environment, FloatBuffer.wrap(floatArrayOf(LAYOUT_SIZE.toFloat() / image.height,
+                            LAYOUT_SIZE.toFloat() / image.width)), longArrayOf(1, 2)).use { scale ->
+                            session.run(mapOf(LAYOUT_SHAPE to shape, LAYOUT_IMAGE to picture, LAYOUT_SCALE to scale)).use { output ->
+                                decodeLayoutRows((output[0] as OnnxTensor).floatBuffer)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
     override fun close() {
@@ -478,6 +555,10 @@ class OnnxInkRecognitionEngine(
                     val bytes = models.openDetectionModel().use { input -> input.readBytes() }
                     environment.createSession(bytes, options)
                 }
+                ModelKind.Layout -> {
+                    val file = models.installedPictureLayoutFile() ?: error(Strings.value_is_not_installed(Strings.pp_doclayoutv3))
+                    environment.createSession(file.absolutePath, options)
+                }
                 ModelKind.Formula -> {
                     val file = models.installedFormulaFiles()?.model
                         ?: error(Strings.pp_formulanet_s_is_not_installed)
@@ -518,6 +599,8 @@ class OnnxInkRecognitionEngine(
     private enum class ModelKind(val family: ModelFamily) {
         Text(ModelFamily.Ocr),
         Detect(ModelFamily.Ocr),
+        /** Picture layout rides with the OCR graphs: a picture is laid out, then its lines are read. */
+        Layout(ModelFamily.Ocr),
         Formula(ModelFamily.FormulaNet),
         UniMerNetEncoder(ModelFamily.UniMerNetTiny),
         UniMerNetDecoder(ModelFamily.UniMerNetTiny),
@@ -537,6 +620,11 @@ class OnnxInkRecognitionEngine(
         private const val UNIMERNET_MEMORY = "memory"
         private const val UNIMERNET_PAST_KEYS = "past_keys"
         private const val UNIMERNET_PAST_VALUES = "past_values"
+
+        /** The official PP-DocLayoutV3 export's input names. */
+        private const val LAYOUT_SHAPE = "im_shape"
+        private const val LAYOUT_IMAGE = "image"
+        private const val LAYOUT_SCALE = "scale_factor"
 
         /** `<s>` starts a formula and `</s>` ends it, in the tokenizer FormulaNet shares. */
         private const val UNIMERNET_START_TOKEN = 0L

@@ -155,6 +155,8 @@ fun WorkspaceScreen(
     /** This device's recognition models, for Settings → Models; without them it is unavailable. */
     aiModels: AiModels? = null,
     drawMath: DrawMath? = null,
+    /** Convert to text's reader; without it the picture toolkit offers no conversion. */
+    pictureReader: com.vivenotes.picturereading.PictureReader? = null,
     appVersion: String = Strings.development,
     search: ContentSearchService? = null,
     onOpenSearchPage: ((String, String) -> Unit)? = null,
@@ -236,7 +238,7 @@ fun WorkspaceScreen(
                         onInkSettingsChange = onInkSettingsChange,
                         accountConnected = accountConnected, serverUnreachable = accountUnreachable,
                         onOpenAccount = { accountOpen = true },
-                        onAbout = { aboutOpen = true }, aiModels = aiModels, drawMath = drawMath,
+                        onAbout = { aboutOpen = true }, aiModels = aiModels, drawMath = drawMath, pictureReader = pictureReader,
                         onExportPdf = { pdfExportOpen = true },
                         search = search, onOpenSearchPage = onOpenSearchPage, shortcutKeys = shortcutKeys,
                         textInput = textInput, developmentBuild = developmentBuild, debugLog = debugLog) }

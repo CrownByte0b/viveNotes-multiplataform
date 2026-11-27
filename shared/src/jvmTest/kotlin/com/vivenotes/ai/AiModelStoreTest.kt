@@ -468,6 +468,84 @@ class AiModelStoreTest {
         }
     }
 
+    /** Convert to text's layout model is asked for, never fetched as a launch's default is. */
+    @Test
+    fun thePictureLayoutModelIsNeverFetchedUnasked() = runBlocking<Unit> {
+        store(downloader = writing, autoDownload = true).use { store ->
+            val state = settle(store)
+            installed(store, FormulaEngine.UniMerNetSmall)
+
+            assertEquals(AiModelInstallState.NotInstalled, state.pictureLayout)
+            assertNull(store.installedPictureLayoutFile())
+        }
+        assertFalse("fetched $attempted", AiModelCatalog.PICTURE_LAYOUT_MODEL.fileName in attempted)
+    }
+
+    @Test
+    fun thePictureLayoutModelInstallsWholeAndIsFoundAgainOnTheNextLaunch() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        store(root, downloader = writing).use { store ->
+            settle(store)
+            store.downloadPictureLayout()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.pictureLayout == AiModelInstallState.Installed } }
+
+            val file = store.installedPictureLayoutFile()!!
+            assertEquals(AiModelCatalog.PICTURE_LAYOUT_MODEL.bytes, file.length())
+            assertEquals(File(root, AiModelStore.PICTURE_LAYOUT_SLOT), file.parentFile)
+            // A formula model is a different package: installing the layout model chose nothing.
+            assertFalse(store.state.value.formulaReady)
+        }
+        assertEquals(listOf(AiModelCatalog.PICTURE_LAYOUT_MODEL.fileName), attempted.toList())
+
+        store(root).use { store ->
+            assertEquals(AiModelInstallState.Installed, settle(store).pictureLayout)
+        }
+    }
+
+    @Test
+    fun aFailedPictureLayoutDownloadSaysSoAndLeavesNothing() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        store(root).use { store ->
+            settle(store)
+            store.downloadPictureLayout()
+            val failed = withTimeout(SETTLE_TIMEOUT_MS) {
+                store.state.first { it.pictureLayout is AiModelInstallState.Failed }
+            }.pictureLayout as AiModelInstallState.Failed
+
+            assertEquals("the network is not available to this test", failed.message)
+            assertNull(store.installedPictureLayoutFile())
+            eventually { root.listFiles().orEmpty().none { it.name.endsWith(".part") } }
+            assertFalse(File(root, AiModelStore.PICTURE_LAYOUT_SLOT).exists())
+        }
+    }
+
+    @Test
+    fun deletingThePictureLayoutModelRemovesItsFiles() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        store(root, downloader = writing).use { store ->
+            settle(store)
+            store.downloadPictureLayout()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.pictureLayout == AiModelInstallState.Installed } }
+
+            store.deletePictureLayout()
+
+            assertEquals(AiModelInstallState.NotInstalled, store.state.value.pictureLayout)
+            assertNull(store.installedPictureLayoutFile())
+            eventually { !File(root, AiModelStore.PICTURE_LAYOUT_SLOT).exists() }
+        }
+        store(root).use { store -> assertEquals(AiModelInstallState.NotInstalled, settle(store).pictureLayout) }
+    }
+
+    /** The URL names one revision of the repository, so the bytes under it cannot change beneath the pin. */
+    @Test
+    fun thePictureLayoutPinNamesOneRevision() {
+        val artifact = AiModelCatalog.PICTURE_LAYOUT_MODEL
+        assertTrue(artifact.url, Regex("^https://huggingface\\.co/PaddlePaddle/PP-DocLayoutV3_onnx/resolve/[0-9a-f]{40}/inference\\.onnx$")
+            .matches(artifact.url))
+        assertTrue(Regex("^[0-9a-f]{64}$").matches(artifact.sha256))
+        assertEquals(artifact.bytes, AiModelCatalog.pictureLayoutBytes)
+    }
+
     private companion object {
         const val SETTLE_TIMEOUT_MS = 30_000L
         const val SETTLE_GRACE_MS = 300L

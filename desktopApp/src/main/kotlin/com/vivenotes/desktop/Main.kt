@@ -113,7 +113,8 @@ private fun launchStandardWindow(notes: DesktopNotes, profile: DesktopProfile, l
                 onEditorDefaultsChange = notes::updateEditorDefaults,
                 onShapeSettingsChange = notes::updateShapeSettings, onInkSettingsChange = notes::updateInkSettings,
                 accountHost = notes.sync?.accountHost,
-                aiModels = notes.aiModels, drawMath = notes.drawMath, search = notes.search,
+                aiModels = notes.aiModels, drawMath = notes.drawMath, pictureReader = notes.pictureReader,
+                search = notes.search,
                 appVersion = DesktopBuildInfo.version, debugLog = log, developmentBuild = profile.developmentBuild,
                 clipboardHtml = notes.clipboardHtml, onDarkThemeChange = { titleBar.dark = it }, updates = updates)
         }

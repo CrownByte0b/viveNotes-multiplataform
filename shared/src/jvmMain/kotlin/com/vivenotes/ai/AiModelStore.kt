@@ -92,18 +92,25 @@ class AiModelStore internal constructor(
     ) : this(modelsRoot, preferences, ioDispatcher, bundled, log, autoDownload, VerifiedArtifactDownloader())
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val packages: Map<FormulaEngine, FormulaPackage> = FormulaEngine.entries.associateWith { engine ->
-        FormulaPackage(
+    private val packages: Map<FormulaEngine, ModelPackage> = FormulaEngine.entries.associateWith { engine ->
+        ModelPackage(
             directory = File(modelsRoot, slot(engine)),
             artifacts = AiModelCatalog.formulaArtifacts(engine),
             name = engine.displayName,
         )
     }
 
+    /** Convert to text's layout model: a package like a formula model's, outside their rules of choice. */
+    private val layoutPackage = ModelPackage(
+        directory = File(modelsRoot, PICTURE_LAYOUT_SLOT),
+        artifacts = AiModelCatalog.pictureLayoutArtifacts,
+        name = Strings.pp_doclayoutv3,
+    )
+
     private val _state = MutableStateFlow(AiModelsState())
     override val state: StateFlow<AiModelsState> = _state.asStateFlow()
 
-    private val downloads = mutableMapOf<FormulaEngine, Job>()
+    private val downloads = mutableMapOf<PackageKey, Job>()
     private val downloadSlots = Semaphore(2)
 
     /** Read-modify-write of [preferences], one at a time, as DataStore's `edit` is. */
@@ -118,6 +125,7 @@ class AiModelStore internal constructor(
             cleanupStaleDownloads()
             val textState = verifyBundledTextModel()
             val formula = FormulaEngine.entries.associateWith { verifyInstalledPackage(packages.getValue(it)) }
+            val layout = verifyInstalledPackage(layoutPackage)
             val choices = runCatching { preferences.load() }
                 .onFailure { log.failure("ai", "model preferences read", it) }
                 .getOrDefault(AiModelChoices())
@@ -129,10 +137,11 @@ class AiModelStore internal constructor(
                 uniMerNet = formula.getValue(FormulaEngine.UniMerNetTiny),
                 uniMerNetSmall = formula.getValue(FormulaEngine.UniMerNetSmall),
                 formulaEngine = formulaEngineInUse(choices.formulaEngine, installed),
+                pictureLayout = layout,
             )
             log.event("ai") {
                 "models checked: ocr=${textState.label()}, installed=${installed.joinToString { it.name }}, " +
-                    "in use=${_state.value.formulaEngine.name}"
+                    "in use=${_state.value.formulaEngine.name}, layout=${layout.label()}"
             }
             val fetch = formulaEngineToFetch(installed, choices.deletedFormulaEngines)
             if (autoDownload && fetch != null && formula.getValue(fetch) == AiModelInstallState.NotInstalled) {
@@ -142,21 +151,31 @@ class AiModelStore internal constructor(
     }
 
     /** Downloads one formula model's package. Repeated requests share the active job. */
-    override fun download(engine: FormulaEngine) {
+    override fun download(engine: FormulaEngine) = start(PackageKey.Formula(engine))
+
+    /** Downloads the picture layout model. Repeated requests share the active job. */
+    override fun downloadPictureLayout() = start(PackageKey.Layout)
+
+    private fun start(key: PackageKey) {
         synchronized(downloads) {
-            if (downloads[engine]?.isActive == true) return
-            downloads[engine] = scope.launch { fetch(engine, packages.getValue(engine)) }
+            if (downloads[key]?.isActive == true) return
+            downloads[key] = scope.launch { fetch(key, packageFor(key)) }
         }
     }
 
-    private suspend fun fetch(engine: FormulaEngine, formulaPackage: FormulaPackage) {
+    private fun packageFor(key: PackageKey): ModelPackage = when (key) {
+        is PackageKey.Formula -> packages.getValue(key.engine)
+        PackageKey.Layout -> layoutPackage
+    }
+
+    private suspend fun fetch(key: PackageKey, formulaPackage: ModelPackage) {
         val staging = File(modelsRoot, ".${formulaPackage.directory.name}-${System.nanoTime()}.part")
         val completedBytes = AtomicLong()
         try {
             log.event("ai") { "${formulaPackage.name} download started" }
             modelsRoot.mkdirsOrThrow()
             staging.mkdirsOrThrow()
-            setPackageState(engine, AiModelInstallState.Downloading(0, formulaPackage.totalBytes))
+            setPackageState(key, AiModelInstallState.Downloading(0, formulaPackage.totalBytes))
 
             val bytes = LongArray(formulaPackage.artifacts.size)
             var visiblePercent = -1L
@@ -173,7 +192,7 @@ class AiModelStore internal constructor(
                                         val percent = total * 100 / formulaPackage.totalBytes
                                         if (percent != visiblePercent) {
                                             visiblePercent = percent
-                                            setPackageState(engine, AiModelInstallState.Downloading(total, formulaPackage.totalBytes))
+                                            setPackageState(key, AiModelInstallState.Downloading(total, formulaPackage.totalBytes))
                                         }
                                     }
                                     began.complete(Unit)
@@ -191,19 +210,19 @@ class AiModelStore internal constructor(
                 jobs.awaitAll()
             }
 
-            setPackageState(engine, AiModelInstallState.Verifying)
+            setPackageState(key, AiModelInstallState.Verifying)
             File(staging, VERIFIED_MARKER).writeText(formulaPackage.marker)
             installStagedDirectory(staging, formulaPackage.directory)
-            finishDownload(engine) { current ->
-                val next = current.withFormula(engine, AiModelInstallState.Installed)
-                next.copy(
+            finishDownload(key) { current ->
+                val next = current.withPackage(key, AiModelInstallState.Installed)
+                if (key is PackageKey.Formula) next.copy(
                     formulaEngine = formulaEngineInUse(chosenFormulaEngine, next.installedFormulaEngines),
-                )
+                ) else next
             }
             log.event("ai") { "${formulaPackage.name} installed; in use=${_state.value.formulaEngine.name}" }
         } catch (cancelled: CancellationException) {
             staging.deleteRecursively()
-            setPackageState(engine, AiModelInstallState.NotInstalled)
+            setPackageState(key, AiModelInstallState.NotInstalled)
             log.event("ai") { "${formulaPackage.name} download cancelled" }
             throw cancelled
         } catch (failure: Exception) {
@@ -213,7 +232,7 @@ class AiModelStore internal constructor(
             log.failure("ai", "${formulaPackage.name} download after $completedBytes bytes", failure)
             staging.deleteRecursively()
             val failed = AiModelInstallState.Failed(failure.message?.takeIf { it.isNotBlank() } ?: Strings.download_failed)
-            finishDownload(engine) { it.withFormula(engine, failed) }
+            finishDownload(key) { it.withPackage(key, failed) }
         }
     }
 
@@ -221,8 +240,13 @@ class AiModelStore internal constructor(
      * One package's state alone. A copy, not a fresh [AiModelsState]: rebuilding the whole state
      * from the fields one download knows about would reset the others on every progress tick.
      */
-    private fun setPackageState(engine: FormulaEngine, install: AiModelInstallState) {
-        _state.update { it.withFormula(engine, install) }
+    private fun setPackageState(key: PackageKey, install: AiModelInstallState) {
+        _state.update { it.withPackage(key, install) }
+    }
+
+    private fun AiModelsState.withPackage(key: PackageKey, install: AiModelInstallState): AiModelsState = when (key) {
+        is PackageKey.Formula -> withFormula(key.engine, install)
+        PackageKey.Layout -> copy(pictureLayout = install)
     }
 
     /**
@@ -230,9 +254,9 @@ class AiModelStore internal constructor(
      * the moment the pane shows a failure is a retry, instead of being taken for the job that
      * published it and has not quite returned.
      */
-    private fun finishDownload(engine: FormulaEngine, finished: (AiModelsState) -> AiModelsState) {
+    private fun finishDownload(key: PackageKey, finished: (AiModelsState) -> AiModelsState) {
         synchronized(downloads) {
-            downloads.remove(engine)
+            downloads.remove(key)
             _state.update(finished)
         }
     }
@@ -275,6 +299,24 @@ class AiModelStore internal constructor(
             packages.getValue(engine).directory.deleteRecursively()
             editPreferences { it.copy(deletedFormulaEngines = it.deletedFormulaEngines + engine) }
         }
+    }
+
+    /**
+     * Removes the picture layout model. As with a formula model, the state changes first, so no new
+     * conversion starts on a package being deleted; one already reading holds its graph open. It is
+     * never fetched unasked, so there is no deletion to remember.
+     */
+    override fun deletePictureLayout() {
+        if (_state.value.pictureLayout != AiModelInstallState.Installed) return
+        _state.update { it.copy(pictureLayout = AiModelInstallState.NotInstalled) }
+        log.event("ai") { "picture layout model deleted" }
+        scope.launch { layoutPackage.directory.deleteRecursively() }
+    }
+
+    /** The verified picture layout graph, or null until its package is installed. */
+    fun installedPictureLayoutFile(): File? {
+        if (_state.value.pictureLayout != AiModelInstallState.Installed) return null
+        return File(layoutPackage.directory, AiModelCatalog.PICTURE_LAYOUT_MODEL.fileName)
     }
 
     private suspend fun editPreferences(transform: (AiModelChoices) -> AiModelChoices) {
@@ -359,7 +401,7 @@ class AiModelStore internal constructor(
      * result the marker remembers. A marker for different pins — another model in the same slot —
      * is no marker, so a changed catalog verifies again rather than trusting the old files.
      */
-    private fun verifyInstalledPackage(formulaPackage: FormulaPackage): AiModelInstallState {
+    private fun verifyInstalledPackage(formulaPackage: ModelPackage): AiModelInstallState {
         val directory = formulaPackage.directory
         if (!directory.isDirectory) return AiModelInstallState.NotInstalled
         return try {
@@ -400,7 +442,7 @@ class AiModelStore internal constructor(
 
     /** A process kill cannot run the coroutine's cleanup block, so discard its private staging dir. */
     private fun cleanupStaleDownloads() {
-        val prefixes = packages.values.map { ".${it.directory.name}-" }
+        val prefixes = (packages.values + layoutPackage).map { ".${it.directory.name}-" }
         modelsRoot.listFiles()
             ?.filter { file -> prefixes.any(file.name::startsWith) && file.name.endsWith(".part") }
             ?.forEach(File::deleteRecursively)
@@ -410,14 +452,20 @@ class AiModelStore internal constructor(
         require(isDirectory || mkdirs()) { Strings.cannot_create_model_directory }
     }
 
-    /** One formula model's files: where they install, what they are, and its name in a log line. */
-    private class FormulaPackage(
+    /** One model package's files: where they install, what they are, and its name in a log line. */
+    private class ModelPackage(
         val directory: File,
         val artifacts: List<ModelArtifact>,
         val name: String,
     ) {
         val marker: String = artifacts.joinToString("\n") { "${it.fileName}:${it.bytes}:${it.sha256}" }
         val totalBytes: Long = artifacts.sumOf(ModelArtifact::bytes)
+    }
+
+    /** What one download is of: a formula model's package, or the picture layout model's. */
+    private sealed interface PackageKey {
+        data class Formula(val engine: FormulaEngine) : PackageKey
+        data object Layout : PackageKey
     }
 
     data class FormulaModelFiles(val model: File, val tokenizer: File)
@@ -440,6 +488,9 @@ class AiModelStore internal constructor(
             FormulaEngine.FormulaNetS -> "pp-formulanet-s-v1"
             FormulaEngine.UniMerNetTiny -> "unimernet-tiny-v1"
         }
+
+        /** The picture layout model's install slot, under the same never-renamed rule as [slot]. */
+        internal const val PICTURE_LAYOUT_SLOT = "pp-doclayoutv3-v1"
 
         private fun InputStream.digest(): Pair<Long, String> {
             val digest = MessageDigest.getInstance("SHA-256")

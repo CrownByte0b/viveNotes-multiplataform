@@ -86,6 +86,8 @@ internal fun WorkspacePage(
     onEditGraphSliders: (String) -> Unit = {},
     /** The equation toolkit's Math: the formula in the Math pane. Null where there is no pane. */
     onOpenEquationInMath: ((com.vivenotes.model.Outline.Equation) -> Unit)? = null,
+    /** The picture toolkit's Convert to text; null where nothing reads pictures. */
+    pictureConversion: com.vivenotes.ui.ribbon.document.PictureConversionActions? = null,
 ) {
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
@@ -262,6 +264,7 @@ internal fun WorkspacePage(
         onOpenEquationInMath = onOpenEquationInMath.takeIf { drawMath != null },
         onEquationChange = { equation -> onStateChange { it.updateSelectedEquation(equation.latex, equation.width, equation.height) } },
         onImageBackground = { argb -> onStateChange { it.setSelectedImageBackground(argb) } },
+        pictureConversion = pictureConversion,
         onSelectObjectsInLasso = { path, heights ->
             val captured = latestState
             if (captured.preparesCanvasLassoOffThread(path.size))

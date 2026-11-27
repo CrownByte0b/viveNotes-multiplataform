@@ -79,6 +79,8 @@ fun App(
     /** The platform's recognition models, for Settings → Models. */
     aiModels: AiModels? = null,
     drawMath: com.vivenotes.ui.ribbon.draw.DrawMath? = null,
+    /** Convert to text's reader of pictures; without it the picture toolkit offers no conversion. */
+    pictureReader: com.vivenotes.picturereading.PictureReader? = null,
     appVersion: String = Strings.development,
     search: com.vivenotes.search.ContentSearchService? = null,
     debugLog: DebugLog = remember { DebugLog() },
@@ -124,7 +126,7 @@ fun App(
                     keyBindings = keyBindings, onKeyBindingsChange = onKeyBindingsChange,
                     inputSettings = inputSettings, onInputSettingsChange = onInputSettingsChange,
                     fileActions = fileActions,
-                    accountHost = accountHost, aiModels = aiModels, drawMath = drawMath,
+                    accountHost = accountHost, aiModels = aiModels, drawMath = drawMath, pictureReader = pictureReader,
                     appVersion = appVersion, search = search, onOpenSearchPage = session::openSearchPage,
                     debugLog = debugLog, developmentBuild = developmentBuild, onDarkThemeChange = onDarkThemeChange,
                     updates = updates)

@@ -239,6 +239,8 @@ internal fun PageCanvas(
     onOpenEquationInMath: ((Outline.Equation) -> Unit)? = null,
     onEquationChange: (com.vivenotes.workspace.PendingDrawEquation) -> Unit = {},
     onImageBackground: (Int?) -> Unit = {},
+    /** The picture toolkit's Convert to text; null where nothing reads pictures. */
+    pictureConversion: com.vivenotes.ui.ribbon.document.PictureConversionActions? = null,
     onToggleTodo: (outlineId: String, blockId: String) -> Unit,
     /** Applies a text command and gives the keyboard back to the text box. */
     onTextCommand: ((WorkspaceState) -> WorkspaceState) -> Unit,
@@ -1069,6 +1071,7 @@ internal fun PageCanvas(
                         onToggleObjectLock = onToggleObjectLock,
                         onGroupSelection = ::groupSelection,
                         groupingEnabled = !interaction.inkMoveBusy,
+                        pictureConversion = pictureConversion,
                         onDeleteObjects = onDeleteObjects
                     )
                 }
