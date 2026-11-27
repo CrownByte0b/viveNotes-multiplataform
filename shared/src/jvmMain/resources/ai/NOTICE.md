@@ -1,8 +1,9 @@
 # On-device recognition and math artifacts
 
 viveNotes includes or downloads the following machine-learning artifacts for offline recognition.
-The desktop bundles PP-OCRv6 Small for text and downloads formula models. Legacy PP-OCRv5 assets
-are retained only in Android compatibility test resources and are not shipped in the app.
+The desktop bundles PP-OCRv6 Small for text and downloads formula models and, when asked, a picture
+layout model. Legacy PP-OCRv5 assets are retained only in Android compatibility test resources and
+are not shipped in the app.
 
 ## PP-OCRv6 Small
 
@@ -81,6 +82,19 @@ are retained only in Android compatibility test resources and are not shipped in
   `0ee32c7bfbd9e586364f89f71860476ccb5334e35674a61f3df5e0553d6a6dcc`
 - Downloaded tokenizer SHA-256:
   `2811d82701ec97c192fa256aa2b4516929373870ae660326cc5b1dc879b95ff2`
+
+## PP-DocLayoutV3
+
+- Convert to text's layout model, downloaded only when the user asks (Settings → Models, or the
+  first conversion)
+- Upstream project: <https://github.com/PaddlePaddle/PaddleOCR> (layout module of PaddleOCR-VL-1.5)
+- Upstream model: <https://huggingface.co/PaddlePaddle/PP-DocLayoutV3>
+- ONNX download, PaddlePaddle's own export:
+  <https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx>, revision
+  `46bbdf188bb0a772c08aed74882ce7e51a8f1ea6`
+- License: Apache License 2.0, Copyright PaddlePaddle Authors
+- Downloaded graph `pp-doclayoutv3.onnx`, 130,502,049 bytes, SHA-256:
+  `45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba`
 
 ## ONNX Runtime
 

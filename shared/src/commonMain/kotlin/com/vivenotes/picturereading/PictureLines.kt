@@ -143,6 +143,21 @@ fun isLoopingLatex(latex: String): Boolean {
     return false
 }
 
+/**
+ * [latex] without equation numbering — `\eqno`/`\leqno` and everything after them, `\tag{…}`,
+ * `\label{…}`, `\nonumber`, `\notag`. A number means nothing in a picture's reading (the formula
+ * model writes `\eqno k` for a stray ∀h), and the equation renderer cannot lay any of them out.
+ */
+fun withoutNumbering(latex: String): String = latex
+    .replace(TRAILING_NUMBER, "")
+    .replace(TAG_OR_LABEL, "")
+    .replace(NO_NUMBER, "")
+    .trim()
+
+private val TRAILING_NUMBER = Regex("\\\\l?eqno\\b.*$", RegexOption.DOT_MATCHES_ALL)
+private val TAG_OR_LABEL = Regex("\\\\(?:tag\\*?|label)\\s*\\{[^{}]*}")
+private val NO_NUMBER = Regex("\\\\(?:nonumber|notag)\\b")
+
 private const val PROSE_WORDS = 3
 private const val LOOP_WINDOW = 10
 private const val LOOP_REPEATS = 6

@@ -119,6 +119,7 @@ dependencies {
 
     testImplementation(libs.kotlin.testJunit)
     testImplementation(libs.junit)
+    testImplementation(libs.compose.uiTest)
 }
 
 val buildWaylandEgl = tasks.register<BuildWaylandEgl>("buildWaylandEgl") {

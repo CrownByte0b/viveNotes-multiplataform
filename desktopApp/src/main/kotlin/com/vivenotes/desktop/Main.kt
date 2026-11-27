@@ -8,7 +8,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import com.vivenotes.App
 import com.vivenotes.desktop.titlebar.TitleBar
 import com.vivenotes.desktop.touch.DesktopTouch
 import com.vivenotes.desktop.update.DesktopUpdates
@@ -103,20 +102,7 @@ private fun launchStandardWindow(notes: DesktopNotes, profile: DesktopProfile, l
                 DesktopTouch.attachPointers(window, log)
                 CopyOnlyDrops.install(window, log)
             }
-            App(notes.session, remember(window) { notes.pictures(window) }, notes.interfaceSettings,
-                notes::updateInterfaceSettings, notes.viewSettings, notes::updateViewSettings,
-                notes.keyBindings, notes::updateKeyBindings,
-                inputSettings = notes.inputSettings, onInputSettingsChange = notes::updateInputSettings,
-                notebookFiles = remember(window) { notes.notebookFiles(window) }, thumbnails = notes.thumbnails,
-                pdfExporter = remember(window) { notes.pdfExporter(window) },
-                fileImporter = remember(window) { notes.fileImporter(window) },
-                onEditorDefaultsChange = notes::updateEditorDefaults,
-                onShapeSettingsChange = notes::updateShapeSettings, onInkSettingsChange = notes::updateInkSettings,
-                accountHost = notes.sync?.accountHost,
-                aiModels = notes.aiModels, drawMath = notes.drawMath, pictureReader = notes.pictureReader,
-                search = notes.search,
-                appVersion = DesktopBuildInfo.version, debugLog = log, developmentBuild = profile.developmentBuild,
-                clipboardHtml = notes.clipboardHtml, onDarkThemeChange = { titleBar.dark = it }, updates = updates)
+            DesktopApp(notes, window, log, profile.developmentBuild, updates, onDarkThemeChange = { titleBar.dark = it })
         }
     }
 }

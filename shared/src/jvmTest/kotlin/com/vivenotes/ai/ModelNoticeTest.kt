@@ -1,0 +1,24 @@
+package com.vivenotes.ai
+
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Every model the app bundles or downloads is credited in `ai/NOTICE.md`, which ships with the app,
+ * by the digest it is pinned to: a new or changed pin without its notice fails here.
+ */
+class ModelNoticeTest {
+    private val notice = checkNotNull(ModelNoticeTest::class.java.getResourceAsStream("/ai/NOTICE.md")) {
+        "ai/NOTICE.md is not on the classpath"
+    }.use { it.readBytes().decodeToString() }
+
+    @Test
+    fun everyPinnedModelIsCreditedByItsDigest() {
+        val pinned = AiModelCatalog.BUNDLED_TEXT.map { it.fileName to it.sha256 } +
+            FormulaEngine.entries.flatMap { AiModelCatalog.formulaArtifacts(it) }.map { it.fileName to it.sha256 } +
+            AiModelCatalog.pictureLayoutArtifacts.map { it.fileName to it.sha256 }
+        pinned.distinct().forEach { (name, sha256) ->
+            assertTrue("$name ($sha256) is not credited in ai/NOTICE.md", sha256 in notice)
+        }
+    }
+}

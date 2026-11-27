@@ -151,6 +151,19 @@ class PictureLinesTest {
         assertFalse(isLoopingLatex("x^{2}"))
     }
 
+    /** The real app's g027: `δJ(x;h) = 0 ∀h` came back as `… = 0 \eqno k`, which RaTeX cannot lay out. */
+    @Test
+    fun `equation numbering is taken off a reading`() {
+        assertEquals("\\delta ( x ; h ) = 0", withoutNumbering("\\delta ( x ; h ) = 0 \\eqno k"))
+        assertEquals("a=b", withoutNumbering("a=b \\tag{1}"))
+        assertEquals("a=b", withoutNumbering("a=b \\tag*{(1)}"))
+        assertEquals("x^{2}", withoutNumbering("\\label{eq:one} x^{2}"))
+        assertEquals("x", withoutNumbering("x \\nonumber"))
+        assertEquals("", withoutNumbering("\\leqno (3) y"))
+        // Commands that merely start the same way are formulas, not numbers.
+        assertEquals("a \\equiv b \\notagged", withoutNumbering("a \\equiv b \\notagged"))
+    }
+
     @Test
     fun `prose with symbols in it is words`() {
         assertFalse(isFormulaRow("To make life easier, we take logarithms:", 1f))

@@ -193,7 +193,7 @@ suspend fun readPicture(
     if (recognizer.formulasAvailable && total > 0) {
         onProgress(PictureReadingProgress.Formulas(0, total))
         // A reading stuck in a loop is no reading: the formula stays a picture.
-        fun usable(latex: String) = latex.trim().takeUnless { it.isEmpty() || isLoopingLatex(it) }
+        fun usable(latex: String) = withoutNumbering(latex).takeUnless { it.isEmpty() || isLoopingLatex(it) }
         formulas.forEach { block ->
             val crop = block.crop ?: block.seed
             block.latex = usable(recognizer.readFormula(crop.padded(crop.height * FORMULA_PADDING, width, height)))
