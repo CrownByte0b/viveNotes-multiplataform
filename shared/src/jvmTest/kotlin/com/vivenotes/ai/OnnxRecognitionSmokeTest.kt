@@ -243,6 +243,46 @@ class OnnxRecognitionSmokeTest {
         assertFormulaRead(models!!, FormulaEngine.UniMerNetSmall)
     }
 
+    /** Base's wider memory and cache come from its graph; the loop and preprocessing are Small's. */
+    @Test
+    fun uniMerNetBaseReadsAPrintedFormula() = runBlocking {
+        val models = seededStore(FormulaEngine.UniMerNetBase)
+        assumeTrue("UniMERNet Base is not installed in the development profile", models != null)
+        assertFormulaRead(models!!, FormulaEngine.UniMerNetBase)
+    }
+
+    /** Small and Base are two families: choosing one closes the other's graphs, even while held. */
+    @Test
+    fun switchingBetweenSmallAndBaseReloadsTheCorrectGraphsWhileHeld() = runBlocking {
+        val models = seededStore(FormulaEngine.UniMerNetSmall, FormulaEngine.UniMerNetBase)
+        assumeTrue("Small and Base are not both installed in the development profile", models != null)
+        models!!
+        models.selectFormulaEngine(FormulaEngine.UniMerNetSmall)
+        val lines = Collections.synchronizedList(mutableListOf<String>())
+        val engine = OnnxInkRecognitionEngine(models, log = DebugLog(enabled = true) { lines += it })
+        val image = textImage(900, 180, 112f, listOf(Triple("x² + y² = z²", 24f, 130f)))
+        val hold = launch { engine.keepFormulaModelLoaded() }
+        try {
+            withTimeout(60_000) { while (!engine.formulaModelOpen) delay(50) }
+            val small = withTimeout(60_000) { engine.recognizeFormula(image).latex }
+            models.selectFormulaEngine(FormulaEngine.UniMerNetBase)
+            val base = withTimeout(60_000) { engine.recognizeFormula(image).latex }
+            assertTrue("Base read \"$base\"", base.contains("x") && base.contains("="))
+            assertTrue(lines.toString(), lines.any { it.contains("opened UniMerNetBaseEncoder session") })
+            assertTrue(lines.toString(), lines.any { it.contains("opened UniMerNetBaseDecoder session") })
+            assertTrue(lines.toString(), lines.any { it.contains("closed UniMerNetSmallEncoder session") })
+
+            models.selectFormulaEngine(FormulaEngine.UniMerNetSmall)
+            assertEquals(small, withTimeout(60_000) { engine.recognizeFormula(image).latex })
+            assertTrue(lines.toString(), lines.any { it.contains("closed UniMerNetBaseEncoder session") })
+        } finally {
+            hold.cancelAndJoin()
+            image.close()
+            engine.close()
+            models.close()
+        }
+    }
+
     @Test
     fun switchingBetweenTinyAndSmallReloadsTheCorrectGraphsWhileHeld() = runBlocking {
         val models = seededStore(FormulaEngine.UniMerNetTiny, FormulaEngine.UniMerNetSmall)
@@ -284,7 +324,7 @@ class OnnxRecognitionSmokeTest {
     @Test
     fun formulaModelsReadALineShapeBarAsAFraction() = runBlocking {
         registerSkikoComposeImplementation()
-        val installed = listOf(FormulaEngine.UniMerNetSmall, FormulaEngine.FormulaNetS)
+        val installed = listOf(FormulaEngine.UniMerNetSmall, FormulaEngine.FormulaNetS, FormulaEngine.UniMerNetBase)
             .mapNotNull { engine -> seededStore(engine)?.let { engine to it } }
         assumeTrue("no formula model is installed in the development profile", installed.isNotEmpty())
         val ink = InkPageReader.read("page", listOf(

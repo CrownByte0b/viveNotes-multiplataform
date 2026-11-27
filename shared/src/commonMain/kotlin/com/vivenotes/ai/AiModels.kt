@@ -27,6 +27,8 @@ data class AiModelsState(
     val uniMerNet: AiModelInstallState = AiModelInstallState.Verifying,
     /** Desktop UniMERNet Small's package. */
     val uniMerNetSmall: AiModelInstallState = AiModelInstallState.Verifying,
+    /** Desktop UniMERNet Base's package. */
+    val uniMerNetBase: AiModelInstallState = AiModelInstallState.Verifying,
     /** The model formula recognition runs — see [formulaEngineInUse]. */
     val formulaEngine: FormulaEngine = DEFAULT_FORMULA_ENGINE,
     /**
@@ -39,6 +41,7 @@ data class AiModelsState(
         FormulaEngine.UniMerNetSmall -> uniMerNetSmall
         FormulaEngine.UniMerNetTiny -> uniMerNet
         FormulaEngine.FormulaNetS -> formulaLatex
+        FormulaEngine.UniMerNetBase -> uniMerNetBase
     }
 
     fun withFormula(engine: FormulaEngine, install: AiModelInstallState): AiModelsState =
@@ -46,6 +49,7 @@ data class AiModelsState(
             FormulaEngine.UniMerNetSmall -> copy(uniMerNetSmall = install)
             FormulaEngine.UniMerNetTiny -> copy(uniMerNet = install)
             FormulaEngine.FormulaNetS -> copy(formulaLatex = install)
+            FormulaEngine.UniMerNetBase -> copy(uniMerNetBase = install)
         }
 
     val installedFormulaEngines: Set<FormulaEngine>
@@ -98,7 +102,7 @@ data class BundledArtifact(
 
 /**
  * Every model file the app bundles or downloads, pinned by size and SHA-256. Legacy formula
- * packages keep Android's pins; desktop Small and the bundled OCR have independent releases.
+ * packages keep Android's pins; desktop Small and Base and the bundled OCR have independent releases.
  */
 object AiModelCatalog {
     val TEXT_MODEL_NAME get() = Strings.pp_ocrv6_small
@@ -204,11 +208,41 @@ object AiModelCatalog {
         url = UNIMERNET_SMALL_RELEASE_URL + "unimernet-small-tokenizer.json",
     )
 
+    /**
+     * UniMERNet Base (`wanderkid/unimernet_base` at `af898d48`, Apache-2.0), exported the way Small
+     * was — opset 17, INT8 MatMul and Gather weights, float convolutions — by the Android
+     * repository's `simulations/formula-models/unimernet`. The tensor names, input and preprocessing
+     * are Small's; only the hidden and cache widths are larger, and those are read from the graph.
+     * Its tokenizer is Small's, byte for byte.
+     */
+    const val UNIMERNET_BASE_RELEASE_URL =
+        "https://github.com/AquilaIgnis/viveNotes/releases/download/models-unimernet-base-v1/"
+
+    val UNIMERNET_BASE_ENCODER = ModelArtifact(
+        fileName = "unimernet-base-encoder-int8.onnx",
+        bytes = 107_799_626L,
+        sha256 = "fdef71244c267e49e358d8c82ac417ffa8ec0ef39c897454a7fd867232c3edb4",
+        url = UNIMERNET_BASE_RELEASE_URL + "unimernet-base-encoder-int8.onnx",
+    )
+    val UNIMERNET_BASE_DECODER = ModelArtifact(
+        fileName = "unimernet-base-decoder-int8.onnx",
+        bytes = 222_430_140L,
+        sha256 = "9acc9f8fa8856bd9de6835c32b93983ac29bd2603f23eac182661f452ba5e218",
+        url = UNIMERNET_BASE_RELEASE_URL + "unimernet-base-decoder-int8.onnx",
+    )
+    val UNIMERNET_BASE_TOKENIZER = ModelArtifact(
+        fileName = "unimernet-base-tokenizer.json",
+        bytes = 2_140_013L,
+        sha256 = "02c318d9cfa95bf323371762b8f838a82709530274d36dba6eca880f0add6cc4",
+        url = UNIMERNET_BASE_RELEASE_URL + "unimernet-base-tokenizer.json",
+    )
+
     /** One formula model's whole package. UniMERNet's tokenizer is FormulaNet's, bar one newline. */
     fun formulaArtifacts(engine: FormulaEngine): List<ModelArtifact> = when (engine) {
         FormulaEngine.UniMerNetSmall -> listOf(UNIMERNET_SMALL_ENCODER, UNIMERNET_SMALL_DECODER, UNIMERNET_SMALL_TOKENIZER)
         FormulaEngine.UniMerNetTiny -> listOf(UNIMERNET_ENCODER, UNIMERNET_DECODER, FORMULA_TOKENIZER)
         FormulaEngine.FormulaNetS -> listOf(FORMULA_MODEL, FORMULA_TOKENIZER)
+        FormulaEngine.UniMerNetBase -> listOf(UNIMERNET_BASE_ENCODER, UNIMERNET_BASE_DECODER, UNIMERNET_BASE_TOKENIZER)
     }
 
     /** A formula model's whole download, for its row in the Models pane. */

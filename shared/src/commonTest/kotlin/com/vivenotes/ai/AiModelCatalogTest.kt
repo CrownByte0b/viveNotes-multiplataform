@@ -28,6 +28,28 @@ class AiModelCatalogTest {
         assertEquals(209_035_935L, AiModelCatalog.downloadBytes(FormulaEngine.UniMerNetSmall))
     }
 
+    /** The `models-unimernet-base-v1` release's own `SHA256SUMS`; its tokenizer is Small's file. */
+    @Test
+    fun baseUsesItsGithubReleaseAndSmallsTokenizer() {
+        val artifacts = AiModelCatalog.formulaArtifacts(FormulaEngine.UniMerNetBase)
+        assertEquals(
+            listOf(
+                "unimernet-base-encoder-int8.onnx:107799626:fdef71244c267e49e358d8c82ac417ffa8ec0ef39c897454a7fd867232c3edb4",
+                "unimernet-base-decoder-int8.onnx:222430140:9acc9f8fa8856bd9de6835c32b93983ac29bd2603f23eac182661f452ba5e218",
+                "unimernet-base-tokenizer.json:2140013:02c318d9cfa95bf323371762b8f838a82709530274d36dba6eca880f0add6cc4",
+            ),
+            artifacts.map { "${it.fileName}:${it.bytes}:${it.sha256}" },
+        )
+        artifacts.forEach { artifact ->
+            assertEquals(
+                "https://github.com/AquilaIgnis/viveNotes/releases/download/models-unimernet-base-v1/${artifact.fileName}",
+                artifact.url,
+            )
+        }
+        assertEquals(AiModelCatalog.UNIMERNET_SMALL_TOKENIZER.sha256, AiModelCatalog.UNIMERNET_BASE_TOKENIZER.sha256)
+        assertEquals(332_369_779L, AiModelCatalog.downloadBytes(FormulaEngine.UniMerNetBase))
+    }
+
     @Test
     fun formulaPackagesArePinnedToAndroidsArtifacts() {
         assertEquals(
@@ -70,6 +92,7 @@ class AiModelCatalogTest {
         assertEquals("209 MB", formatModelBytes(AiModelCatalog.downloadBytes(FormulaEngine.UniMerNetSmall)))
         assertEquals("113 MB", formatModelBytes(AiModelCatalog.downloadBytes(FormulaEngine.UniMerNetTiny)))
         assertEquals("234 MB", formatModelBytes(AiModelCatalog.downloadBytes(FormulaEngine.FormulaNetS)))
+        assertEquals("332 MB", formatModelBytes(AiModelCatalog.downloadBytes(FormulaEngine.UniMerNetBase)))
         assertEquals("31.1 MB", formatModelBytes(AiModelCatalog.bundledTextBytes))
         assertEquals("1 kB", formatModelBytes(1_416))
         assertEquals("100 MB", formatModelBytes(99_960_000))

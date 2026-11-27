@@ -122,7 +122,8 @@ class OnnxInkRecognitionEngine(
     override suspend fun recognizeFormula(image: Image): FormulaRecognitionResult =
         when (val selected = formulaEngine()) {
             FormulaEngine.FormulaNetS -> recognizeWithFormulaNet(image)
-            FormulaEngine.UniMerNetTiny, FormulaEngine.UniMerNetSmall -> recognizeWithUniMerNet(image, selected)
+            FormulaEngine.UniMerNetTiny, FormulaEngine.UniMerNetSmall, FormulaEngine.UniMerNetBase ->
+                recognizeWithUniMerNet(image, selected)
         }
 
     /**
@@ -149,11 +150,7 @@ class OnnxInkRecognitionEngine(
      * shown, rather than the screen that only wanted it ready.
      */
     private suspend fun loadFormulaModel() {
-        val kinds = when (formulaEngine()) {
-            FormulaEngine.FormulaNetS -> listOf(ModelKind.Formula)
-            FormulaEngine.UniMerNetTiny -> listOf(ModelKind.UniMerNetEncoder, ModelKind.UniMerNetDecoder)
-            FormulaEngine.UniMerNetSmall -> listOf(ModelKind.UniMerNetSmallEncoder, ModelKind.UniMerNetSmallDecoder)
-        }
+        val kinds = ModelKind.formulaGraphs(formulaEngine())
         try {
             withContext(inferenceDispatcher) { everyLane { kinds.forEach { session(it) } } }
         } catch (e: CancellationException) {
@@ -208,12 +205,9 @@ class OnnxInkRecognitionEngine(
      * zero for the first step. Keys are half as wide as values in this decoder.
      */
     private fun decodeUniMerNet(pixels: FloatArray, selected: FormulaEngine): List<Long> {
-        val encoder = session(
-            if (selected == FormulaEngine.UniMerNetSmall) ModelKind.UniMerNetSmallEncoder else ModelKind.UniMerNetEncoder,
-        )
-        val decoder = session(
-            if (selected == FormulaEngine.UniMerNetSmall) ModelKind.UniMerNetSmallDecoder else ModelKind.UniMerNetDecoder,
-        )
+        val (encoderKind, decoderKind) = ModelKind.formulaGraphs(selected)
+        val encoder = session(encoderKind)
+        val decoder = session(decoderKind)
         val ids = ArrayList<Long>()
         OnnxTensor.createTensor(
             environment,
@@ -565,13 +559,12 @@ class OnnxInkRecognitionEngine(
                     environment.createSession(file.absolutePath, options)
                 }
                 ModelKind.UniMerNetEncoder, ModelKind.UniMerNetDecoder,
-                ModelKind.UniMerNetSmallEncoder, ModelKind.UniMerNetSmallDecoder -> {
-                    val selected = if (kind.family == ModelFamily.UniMerNetSmall) FormulaEngine.UniMerNetSmall
-                        else FormulaEngine.UniMerNetTiny
+                ModelKind.UniMerNetSmallEncoder, ModelKind.UniMerNetSmallDecoder,
+                ModelKind.UniMerNetBaseEncoder, ModelKind.UniMerNetBaseDecoder -> {
+                    val selected = checkNotNull(kind.family.formula)
                     val files = models.installedUniMerNetFiles(selected)
                         ?: error(Strings.value_is_not_installed(selected.displayName))
-                    val file = if (kind == ModelKind.UniMerNetEncoder || kind == ModelKind.UniMerNetSmallEncoder)
-                        files.encoder else files.decoder
+                    val file = if (kind.encoder) files.encoder else files.decoder
                     environment.createSession(file.absolutePath, options)
                 }
             }
@@ -593,19 +586,34 @@ class OnnxInkRecognitionEngine(
         }
     }
 
-    /** The graphs that stay resident together — see [session]. */
-    private enum class ModelFamily { Ocr, FormulaNet, UniMerNetTiny, UniMerNetSmall }
+    /** The graphs that stay resident together — see [session] — and the formula model they are, if any. */
+    private enum class ModelFamily(val formula: FormulaEngine?) {
+        Ocr(null),
+        FormulaNet(FormulaEngine.FormulaNetS),
+        UniMerNetTiny(FormulaEngine.UniMerNetTiny),
+        UniMerNetSmall(FormulaEngine.UniMerNetSmall),
+        UniMerNetBase(FormulaEngine.UniMerNetBase),
+    }
 
-    private enum class ModelKind(val family: ModelFamily) {
+    /** One graph. A UniMERNet variant is two, and [encoder] says which of its pair this is. */
+    private enum class ModelKind(val family: ModelFamily, val encoder: Boolean = false) {
         Text(ModelFamily.Ocr),
         Detect(ModelFamily.Ocr),
         /** Picture layout rides with the OCR graphs: a picture is laid out, then its lines are read. */
         Layout(ModelFamily.Ocr),
         Formula(ModelFamily.FormulaNet),
-        UniMerNetEncoder(ModelFamily.UniMerNetTiny),
+        UniMerNetEncoder(ModelFamily.UniMerNetTiny, encoder = true),
         UniMerNetDecoder(ModelFamily.UniMerNetTiny),
-        UniMerNetSmallEncoder(ModelFamily.UniMerNetSmall),
+        UniMerNetSmallEncoder(ModelFamily.UniMerNetSmall, encoder = true),
         UniMerNetSmallDecoder(ModelFamily.UniMerNetSmall),
+        UniMerNetBaseEncoder(ModelFamily.UniMerNetBase, encoder = true),
+        UniMerNetBaseDecoder(ModelFamily.UniMerNetBase);
+
+        companion object {
+            /** [engine]'s graphs, a UniMERNet variant's encoder first. */
+            fun formulaGraphs(engine: FormulaEngine): List<ModelKind> =
+                entries.filter { it.family.formula == engine }.sortedByDescending { it.encoder }
+        }
     }
 
     companion object {

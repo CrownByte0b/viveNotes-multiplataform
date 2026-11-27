@@ -90,11 +90,13 @@ class AiModelStoreTest {
             assertEquals(AiModelInstallState.NotInstalled, state.formulaLatex)
             assertEquals(AiModelInstallState.NotInstalled, state.uniMerNet)
             assertEquals(AiModelInstallState.NotInstalled, state.uniMerNetSmall)
+            assertEquals(AiModelInstallState.NotInstalled, state.uniMerNetBase)
             assertEquals(FormulaEngine.UniMerNetSmall, state.formulaEngine)
             assertFalse(state.formulaReady)
             assertNull(store.installedFormulaFiles())
             assertNull(store.installedUniMerNetFiles())
             assertNull(store.installedUniMerNetFiles(FormulaEngine.UniMerNetSmall))
+            assertNull(store.installedUniMerNetFiles(FormulaEngine.UniMerNetBase))
             // The bundled graphs open from the jar.
             assertEquals(AiModelCatalog.TEXT_MODEL.bytes, store.openTextModel().use { it.readBytes().size.toLong() })
         }
@@ -292,6 +294,48 @@ class AiModelStoreTest {
         }
         store(root, preferences = preferences).use { store ->
             assertEquals(FormulaEngine.UniMerNetSmall, settle(store).formulaEngine)
+        }
+    }
+
+    /**
+     * Base downloads into a slot of its own beside Small's, and takes math over only once Use is
+     * pressed on it; deleting it then hands math back to Small and leaves Small's files alone.
+     */
+    @Test
+    fun baseInstallsBesideSmallAndReadsOnlyOnceChosen() = runBlocking<Unit> {
+        val small = FormulaEngine.UniMerNetSmall
+        val base = FormulaEngine.UniMerNetBase
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        val preferences = InMemoryAiModelPreferences()
+        store(root, downloader = writing, preferences = preferences).use { store ->
+            settle(store)
+            store.download(small)
+            installed(store, small)
+            attempted.clear()
+            store.download(base)
+            assertEquals(small, installed(store, base).formulaEngine)
+            assertEquals(AiModelCatalog.formulaArtifacts(base).map { it.fileName }, attempted.toList())
+
+            val files = store.installedUniMerNetFiles(base)!!
+            assertEquals(File(root, "unimernet-base-v1"), files.encoder.parentFile)
+            assertEquals(AiModelCatalog.UNIMERNET_BASE_ENCODER.bytes, files.encoder.length())
+            assertEquals(AiModelCatalog.UNIMERNET_BASE_DECODER.bytes, files.decoder.length())
+            assertEquals(AiModelCatalog.UNIMERNET_BASE_TOKENIZER.bytes, files.tokenizer.length())
+            assertTrue(File(files.encoder.parentFile, ".verified").isFile)
+            assertEquals(File(root, "unimernet-small-v1"), store.installedUniMerNetFiles(small)!!.encoder.parentFile)
+
+            store.selectFormulaEngine(base)
+            assertEquals(base, store.state.value.formulaEngine)
+            eventually { preferences.load().formulaEngine == base }
+        }
+        store(root, preferences = preferences).use { store ->
+            assertEquals(base, settle(store).formulaEngine)
+            store.delete(base)
+            assertEquals(small, store.state.value.formulaEngine)
+            assertNull(store.installedUniMerNetFiles(base))
+            eventually { !File(root, "unimernet-base-v1").exists() }
+            eventually { base in preferences.load().deletedFormulaEngines }
+            assertTrue(store.installedUniMerNetFiles(small)!!.encoder.isFile)
         }
     }
 

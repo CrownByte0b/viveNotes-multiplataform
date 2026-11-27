@@ -17,6 +17,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.vivenotes.ai.AiModelInstallState
 import com.vivenotes.ai.AiModels
@@ -99,6 +100,34 @@ class ModelsPaneTest {
         onNodeWithTag(ModelsTags.download(FormulaEngine.FormulaNetS)).performClick()
 
         assertEquals(listOf(FormulaEngine.FormulaNetS), models.downloads)
+    }
+
+    /** Base is the fourth row of Math, after the models that read the handwriting corpus better. */
+    @Test
+    fun baseIsListedLastAndOffersDownloadUseAndDelete() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        val base = FormulaEngine.UniMerNetBase
+        setWorkspace()
+        openModels()
+
+        onNodeWithTag(ModelsTags.formula(base))
+            .assertTextContains("UniMERNet Base")
+            .assertTextContains("Largest model · 332 MB")
+        val tops = FormulaEngine.entries.map { onNodeWithTag(ModelsTags.formula(it)).fetchSemanticsNode().boundsInRoot.top }
+        assertEquals(tops.sorted(), tops)
+        assertEquals(base, FormulaEngine.entries.last())
+        onNodeWithTag(ModelsTags.download(base)).performScrollTo().performClick()
+        assertEquals(listOf(base), models.downloads)
+
+        models.state.value = models.state.value.withFormula(base, AiModelInstallState.Installed)
+            .withFormula(FormulaEngine.UniMerNetSmall, AiModelInstallState.Installed)
+            .copy(formulaEngine = FormulaEngine.UniMerNetSmall)
+        onNodeWithTag(ModelsTags.use(base)).performScrollTo().assertIsNotSelected().performClick()
+        assertEquals(listOf(base), models.selections)
+        models.state.value = models.state.value.copy(formulaEngine = base)
+        onNodeWithTag(ModelsTags.use(base)).assertIsSelected().assertTextContains("In use")
+        onNodeWithTag(ModelsTags.use(FormulaEngine.UniMerNetSmall)).assertIsNotSelected()
+        onNodeWithTag(ModelsTags.delete(base)).performScrollTo().performClick()
+        assertEquals(listOf(base), models.deletes)
     }
 
     @Test
@@ -256,6 +285,7 @@ class ModelsPaneTest {
                 formulaLatex = AiModelInstallState.NotInstalled,
                 uniMerNet = AiModelInstallState.NotInstalled,
                 uniMerNetSmall = AiModelInstallState.NotInstalled,
+                uniMerNetBase = AiModelInstallState.NotInstalled,
             ),
         )
         val downloads = mutableListOf<FormulaEngine>()

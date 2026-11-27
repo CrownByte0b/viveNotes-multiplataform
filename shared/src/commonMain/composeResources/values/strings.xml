@@ -12,11 +12,13 @@
     <!-- %1$s = tenths / 10; %2$s = tenths % 10 -->
     <string name="value_value_mb">%1$s.%2$s MB</string>
     <string name="unimernet_small">UniMERNet Small</string>
+    <string name="unimernet_base">UniMERNet Base</string>
     <string name="unimernet_t">UniMERNet-T</string>
     <string name="pp_formulanet_s">PP-FormulaNet-S</string>
     <string name="best_on_algebra">Best on algebra</string>
     <string name="smaller_download">Smaller download</string>
     <string name="reads_matrices">Reads matrices</string>
+    <string name="largest_model">Largest model</string>
     <string name="pp_doclayoutv3">PP-DocLayoutV3</string>
     <string name="pictures_group">Pictures</string>
     <!-- %1$s = the download size, such as "131 MB" -->

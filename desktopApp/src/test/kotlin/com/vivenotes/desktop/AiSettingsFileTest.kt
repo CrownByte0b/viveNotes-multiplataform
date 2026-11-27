@@ -30,6 +30,23 @@ class AiSettingsFileTest {
     }
 
     @Test
+    fun baseChoiceAndDeletionRoundTripByItsName() {
+        val file = Files.createTempFile("ai-settings-base", ".properties").toFile()
+        try {
+            val store = AiSettingsFile(file)
+            store.save(AiModelChoices(formulaEngine = FormulaEngine.UniMerNetBase))
+            assertEquals(AiModelChoices(FormulaEngine.UniMerNetBase), AiSettingsFile(file).load())
+            file.writeText("formulaEngine=UniMerNetSmall\ndeletedFormulaModels=UniMerNetBase\n")
+            assertEquals(
+                AiModelChoices(FormulaEngine.UniMerNetSmall, setOf(FormulaEngine.UniMerNetBase)),
+                store.load(),
+            )
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun noChoiceUntilOneIsMadeAndEveryChoiceIsKept() {
         val directory = Files.createTempDirectory("ai-settings").toFile()
         try {

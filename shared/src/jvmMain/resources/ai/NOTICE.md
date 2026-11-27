@@ -70,6 +70,23 @@ are not shipped in the app.
 - Downloaded tokenizer SHA-256:
   `02c318d9cfa95bf323371762b8f838a82709530274d36dba6eca880f0add6cc4`
 
+## UniMERNet Base
+
+- Downloaded only when the user asks (Settings → Models)
+- Upstream model: <https://huggingface.co/wanderkid/unimernet_base>
+- Source revision: `af898d48ebb1765cd3511d88f5d5f7c92279c731`
+- Upstream project: <https://github.com/opendatalab/UniMERNet>
+- License: Apache License 2.0
+- ONNX conversion and INT8 MatMul/Gather weight quantization: `simulations/formula-models/unimernet`
+  in the viveNotes Android repository
+- ONNX and tokenizer download:
+  <https://github.com/AquilaIgnis/viveNotes/releases/tag/models-unimernet-base-v1>
+- Downloaded encoder SHA-256:
+  `fdef71244c267e49e358d8c82ac417ffa8ec0ef39c897454a7fd867232c3edb4`
+- Downloaded decoder SHA-256:
+  `9acc9f8fa8856bd9de6835c32b93983ac29bd2603f23eac182661f452ba5e218`
+- Tokenizer: UniMERNet Small's, byte-identical (same SHA-256 as above)
+
 ## PP-FormulaNet-S
 
 - Upstream model: <https://huggingface.co/PaddlePaddle/PP-FormulaNet-S>

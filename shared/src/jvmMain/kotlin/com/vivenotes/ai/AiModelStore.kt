@@ -136,6 +136,7 @@ class AiModelStore internal constructor(
                 formulaLatex = formula.getValue(FormulaEngine.FormulaNetS),
                 uniMerNet = formula.getValue(FormulaEngine.UniMerNetTiny),
                 uniMerNetSmall = formula.getValue(FormulaEngine.UniMerNetSmall),
+                uniMerNetBase = formula.getValue(FormulaEngine.UniMerNetBase),
                 formulaEngine = formulaEngineInUse(choices.formulaEngine, installed),
                 pictureLayout = layout,
             )
@@ -487,6 +488,7 @@ class AiModelStore internal constructor(
             FormulaEngine.UniMerNetSmall -> "unimernet-small-v1"
             FormulaEngine.FormulaNetS -> "pp-formulanet-s-v1"
             FormulaEngine.UniMerNetTiny -> "unimernet-tiny-v1"
+            FormulaEngine.UniMerNetBase -> "unimernet-base-v1"
         }
 
         /** The picture layout model's install slot, under the same never-renamed rule as [slot]. */

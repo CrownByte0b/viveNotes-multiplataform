@@ -11,6 +11,8 @@ import com.vivenotes.localization.Strings
  * read the handwritten matrix, which FormulaNet-S read 9 times in 11. Both stay installable, and the
  * user picks. The desktop Small export read 77/88 at stem 4 on the same corpus, so it is preferred
  * when installed. Tiny stays available as a smaller download, and explicit choices are retained.
+ * UniMERNet Base, the largest, read only 44/88 at stem 4 (43 at 3, 37 at 6) on that corpus, below
+ * every other model, so it comes last: it reads only when it is chosen or nothing else is installed.
  *
  * [stemPx] is the stroke width each model was measured best at, stated in the 384-square frame
  * [recognitionStemSize] uses for every width. That frame is only the yardstick — UniMERNet's own
@@ -21,6 +23,7 @@ enum class FormulaEngine(val stemPx: Float) {
     UniMerNetSmall(UNIMERNET_STEM_PX),
     UniMerNetTiny(UNIMERNET_STEM_PX),
     FormulaNetS(RECOGNITION_STEM_PX),
+    UniMerNetBase(UNIMERNET_STEM_PX),
 }
 
 /** The name a person reads for a formula model, in the Models pane and in log lines. */
@@ -29,6 +32,7 @@ val FormulaEngine.displayName: String
         FormulaEngine.UniMerNetSmall -> Strings.unimernet_small
         FormulaEngine.UniMerNetTiny -> Strings.unimernet_t
         FormulaEngine.FormulaNetS -> Strings.pp_formulanet_s
+        FormulaEngine.UniMerNetBase -> Strings.unimernet_base
     }
 
 /** What each is measurably better at — `simulations/formula-models` — as Android's pane says it. */
@@ -37,9 +41,10 @@ val FormulaEngine.strength: String
         FormulaEngine.UniMerNetSmall -> Strings.best_on_algebra
         FormulaEngine.UniMerNetTiny -> Strings.smaller_download
         FormulaEngine.FormulaNetS -> Strings.reads_matrices
+        FormulaEngine.UniMerNetBase -> Strings.largest_model
     }
 
-/** Both UniMERNet variants read best at stem 3–4 on the handwriting corpus. */
+/** Every UniMERNet variant reads best at stem 3–4 on the handwriting corpus. */
 internal const val UNIMERNET_STEM_PX = 4f
 
 /** The model everyone ends up on unless they pick another, and the one a launch fetches unasked. */
