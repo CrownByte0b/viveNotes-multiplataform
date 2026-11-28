@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
@@ -276,13 +277,59 @@ class ModelsPaneTest {
     }
 
     @Test
-    fun withoutPaddleOcrVlToOfferThereIsNoRow() = runDesktopComposeUiTest(width = 1600, height = 900) {
+    fun withoutPaddleOcrVlToOfferThereIsNoRowAndNoMultimodalGroup() = runDesktopComposeUiTest(width = 1600, height = 900) {
         setWorkspace()
         openModels()
 
         onNodeWithTag(ModelsTags.PictureLayout).assertExists()
         onAllNodesWithTag(ModelsTags.PictureReader).assertCountEquals(0)
+        onNodeWithText("Multimodal").assertDoesNotExist()
     }
+
+    /** The layout model sits with the bundled OCR it works with, alone now that SLANet+ is gone. */
+    @Test
+    fun theLayoutModelIsInTheOcrGroupBelowTheBundledOcr() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.state.value = models.state.value.copy(pictureLayout = AiModelInstallState.NotInstalled)
+        setWorkspace()
+        openModels()
+
+        onNodeWithTag(ModelsTags.PictureLayout).performScrollTo()
+            .assertTextContains("PP-DocLayoutV3")
+            .assertTextContains("Finds titles, paragraphs, formulas and tables · 131 MB")
+        onNodeWithText("SLANet+", substring = true).assertDoesNotExist()
+        onNodeWithText("Pictures").assertDoesNotExist()
+        onNodeWithText("Text").assertDoesNotExist()
+        val ocr = top { onNodeWithText("OCR") }
+        val bundled = top { onNodeWithTag(ModelsTags.TextModel) }
+        val layout = top { onNodeWithTag(ModelsTags.PictureLayout) }
+        val math = top { onNodeWithText("Math") }
+        assertTrue(math < ocr && ocr < bundled && bundled < layout, "math $math, OCR $ocr, bundled $bundled, layout $layout")
+
+        onNodeWithTag(ModelsTags.PictureLayoutDownload).performClick()
+        assertEquals(1, models.layoutDownloads)
+        models.state.value = models.state.value.copy(pictureLayout = AiModelInstallState.Installed)
+        onNodeWithTag(ModelsTags.PictureLayoutDelete).performScrollTo().performClick()
+        assertEquals(1, models.layoutDeletes)
+    }
+
+    /** PaddleOCR-VL reads pictures whole, so it is a group of its own after OCR's. */
+    @Test
+    fun paddleOcrVlIsInAMultimodalGroupAfterOcr() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.readerBytes = 1_855_000_000L
+        models.state.value = models.state.value.copy(pictureReader = AiModelInstallState.NotInstalled)
+        setWorkspace()
+        openModels()
+
+        onNodeWithTag(ModelsTags.PictureReader).performScrollTo()
+        val layout = top { onNodeWithTag(ModelsTags.PictureLayout) }
+        val multimodal = top { onNodeWithText("Multimodal") }
+        val reader = top { onNodeWithTag(ModelsTags.PictureReader) }
+        assertTrue(layout < multimodal && multimodal < reader, "layout $layout, Multimodal $multimodal, reader $reader")
+    }
+
+    /** Where a node's top is in the window, for the order of the pane's groups and rows. */
+    private fun ComposeUiTest.top(node: ComposeUiTest.() -> SemanticsNodeInteraction): Float =
+        node().fetchSemanticsNode().boundsInRoot.top
 
     private fun ComposeUiTest.assertPaints(tag: String, expected: Color, tolerance: Float = 0.05f) {
         val pixels = onNodeWithTag(tag).captureToImage().toPixelMap()
@@ -326,7 +373,11 @@ class ModelsPaneTest {
         var readerBytes = 0L
         var readerDownloads = 0
         var readerDeletes = 0
+        var layoutDownloads = 0
+        var layoutDeletes = 0
         override val pictureReaderBytes: Long get() = readerBytes
+        override fun downloadPictureLayout() { layoutDownloads++ }
+        override fun deletePictureLayout() { layoutDeletes++ }
         override fun downloadPictureReader() { readerDownloads++ }
         override fun deletePictureReader() { readerDeletes++ }
         override fun download(engine: FormulaEngine) { downloads += engine }

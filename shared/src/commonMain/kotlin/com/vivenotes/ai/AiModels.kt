@@ -32,15 +32,15 @@ data class AiModelsState(
     /** The model formula recognition runs — see [formulaEngineInUse]. */
     val formulaEngine: FormulaEngine = DEFAULT_FORMULA_ENGINE,
     /**
-     * The picture models' package: PP-DocLayoutV3, which finds a picture's titles, paragraphs,
-     * formulas, figures and tables for Convert to text, and SLANet+, which finds a table's rows and
-     * columns. A download of its own, never fetched unasked; without it a picture is read line by line.
+     * PP-DocLayoutV3's package: it finds a picture's titles, paragraphs, formulas, figures and tables
+     * for Convert to text. A download of its own, never fetched unasked; without it a picture is read
+     * line by line.
      */
     val pictureLayout: AiModelInstallState = AiModelInstallState.Verifying,
     /**
      * PaddleOCR-VL with the llama.cpp runtime that runs it on the graphics card: when installed,
      * Convert to text reads lines, tables and formulas with it (VL6). A download of its own, never
-     * fetched unasked; without it the picture models and the bundled OCR read as before.
+     * fetched unasked; without it the layout model and the bundled OCR read as before.
      */
     val pictureReader: AiModelInstallState = AiModelInstallState.Verifying,
 ) {
@@ -290,32 +290,10 @@ object AiModelCatalog {
     )
 
     /**
-     * PaddlePaddle's own ONNX export of SLANet+ (Apache-2.0), PaddleOCR's table structure model,
-     * pinned the same way. Given a table cut out of a picture it writes the table as HTML structure
-     * tokens — rows, cells, spans — with a box for every cell; Convert to text fills those cells
-     * with the lines read inside them.
-     *
-     * Chosen over working the grid out from ruling lines and the text's alignment: on photographed
-     * handwritten tables (truth tables, lab notebooks, whiteboards) it found the right grid in 12
-     * tables that geometry got wrong, against 5 the other way; see `memory/picture-reading.md`.
+     * The picture layout package: the layout graph alone. It once carried SLANet+ for tables' grids
+     * too; PaddleOCR-VL reads tables whole, and without it a table is read row by row.
      */
-    const val PICTURE_TABLE_URL =
-        "https://huggingface.co/PaddlePaddle/SLANet_plus_onnx/resolve/" +
-            "7dbe640e127602bf506815e822c09758de73c482/inference.onnx"
-
-    val PICTURE_TABLE_MODEL = ModelArtifact(
-        fileName = "slanet-plus.onnx",
-        bytes = 7_782_138L,
-        sha256 = "7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da",
-        url = PICTURE_TABLE_URL,
-    )
-
-    /**
-     * The picture models' package: the layout graph and the table structure graph. One package
-     * because a table is only ever found by the layout model, so neither is any use to Convert to
-     * text without the other.
-     */
-    val pictureLayoutArtifacts: List<ModelArtifact> get() = listOf(PICTURE_LAYOUT_MODEL, PICTURE_TABLE_MODEL)
+    val pictureLayoutArtifacts: List<ModelArtifact> get() = listOf(PICTURE_LAYOUT_MODEL)
 
     /**
      * PaddleOCR-VL-1.6 (Apache-2.0), PaddlePaddle's official GGUF for llama.cpp, pinned to one
@@ -374,7 +352,7 @@ object AiModelCatalog {
     /** PaddleOCR-VL's download on this platform, for its row in the Models pane. */
     fun pictureReaderBytes(windows: Boolean): Long = pictureReaderArtifacts(windows).sumOf(ModelArtifact::bytes)
 
-    /** The picture models' download, for its row in the Models pane. */
+    /** The picture layout model's download, for its row in the Models pane. */
     val pictureLayoutBytes: Long get() = pictureLayoutArtifacts.sumOf(ModelArtifact::bytes)
 
     /** What the bundled OCR costs on disk. */

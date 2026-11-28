@@ -317,22 +317,12 @@ class PictureReadingTest {
 
     /** hand-15's x | y table: the layout model calls each "-4-5 = -9" cell a display formula. */
     @Test
-    fun `a table with a grid is a table, and holds the regions inside it`() = runBlocking {
+    fun `a table read whole is a table, and holds the regions inside it`() = runBlocking {
         val tableBox = box(100, 200, 700, 400)
         val recognizer = TableRecognizer(
-            lineTexts = listOf(
-                box(100, 100, 600, 140) to "Table of values",
-                box(120, 220, 380, 260) to "x", box(420, 220, 680, 260) to "y = x-5",
-                box(120, 320, 380, 360) to "-4", box(420, 320, 680, 360) to "-4-5 = -9",
-                box(100, 500, 600, 540) to "Each row is a point",
-            ),
-            regions = listOf(
-                detection("paragraph_title", 0.7f, box(90, 90, 610, 150), rank = 1),
-                detection("table", 0.6f, tableBox, rank = 2),
-                detection("display_formula", 0.45f, box(410, 310, 690, 370), rank = 3),
-                detection("text", 0.8f, box(90, 490, 610, 550), rank = 4),
-            ),
-            grid = { evenGrid(it, 2, 2, headerRows = 1) },
+            lineTexts = HAND_15_LINES,
+            regions = hand15Regions(tableBox),
+            cells = { listOf(listOf("x", "y = x-5"), listOf("-4", "-4-5 = -9")) },
         )
 
         val document = readPicture(recognizer)
@@ -344,31 +334,33 @@ class PictureReadingTest {
         ), document.summary())
         assertEquals(listOf(tableBox), recognizer.tables)
         assertTrue("read ${recognizer.formulas}", recognizer.formulas.isEmpty())
-        assertTrue((document.elements[1] as PictureElement.Table).headerRow)
     }
 
-    /** hand-14: the layout model called a ruled page of lab notes a table, and its grid shows it is not. */
+    /**
+     * Without a reader that reads tables whole (no PaddleOCR-VL, and no table model since SLANet+
+     * went), the table is its rows and holds nothing: the formula the layout model found in it is
+     * read as one.
+     */
     @Test
-    fun `a table whose grid reads as a page of notes is read as paragraphs`() = runBlocking {
-        val page = box(0, 0, 1000, 400)
-        val recognizer = TableRecognizer(
-            lineTexts = listOf(
-                box(20, 20, 900, 60) to "Title: Synthesis of Diethylbenzylphosphonate",
-                box(20, 70, 900, 110) to "Reference: SOP No 135 Purification",
-                box(20, 300, 900, 340) to "Apparatus: round flask, magnetic stirrer",
-            ),
-            regions = listOf(detection("table", 0.84f, page, rank = 1)),
-            grid = { evenGrid(it, 3, 1) },
-        )
+    fun `a table no reader read whole is read row by row, and the formula in it is read as one`() = runBlocking {
+        val tableBox = box(100, 200, 700, 400)
+        val recognizer = TableRecognizer(lineTexts = HAND_15_LINES, regions = hand15Regions(tableBox))
+
+        val document = readPicture(recognizer)
 
         assertEquals(listOf(
-            "Body: Title: Synthesis of Diethylbenzylphosphonate Reference: SOP No 135 Purification",
-            "Body: Apparatus: round flask, magnetic stirrer",
-        ), readPicture(recognizer).summary())
+            "Heading: Table of values",
+            "Body: x\ty = x-5",
+            "Body: -4",
+            "Formula: x^{2}",
+            "Body: Each row is a point",
+        ), document.summary())
+        assertEquals(listOf(tableBox), recognizer.tables)
+        assertEquals(1, recognizer.formulas.size)
     }
 
     @Test
-    fun `a table whose grid cannot be held is read row by row with its cells apart`() = runBlocking {
+    fun `a table whose cells cannot be held is read row by row with its cells apart`() = runBlocking {
         val recognizer = TableRecognizer(
             lineTexts = listOf(
                 box(50, 100, 300, 140) to "CITY",
@@ -377,14 +369,14 @@ class PictureReadingTest {
                 box(400, 160, 700, 200) to "Ireland",
             ),
             regions = listOf(detection("table", 0.7f, box(40, 90, 710, 210), rank = 4)),
-            grid = { evenGrid(it, 2, 1) },
+            cells = { listOf(listOf("CITY COUNTRY"), listOf("Dublin Ireland")) },
         )
 
         assertEquals(listOf("Body: CITY\tCOUNTRY", "Body: Dublin\tIreland"), readPicture(recognizer).summary())
     }
 
     @Test
-    fun `a table whose grid fails is read row by row, and the rest of the picture still is`() = runBlocking {
+    fun `a table whose reading fails is read row by row, and the rest of the picture still is`() = runBlocking {
         val recognizer = TableRecognizer(
             lineTexts = listOf(
                 box(50, 20, 450, 60) to "Capitals",
@@ -395,18 +387,18 @@ class PictureReadingTest {
                 detection("paragraph_title", 0.8f, box(40, 10, 460, 70), rank = 1),
                 detection("table", 0.7f, box(40, 90, 710, 150), rank = 2),
             ),
-            grid = { throw IllegalStateException("the table graph would not run") },
+            cells = { throw IllegalStateException("the server stopped answering") },
         )
 
         assertEquals(listOf("Heading: Capitals", "Body: Dublin\tIreland"), readPicture(recognizer).summary())
     }
 
     @Test
-    fun `cancelling while a table's grid is found stops the reading`() {
+    fun `cancelling while a table is read stops the reading`() {
         val recognizer = TableRecognizer(
             lineTexts = listOf(box(50, 100, 300, 140) to "Dublin"),
             regions = listOf(detection("table", 0.7f, box(40, 90, 710, 150), rank = 1)),
-            grid = { throw CancellationException("stopped") },
+            cells = { throw CancellationException("stopped") },
         )
 
         val failure = runCatching { runBlocking { readPicture(recognizer) } }.exceptionOrNull()
@@ -414,7 +406,7 @@ class PictureReadingTest {
         assertTrue("$failure", failure is CancellationException)
     }
 
-    /** VL2: PaddleOCR-VL reads a table's cells itself; no grid is asked for. */
+    /** VL2: PaddleOCR-VL reads a table's cells itself. */
     @Test
     fun `a table its reader reads whole is a table, its columns sized by their text`() = runBlocking {
         val recognizer = TableRecognizer(
@@ -428,8 +420,15 @@ class PictureReadingTest {
         assertEquals(listOf("Table:  | Trial 1 / Mass of beaker and hydrate | 51.27"), document.summary())
         val table = document.elements.single() as PictureElement.Table
         assertEquals(listOf(26f, 7f), table.columnWidths)
-        assertTrue("asked for a grid: ${recognizer.tables}", recognizer.tables.isEmpty())
+        assertEquals(listOf(box(40, 90, 710, 210)), recognizer.tables)
     }
+
+    private fun hand15Regions(tableBox: PixelBox) = listOf(
+        detection("paragraph_title", 0.7f, box(90, 90, 610, 150), rank = 1),
+        detection("table", 0.6f, tableBox, rank = 2),
+        detection("display_formula", 0.45f, box(410, 310, 690, 370), rank = 3),
+        detection("text", 0.8f, box(90, 490, 610, 550), rank = 4),
+    )
 
     /** VL3: a reading that carries its math needs no masks, no inline formulas, and no symbol count. */
     @Test
@@ -477,3 +476,11 @@ class PictureReadingTest {
         assertTrue("$failure", failure is CancellationException)
     }
 }
+
+/** hand-15's lines: a title, a two-row x | y table, a sentence under it. */
+private val HAND_15_LINES = listOf(
+    box(100, 100, 600, 140) to "Table of values",
+    box(120, 220, 380, 260) to "x", box(420, 220, 680, 260) to "y = x-5",
+    box(120, 320, 380, 360) to "-4", box(420, 320, 680, 360) to "-4-5 = -9",
+    box(100, 500, 600, 540) to "Each row is a point",
+)

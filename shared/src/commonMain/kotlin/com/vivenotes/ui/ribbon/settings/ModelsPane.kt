@@ -69,8 +69,9 @@ object ModelsTags {
 /**
  * Settings → Models, docked beside the canvas: Android's Integrated pane. Its Math group lists the
  * formula recognition models, one row each — Download until installed, then Use and Delete, with
- * the model in use marked "In use". Text is the bundled OCR, which has nothing to do. Pictures is
- * Convert to text's layout models and PaddleOCR-VL, desktop additions: Download, then Delete.
+ * the model in use marked "In use". OCR is the bundled text recognizer, which has nothing to do,
+ * and Convert to text's layout model. Multimodal is PaddleOCR-VL, which reads pictures whole. The
+ * layout model and PaddleOCR-VL are desktop additions: Download, then Delete.
  */
 @Composable
 internal fun ModelsPane(models: AiModels?, onClose: () -> Unit) {
@@ -91,18 +92,20 @@ internal fun ModelsPane(models: AiModels?, onClose: () -> Unit) {
                     )
                 }
             }
-            PaneGroup(Strings.text) { TextModelRow(state.handwritingText) }
-            PaneGroup(Strings.pictures_group) {
+            PaneGroup(Strings.ocr_group) {
+                TextModelRow(state.handwritingText)
                 PictureLayoutRow(state.pictureLayout, onDownload = models::downloadPictureLayout,
                     onDelete = models::deletePictureLayout)
-                if (models.pictureReaderBytes > 0) {
+            }
+            if (models.pictureReaderBytes > 0) {
+                PaneGroup(Strings.multimodal_group) {
                     PackageRow(
                         title = Strings.paddleocr_vl,
                         detail = Strings.reads_pictures_on_the_graphics_card_value(formatModelBytes(models.pictureReaderBytes)),
                         install = state.pictureReader,
                         tags = PackageTags(ModelsTags.PictureReader, ModelsTags.PictureReaderDownload,
                             ModelsTags.PictureReaderDelete, ModelsTags.PictureReaderProgress),
-                        first = false,
+                        first = true,
                         onDownload = models::downloadPictureReader,
                         onDelete = models::deletePictureReader,
                     )
@@ -113,18 +116,18 @@ internal fun ModelsPane(models: AiModels?, onClose: () -> Unit) {
 }
 
 /**
- * Convert to text's picture models, layout and table structure: one package, so it is downloaded or
- * deleted, never chosen.
+ * Convert to text's layout model, below the bundled OCR it works with: downloaded or deleted, never
+ * chosen.
  */
 @Composable
 private fun PictureLayoutRow(install: AiModelInstallState, onDownload: () -> Unit, onDelete: () -> Unit) {
     PackageRow(
-        title = Strings.pp_doclayoutv3_and_slanet_plus,
+        title = Strings.pp_doclayoutv3,
         detail = Strings.finds_titles_paragraphs_formulas_and_tables_value(formatModelBytes(AiModelCatalog.pictureLayoutBytes)),
         install = install,
         tags = PackageTags(ModelsTags.PictureLayout, ModelsTags.PictureLayoutDownload,
             ModelsTags.PictureLayoutDelete, ModelsTags.PictureLayoutProgress),
-        first = true,
+        first = false,
         onDownload = onDownload,
         onDelete = onDelete,
     )
@@ -133,7 +136,7 @@ private fun PictureLayoutRow(install: AiModelInstallState, onDownload: () -> Uni
 /** A row's test tags: the row, its Download (and Retry), its Delete, its progress line. */
 private class PackageTags(val row: String, val download: String, val delete: String, val progress: String)
 
-/** A package that is only downloaded or deleted, never chosen: the picture models. */
+/** A package that is only downloaded or deleted, never chosen: the layout model and PaddleOCR-VL. */
 @Composable
 private fun PackageRow(
     title: String,

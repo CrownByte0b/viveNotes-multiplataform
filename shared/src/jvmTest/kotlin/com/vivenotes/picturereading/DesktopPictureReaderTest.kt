@@ -33,9 +33,8 @@ import java.nio.file.Files
 
 /**
  * The desktop side of Convert to text: masking, the layout graph's input and output, and reading
- * through the real engine. The bundled OCR always runs; the picture models (layout and table
- * structure) run when the development profile has them (`devdb/ai_models`, Gradle's
- * `vivenotes.test.formulaModels`), and skip otherwise.
+ * through the real engine. The bundled OCR always runs; the layout model runs when the development
+ * profile has it (`devdb/ai_models`, Gradle's `vivenotes.test.formulaModels`), and skips otherwise.
  */
 class DesktopPictureReaderTest {
     @get:Rule
@@ -155,39 +154,34 @@ class DesktopPictureReaderTest {
         }
     }
 
-    /** With the table model: a printed ruled table's grid, and its cells read into it whole. */
+    /**
+     * A printed ruled table on this computer's models alone: the layout model finds it, and with no
+     * table model (SLANet+ is gone; PaddleOCR-VL reads tables whole) it is read row by row, each
+     * row's cells apart.
+     */
     @Test
-    fun `the table model finds a ruled table's rows and columns, and its cells are read into them`() = runBlocking {
-        val models = seededStore() ?: return@runBlocking assumeTrue("no picture models in the development profile", false)
+    fun `a ruled table the layout model finds is read row by row with its cells apart`() = runBlocking {
+        val models = seededStore() ?: return@runBlocking assumeTrue("no layout model in the development profile", false)
         val engine = OnnxInkRecognitionEngine(models)
         val image = ruledTable()
         try {
-            val structure = withTimeout(60_000) {
-                DesktopPictureRecognizer(image, engine, formulasAvailable = false).table(TABLE_AREA)
-            }
-            assertNotNull(structure)
-            assertEquals("$structure", TABLE_TEXT.size, structure!!.rows)
-            assertEquals("$structure", TABLE_TEXT.first().size, structure.columns)
-            // Boxes come back in the picture's pixels, on the table.
-            structure.cells.forEach { cell ->
-                assertTrue("$cell", cell.box.centerX in TABLE_AREA.left..TABLE_AREA.right &&
-                    cell.box.centerY in TABLE_AREA.top..TABLE_AREA.bottom)
-            }
+            val regions = pictureRegions(withTimeout(60_000) { engine.detectLayout(image) }!!, image.width, image.height)
+            assertTrue("$regions", regions.any { it.kind == LayoutKind.Table && it.box.shareInside(TABLE_AREA) > 0.5f })
 
             val document = withTimeout(60_000) { readPicture(DesktopPictureRecognizer(image, engine, formulasAvailable = false)) }
-            val table = document.elements.filterIsInstance<PictureElement.Table>().single()
-            val cells = table.cells.map { row -> row.map { it.lowercase().replace(" ", "") } }
-            assertEquals("$cells", TABLE_TEXT.size, cells.size)
-            // Every cell's text is in its own cell. The symbols are checked only for being there: the
-            // bundled recognizer reads a lone "H" as "工" and "Li" as "u" wherever they stand.
+            assertTrue("${document.elements}", document.elements.none { it is PictureElement.Table })
+            val rows = document.elements.filterIsInstance<PictureElement.Paragraph>()
+                .map { it.plainText.lowercase().replace(" ", "").split('\t') }
+                .filter { it.size == TABLE_TEXT.first().size }
+            assertEquals("${document.elements}", TABLE_TEXT.size, rows.size)
+            // The names and masses are read exactly; the symbols only for being there: the bundled
+            // recognizer reads a lone "H" as "工" and "Li" as "u" wherever they stand.
             TABLE_TEXT.forEachIndexed { row, expected ->
-                assertEquals("$cells", expected.size, cells[row].size)
-                assertEquals("$cells", expected[0].lowercase(), cells[row][0])
-                assertEquals("$cells", expected[2].lowercase(), cells[row][2])
-                assertTrue("$cells", cells[row][1].isNotBlank())
+                assertEquals("$rows", expected[0].lowercase(), rows[row][0])
+                assertTrue("$rows", rows[row][1].isNotBlank())
+                assertEquals("$rows", expected[2].lowercase(), rows[row][2])
             }
-            assertEquals("symbol", cells[0][1])
-            assertTrue("${document.elements}", document.elements.first() is PictureElement.Paragraph)
+            assertEquals("symbol", rows[0][1])
         } finally {
             image.close()
             engine.close()

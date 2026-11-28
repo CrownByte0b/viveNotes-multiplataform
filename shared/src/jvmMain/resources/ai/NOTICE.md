@@ -113,23 +113,10 @@ are not shipped in the app.
 - Downloaded graph `pp-doclayoutv3.onnx`, 130,502,049 bytes, SHA-256:
   `45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba`
 
-## SLANet+
-
-- Convert to text's table structure model, downloaded with PP-DocLayoutV3 as one package, only when
-  the user asks (Settings → Models, or the first conversion)
-- Upstream project: <https://github.com/PaddlePaddle/PaddleOCR> (table structure recognition module)
-- Upstream model: <https://huggingface.co/PaddlePaddle/SLANet_plus>
-- ONNX download, PaddlePaddle's own export:
-  <https://huggingface.co/PaddlePaddle/SLANet_plus_onnx>, revision
-  `7dbe640e127602bf506815e822c09758de73c482`
-- License: Apache License 2.0, Copyright PaddlePaddle Authors
-- Downloaded graph `slanet-plus.onnx`, 7,782,138 bytes, SHA-256:
-  `7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da`
-
 ## PaddleOCR-VL-1.6
 
 - Convert to text's reader on the graphics card, downloaded only when the user asks (Settings →
-  Models → Pictures), together with the llama.cpp runtime below
+  Models → Multimodal), together with the llama.cpp runtime below
 - Upstream project: <https://github.com/PaddlePaddle/PaddleOCR>
 - Upstream model: <https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6>
 - GGUF download, PaddlePaddle's own: <https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF>,

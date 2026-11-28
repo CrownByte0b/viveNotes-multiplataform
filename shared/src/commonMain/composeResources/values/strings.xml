@@ -20,12 +20,11 @@
     <string name="reads_matrices">Reads matrices</string>
     <string name="largest_model">Largest model</string>
     <string name="pp_doclayoutv3">PP-DocLayoutV3</string>
-    <string name="slanet_plus">SLANet+</string>
-    <string name="pp_doclayoutv3_and_slanet_plus">PP-DocLayoutV3 and SLANet+</string>
     <string name="paddleocr_vl">PaddleOCR-VL</string>
     <!-- %1$s = download size -->
     <string name="reads_pictures_on_the_graphics_card_value">Reads handwriting, tables and formulas on the graphics card · %1$s</string>
-    <string name="pictures_group">Pictures</string>
+    <string name="ocr_group">OCR</string>
+    <string name="multimodal_group">Multimodal</string>
     <!-- %1$s = the download size, such as "131 MB" -->
     <string name="finds_titles_paragraphs_formulas_and_tables_value">Finds titles, paragraphs, formulas and tables · %1$s</string>
     <string name="convert_to_text">Convert to text</string>
@@ -44,7 +43,7 @@
     <string name="layout_model_download_failed">The layout model could not be downloaded.</string>
     <string name="download_the_layout_model">Download the layout model?</string>
     <!-- %1$s = the download size, such as "131 MB" -->
-    <string name="the_layout_model_finds_value">Convert to text finds a picture's titles, paragraphs, formulas, drawings and tables with PP-DocLayoutV3 and SLANet+, a %1$s download that stays on this device. Without it, the picture is read line by line.</string>
+    <string name="the_layout_model_finds_value">Convert to text finds a picture's titles, paragraphs, formulas, drawings and tables with PP-DocLayoutV3, a %1$s download that stays on this device. Without it, the picture is read line by line.</string>
     <string name="download_and_convert">Download and convert</string>
     <string name="convert_without_it">Convert without it</string>
     <string name="normal">Normal</string>

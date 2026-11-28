@@ -87,12 +87,6 @@ interface PictureRecognizer {
     suspend fun readFormula(box: PixelBox): String
 
     /**
-     * The grid of the table in [box] (TB2): its rows, columns and cells, each cell's box in the
-     * picture's pixels. Null when there is no table model, or it found no cell.
-     */
-    suspend fun table(box: PixelBox): TableStructure? = null
-
-    /**
      * The table in [box] read whole, row by row and cell by cell (VL2): a reader that reads tables
      * itself rather than giving a grid to fill. Null when it does not, or could not.
      */
@@ -109,9 +103,9 @@ interface PictureRecognizer {
 }
 
 /**
- * Reads a picture into text, formulas, figures and tables (PR1): layout, tables' grids, lines, text,
- * then formulas, then assembly in reading order. All text is read before any formula, so a formula
- * model that evicts the text recognizer does so once.
+ * Reads a picture into text, formulas, figures and tables (PR1): layout, tables read whole, lines,
+ * text, then formulas, then assembly in reading order. All text is read before any formula, so a
+ * formula model that evicts the text recognizer does so once.
  */
 suspend fun readPicture(
     recognizer: PictureRecognizer,
@@ -122,25 +116,22 @@ suspend fun readPicture(
     onProgress(PictureReadingProgress.Layout)
     val found = recognizer.layout()?.let { pictureRegions(it, width, height) }.orEmpty()
     currentCoroutineContext().ensureActive()
-    // A table whose grid was found holds everything inside it (TB3): the layout model calls a
+    // A table its reader read whole holds everything inside it (TB3): the layout model calls a
     // cell's "-4-5 = -9" a display formula and a column head's "P∧R" an inline one, and both are
     // the table's text.
-    // A grid that could not be found costs the table its grid, not the picture its reading: the
-    // table is read row by row, as it was before tables had grids.
-    val structures = HashMap<LayoutRegion, TableStructure>()
+    // A table that could not be read costs the table its cells, not the picture its reading: the
+    // table is read row by row, as every table is without a reader that reads tables.
     val readTables = HashMap<LayoutRegion, List<List<String>>>()
     found.filter { it.kind == LayoutKind.Table }.forEach { region ->
         try {
-            val cells = recognizer.tableCells(region.box)
-            if (cells != null) readTables[region] = cells
-            else recognizer.table(region.box)?.let { structures[region] = it }
+            recognizer.tableCells(region.box)?.let { readTables[region] = it }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
         }
         currentCoroutineContext().ensureActive()
     }
-    val holding = structures.keys + readTables.keys
+    val holding = readTables.keys
     val regions = if (holding.isEmpty()) found else found.filter { region ->
         region in holding || holding.none { table -> region.box.shareInside(table.box) >= TABLE_HOLDS }
     }
@@ -192,9 +183,7 @@ suspend fun readPicture(
             LayoutKind.Table -> if (region in readTables) {
                 blocks += Block.ReadTable(region.box, readTables.getValue(region), own, region.rank.toFloat())
             } else if (own.any { it.index in textOf }) {
-                val structure = structures[region]
-                blocks += if (structure == null) Block.Lines(region.kind, pictureRows(own), region.rank.toFloat(), region.box)
-                    else Block.Table(region.box, structure, own, region.rank.toFloat())
+                blocks += Block.Lines(region.kind, pictureRows(own), region.rank.toFloat(), region.box)
             }
             LayoutKind.DisplayFormula -> {
                 val rows = pictureRows(own)
@@ -286,21 +275,12 @@ suspend fun readPicture(
                 } else PictureElement.Formula(latex, crop)
             }
             is Block.Figure -> elements += PictureElement.Figure(block.box, recognizer.crop(block.box))
-            is Block.ReadTable -> when (val reading = readTableCells(block.cells, block.box)) {
-                is TableReading.Grid -> elements += reading.table
-                TableReading.Prose, TableReading.Unusable -> elements += paragraphs(
-                    Block.Lines(LayoutKind.Table, pictureRows(block.own), block.order, block.box), textOf, inlineReadings)
-            }
-            is Block.Table -> when (val reading = readTable(block.structure, block.box, block.own, textOf)) {
-                is TableReading.Grid -> elements += reading.table
-                // Not a table after all: its lines are the notes they look like, in paragraphs as
-                // lines no region holds are.
-                TableReading.Prose -> paragraphsOf(pictureRows(block.own.filter { it.index in textOf }), typicalHeight).forEach { rows ->
-                    elements += paragraphs(Block.Lines(LayoutKind.Text, rows, block.order, rows.flatten().bounds()), textOf, inlineReadings)
-                }
-                // A grid the page cannot hold: its rows as they were read before tables had grids.
-                TableReading.Unusable -> elements += paragraphs(
-                    Block.Lines(LayoutKind.Table, pictureRows(block.own), block.order, block.box), textOf, inlineReadings)
+            is Block.ReadTable -> {
+                val table = readTableCells(block.cells, block.box)
+                // Cells the page's table cannot hold: the table's rows, as a table is read without them.
+                if (table != null) elements += table
+                else elements += paragraphs(Block.Lines(LayoutKind.Table, pictureRows(block.own), block.order, block.box),
+                    textOf, inlineReadings)
             }
         }
     }
@@ -327,11 +307,6 @@ private sealed class Block(val order: Float) {
 
     /** A table region its reader read whole (VL2), with the lines it owns should the cells not fit a table. */
     class ReadTable(val box: PixelBox, val cells: List<List<String>>, val own: List<PictureLine>, order: Float) : Block(order) {
-        override val top: Float get() = box.top
-    }
-
-    /** A table region whose grid was found, with the lines it owns. */
-    class Table(val box: PixelBox, val structure: TableStructure, val own: List<PictureLine>, order: Float) : Block(order) {
         override val top: Float get() = box.top
     }
 }

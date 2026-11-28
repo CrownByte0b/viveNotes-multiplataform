@@ -25,7 +25,7 @@ import kotlin.time.TimeSource
  * Convert to text over real photographs: opt-in, because the pictures are not the project's to
  * publish. `VIVE_PICTURE_SAMPLES=<dir>` names a folder holding `whiteboards/` (photos and the
  * corpus's `metadata.jsonl` transcriptions), `lecture-notes/` and `tables/`; the development profile
- * must hold the picture models (layout and table structure) and UniMERNet Small. Every picture is read and written to
+ * must hold the layout model and UniMERNet Small. Every picture is read and written to
  * `VIVE_PICTURE_OUTPUT` (default `build/picture-samples`) as Markdown, with the whiteboards'
  * character error rate against their transcriptions in `report.txt`. With `VIVE_PICTURE_VL_URL` naming a
  * PaddleOCR-VL server (llama-server), the pictures are read through it.

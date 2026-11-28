@@ -211,8 +211,6 @@ internal class VlPictureRecognizer(
         return rows
     }
 
-    override suspend fun table(box: PixelBox): TableStructure? = null
-
     override suspend fun crop(box: PixelBox): ByteArray? = base.crop(box)
 
     private class Spotted(val lines: List<SpottedLine>, val capped: Boolean)

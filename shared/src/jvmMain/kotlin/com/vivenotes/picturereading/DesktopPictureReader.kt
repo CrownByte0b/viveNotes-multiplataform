@@ -9,7 +9,6 @@ import com.vivenotes.data.AttachmentStore
 import com.vivenotes.data.decodePictureImage
 import com.vivenotes.diagnostics.DebugLog
 import com.vivenotes.model.ocr.TextDetection
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.EncodedImageFormat
@@ -52,7 +51,7 @@ class DesktopPictureReader(
                 val found = if (picture.finding === picture.pixels) "" else ", found on ${picture.finding.width}x${picture.finding.height}"
                 "reading ${picture.pixels.width}x${picture.pixels.height}$found, formulas=$formulas"
             }
-            val local = DesktopPictureRecognizer(picture.pixels, engine, formulas, picture.finding, log)
+            val local = DesktopPictureRecognizer(picture.pixels, engine, formulas, picture.finding)
             val model = vl?.invoke()
             val recognizer = if (model != null) {
                 log.event("picture") { "reading through PaddleOCR-VL" }
@@ -134,7 +133,6 @@ internal class DesktopPictureRecognizer(
     private val engine: OnnxInkRecognitionEngine,
     override val formulasAvailable: Boolean,
     private val finding: Image = image,
-    private val log: DebugLog = DebugLog(),
 ) : PictureRecognizer {
     override val width: Int get() = image.width
     override val height: Int get() = image.height
@@ -167,31 +165,6 @@ internal class DesktopPictureRecognizer(
     override suspend fun readFormula(box: PixelBox): String {
         val crop = withContext(Dispatchers.Default) { cut(box) } ?: return ""
         return crop.use { engine.recognizeFormula(it).latex }
-    }
-
-    /** The table cut from the full pixels at the layout box as it is: padding it lost columns (TB2). */
-    override suspend fun table(box: PixelBox): TableStructure? {
-        val started = TimeSource.Monotonic.markNow()
-        val crop = withContext(Dispatchers.Default) { cut(box) } ?: return null
-        val read = try {
-            crop.use { engine.detectTable(it) } ?: return null
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            // The reading carries on without this table's grid; say why here.
-            log.failure("picture", "table structure", failure)
-            throw failure
-        }
-        val left = floor(box.left).coerceIn(0f, image.width.toFloat())
-        val top = floor(box.top).coerceIn(0f, image.height.toFloat())
-        val structure = tableStructureOf(read.tokens, read.boxes.map {
-            PixelBox(it.left + left, it.top + top, it.right + left, it.bottom + top)
-        })
-        log.event("picture") {
-            val grid = structure?.let { "${it.rows}x${it.columns}, ${it.cells.size} cells" } ?: "no cells"
-            "table grid $grid in ${started.elapsedNow().inWholeMilliseconds} ms"
-        }
-        return structure
     }
 
     override suspend fun crop(box: PixelBox): ByteArray? = withContext(Dispatchers.Default) {

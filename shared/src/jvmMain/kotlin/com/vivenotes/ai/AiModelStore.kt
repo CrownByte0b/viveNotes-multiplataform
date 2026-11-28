@@ -103,15 +103,15 @@ class AiModelStore internal constructor(
     }
 
     /**
-     * Convert to text's picture models, layout and table structure: a package like a formula model's,
-     * outside their rules of choice. Its slot keeps the name it had when it held the layout graph
-     * alone; the marker says what is in it, so a slot from before the table graph verifies again
-     * and reads as not installed.
+     * Convert to text's layout model: a package like a formula model's, outside their rules of
+     * choice. Its slot is the one that also held SLANet+ for a while; that slot's marker still
+     * vouches for the layout graph, so it stays installed and loses the table graph's file.
      */
     private val layoutPackage = ModelPackage(
         directory = File(modelsRoot, PICTURE_LAYOUT_SLOT),
         artifacts = AiModelCatalog.pictureLayoutArtifacts,
-        name = Strings.pp_doclayoutv3_and_slanet_plus,
+        name = Strings.pp_doclayoutv3,
+        retired = listOf(RETIRED_TABLE_MODEL),
     )
 
     /**
@@ -382,12 +382,6 @@ class AiModelStore internal constructor(
         return File(layoutPackage.directory, AiModelCatalog.PICTURE_LAYOUT_MODEL.fileName)
     }
 
-    /** The verified table structure graph, installed with the layout graph, or null until they are. */
-    fun installedPictureTableFile(): File? {
-        if (_state.value.pictureLayout != AiModelInstallState.Installed) return null
-        return File(layoutPackage.directory, AiModelCatalog.PICTURE_TABLE_MODEL.fileName)
-    }
-
     private suspend fun editPreferences(transform: (AiModelChoices) -> AiModelChoices) {
         preferencesLock.withLock {
             try {
@@ -468,14 +462,21 @@ class AiModelStore internal constructor(
     /**
      * Installed when every file is there at its pinned size, after one full SHA-256 pass whose
      * result the marker remembers. A marker for different pins — another model in the same slot —
-     * is no marker, so a changed catalog verifies again rather than trusting the old files.
+     * is no marker, so a changed catalog verifies again rather than trusting the old files. A marker
+     * that names every pin and more — a package that has since dropped a file — still vouches for
+     * the files it names, and is rewritten for the package as it is now.
      */
     private fun verifyInstalledPackage(formulaPackage: ModelPackage): AiModelInstallState {
         val directory = formulaPackage.directory
         if (!directory.isDirectory) return AiModelInstallState.NotInstalled
+        formulaPackage.retired.forEach { name ->
+            val file = File(directory, name)
+            if (file.isFile && file.delete()) log.event("ai") { "removed $name from ${formulaPackage.name}'s slot" }
+        }
         return try {
             val marker = File(directory, VERIFIED_MARKER)
-            if (!marker.isFile || marker.readText() != formulaPackage.marker) {
+            val written = if (marker.isFile) marker.readText() else null
+            if (written?.lines()?.containsAll(formulaPackage.marker.lines()) != true) {
                 formulaPackage.artifacts.forEach { artifact -> verifyFile(File(directory, artifact.fileName), artifact) }
                 marker.writeText(formulaPackage.marker)
             } else {
@@ -483,6 +484,7 @@ class AiModelStore internal constructor(
                     val file = File(directory, artifact.fileName)
                     require(file.isFile && file.length() == artifact.bytes) { Strings.value_is_incomplete(artifact.fileName) }
                 }
+                if (written != formulaPackage.marker) marker.writeText(formulaPackage.marker)
             }
             require(formulaPackage.ready(directory)) { Strings.value_is_incomplete(formulaPackage.name) }
             AiModelInstallState.Installed
@@ -529,12 +531,14 @@ class AiModelStore internal constructor(
         val name: String,
         /** Whether what the package unpacked is there too: checked at install and on every launch. */
         val ready: (File) -> Boolean = { true },
+        /** Files an earlier version of the package held and this one does not: removed when found. */
+        val retired: List<String> = emptyList(),
     ) {
         val marker: String = artifacts.joinToString("\n") { "${it.fileName}:${it.bytes}:${it.sha256}" }
         val totalBytes: Long = artifacts.sumOf(ModelArtifact::bytes)
     }
 
-    /** What one download is of: a formula model's package, the picture layout models', or PaddleOCR-VL's. */
+    /** What one download is of: a formula model's package, the picture layout model's, or PaddleOCR-VL's. */
     private sealed interface PackageKey {
         data class Formula(val engine: FormulaEngine) : PackageKey
         data object Layout : PackageKey
@@ -568,6 +572,9 @@ class AiModelStore internal constructor(
 
         /** The picture layout model's install slot, under the same never-renamed rule as [slot]. */
         internal const val PICTURE_LAYOUT_SLOT = "pp-doclayoutv3-v1"
+
+        /** SLANet+'s graph, which the layout slot held beside the layout graph until tables went to PaddleOCR-VL. */
+        internal const val RETIRED_TABLE_MODEL = "slanet-plus.onnx"
 
         /** PaddleOCR-VL's install slot, same rule, and where its runtime is unpacked inside it. */
         internal const val PICTURE_READER_SLOT = "paddleocr-vl-v1"
