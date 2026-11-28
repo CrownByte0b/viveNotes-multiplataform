@@ -14,6 +14,8 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -252,6 +254,36 @@ class ModelsPaneTest {
         onNodeWithTag(ModelsTags.TextModel).assertTextContains("Bundled OCR model is unavailable")
     }
 
+    @Test
+    fun paddleOcrVlIsOfferedWithItsSizeShowsItsDownloadAndCanBeDeleted() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.readerBytes = 1_855_000_000L
+        models.state.value = models.state.value.copy(pictureReader = AiModelInstallState.NotInstalled)
+        setWorkspace()
+        openModels()
+
+        onNodeWithTag(ModelsTags.PictureReader).performScrollTo()
+            .assertTextContains("PaddleOCR-VL")
+            .assertTextContains("Reads handwriting, tables and formulas on the graphics card · 1855 MB")
+        onNodeWithTag(ModelsTags.PictureReaderDownload).performClick()
+        assertEquals(1, models.readerDownloads)
+
+        models.state.value = models.state.value.copy(pictureReader = AiModelInstallState.Downloading(927_500_000L, 1_855_000_000L))
+        onNodeWithTag(ModelsTags.PictureReaderProgress).assertTextContains("50", substring = true)
+
+        models.state.value = models.state.value.copy(pictureReader = AiModelInstallState.Installed)
+        onNodeWithTag(ModelsTags.PictureReaderDelete).performScrollTo().performClick()
+        assertEquals(1, models.readerDeletes)
+    }
+
+    @Test
+    fun withoutPaddleOcrVlToOfferThereIsNoRow() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        setWorkspace()
+        openModels()
+
+        onNodeWithTag(ModelsTags.PictureLayout).assertExists()
+        onAllNodesWithTag(ModelsTags.PictureReader).assertCountEquals(0)
+    }
+
     private fun ComposeUiTest.assertPaints(tag: String, expected: Color, tolerance: Float = 0.05f) {
         val pixels = onNodeWithTag(tag).captureToImage().toPixelMap()
         assertTrue((0 until pixels.width).any { x ->
@@ -291,6 +323,12 @@ class ModelsPaneTest {
         val downloads = mutableListOf<FormulaEngine>()
         val deletes = mutableListOf<FormulaEngine>()
         val selections = mutableListOf<FormulaEngine>()
+        var readerBytes = 0L
+        var readerDownloads = 0
+        var readerDeletes = 0
+        override val pictureReaderBytes: Long get() = readerBytes
+        override fun downloadPictureReader() { readerDownloads++ }
+        override fun deletePictureReader() { readerDeletes++ }
         override fun download(engine: FormulaEngine) { downloads += engine }
         override fun delete(engine: FormulaEngine) { deletes += engine }
         override fun selectFormulaEngine(engine: FormulaEngine) { selections += engine }

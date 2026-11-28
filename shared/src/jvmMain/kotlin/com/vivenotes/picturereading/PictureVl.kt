@@ -68,6 +68,16 @@ class PictureVlClient(
         false
     }
 
+    /** Whether the server has its model loaded: llama-server's health check answers 200 once it has. */
+    suspend fun ready(): Boolean = try {
+        val request = HttpRequest.newBuilder(URI.create("$root/health")).timeout(Duration.ofSeconds(2)).GET().build()
+        http.sendAsync(request, HttpResponse.BodyHandlers.discarding()).await().statusCode() == 200
+    } catch (_: IOException) {
+        false
+    } catch (_: IllegalArgumentException) {
+        false
+    }
+
     /**
      * [png] and [prompt] to the model, greedy, at most [maxTokens] tokens. Throws [IOException] when the
      * server cannot be reached or refuses; cancelling the caller abandons the request.

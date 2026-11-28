@@ -37,6 +37,12 @@ data class AiModelsState(
      * columns. A download of its own, never fetched unasked; without it a picture is read line by line.
      */
     val pictureLayout: AiModelInstallState = AiModelInstallState.Verifying,
+    /**
+     * PaddleOCR-VL with the llama.cpp runtime that runs it on the graphics card: when installed,
+     * Convert to text reads lines, tables and formulas with it (VL6). A download of its own, never
+     * fetched unasked; without it the picture models and the bundled OCR read as before.
+     */
+    val pictureReader: AiModelInstallState = AiModelInstallState.Verifying,
 ) {
     fun formula(engine: FormulaEngine): AiModelInstallState = when (engine) {
         FormulaEngine.UniMerNetSmall -> uniMerNetSmall
@@ -84,14 +90,27 @@ interface AiModels {
 
     /** Removes the installed picture layout model from this device. */
     fun deletePictureLayout() {}
+
+    /**
+     * PaddleOCR-VL's download on this platform, its runtime included; zero where the platform has no
+     * PaddleOCR-VL to offer, and Settings → Models shows no row for it.
+     */
+    val pictureReaderBytes: Long get() = 0L
+
+    /** Downloads PaddleOCR-VL and its runtime. Repeated requests share the download under way. */
+    fun downloadPictureReader() {}
+
+    /** Removes the installed PaddleOCR-VL and its runtime from this device. */
+    fun deletePictureReader() {}
 }
 
-/** One pinned file of a downloadable model package. */
+/** One pinned file of a downloadable model package; an [archive] is unpacked where it is installed. */
 data class ModelArtifact(
     val fileName: String,
     val bytes: Long,
     val sha256: String,
     val url: String,
+    val archive: Boolean = false,
 )
 
 /** One file bundled with the app, verified before it is used. */
@@ -297,6 +316,63 @@ object AiModelCatalog {
      * text without the other.
      */
     val pictureLayoutArtifacts: List<ModelArtifact> get() = listOf(PICTURE_LAYOUT_MODEL, PICTURE_TABLE_MODEL)
+
+    /**
+     * PaddleOCR-VL-1.6 (Apache-2.0), PaddlePaddle's official GGUF for llama.cpp, pinned to one
+     * revision: the language model and its vision projector. Benchmarked on the whiteboards through
+     * the app's own assembly at CER 0.206 against the bundled OCR's 0.308, with far better tables and
+     * handwritten formulas; see `memory/picture-reading.md`.
+     */
+    private const val PICTURE_READER_BASE =
+        "https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF/resolve/511b09642bb324401f15f97cc23bc67e8f0a291d/"
+
+    val PICTURE_READER_MODEL = ModelArtifact(
+        fileName = "PaddleOCR-VL-1.6-GGUF.gguf",
+        bytes = 935_769_056L,
+        sha256 = "f3ae46ec885050acf4b3d31944431e1fd90d50664fb09126af4a3c050ba14ee8",
+        url = PICTURE_READER_BASE + "PaddleOCR-VL-1.6-GGUF.gguf",
+    )
+
+    val PICTURE_READER_PROJECTOR = ModelArtifact(
+        fileName = "PaddleOCR-VL-1.6-GGUF-mmproj.gguf",
+        bytes = 881_770_560L,
+        sha256 = "204d757d7610d9b3faab10d506d69e5b244e32bf765e2bab2d0167e65e0a058a",
+        url = PICTURE_READER_BASE + "PaddleOCR-VL-1.6-GGUF-mmproj.gguf",
+    )
+
+    /**
+     * llama.cpp's own release build b12823 (MIT) with its Vulkan backend: one runtime for NVIDIA,
+     * AMD and Intel graphics on Linux and Windows. Unpacked into the package, and started by the app
+     * as a server on a loopback port only while pictures are read.
+     */
+    const val PICTURE_READER_RUNTIME_RELEASE = "b12823"
+    private const val PICTURE_READER_RUNTIME_BASE =
+        "https://github.com/ggml-org/llama.cpp/releases/download/$PICTURE_READER_RUNTIME_RELEASE/"
+
+    val PICTURE_READER_RUNTIME_LINUX = ModelArtifact(
+        fileName = "llama-b12823-bin-ubuntu-vulkan-x64.tar.gz",
+        bytes = 37_325_308L,
+        sha256 = "760732581b5034f459810c582f7271cb931c392f34f46b237697d11369a117a7",
+        url = PICTURE_READER_RUNTIME_BASE + "llama-b12823-bin-ubuntu-vulkan-x64.tar.gz",
+        archive = true,
+    )
+
+    val PICTURE_READER_RUNTIME_WINDOWS = ModelArtifact(
+        fileName = "llama-b12823-bin-win-vulkan-x64.zip",
+        bytes = 39_353_699L,
+        sha256 = "57f0d96e28222142112cd47e49b6c3519b0df692caa837e2f7239456f1781110",
+        url = PICTURE_READER_RUNTIME_BASE + "llama-b12823-bin-win-vulkan-x64.zip",
+        archive = true,
+    )
+
+    /** PaddleOCR-VL's package on this platform: the model, its projector and the runtime. */
+    fun pictureReaderArtifacts(windows: Boolean): List<ModelArtifact> = listOf(
+        PICTURE_READER_MODEL, PICTURE_READER_PROJECTOR,
+        if (windows) PICTURE_READER_RUNTIME_WINDOWS else PICTURE_READER_RUNTIME_LINUX,
+    )
+
+    /** PaddleOCR-VL's download on this platform, for its row in the Models pane. */
+    fun pictureReaderBytes(windows: Boolean): Long = pictureReaderArtifacts(windows).sumOf(ModelArtifact::bytes)
 
     /** The picture models' download, for its row in the Models pane. */
     val pictureLayoutBytes: Long get() = pictureLayoutArtifacts.sumOf(ModelArtifact::bytes)

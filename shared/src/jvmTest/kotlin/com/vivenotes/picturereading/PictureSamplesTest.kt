@@ -44,7 +44,8 @@ class PictureSamplesTest {
         val models = seededStore() ?: return@runBlocking assumeTrue("the development profile lacks the models", false)
         val output = (System.getenv("VIVE_PICTURE_OUTPUT")?.let(::File) ?: File("build/picture-samples")).apply { mkdirs() }
         val engine = OnnxInkRecognitionEngine(models)
-        val vl = System.getenv("VIVE_PICTURE_VL_URL")?.takeIf(String::isNotBlank)?.let(::PictureVlClient)
+        val vl: (suspend () -> PictureVlModel?)? = System.getenv("VIVE_PICTURE_VL_URL")?.takeIf(String::isNotBlank)
+            ?.let(::PictureVlClient)?.let { client -> { client.takeIf { it.available() } } }
         val reader = DesktopPictureReader(engine, models, vl = vl)
         val report = StringBuilder()
         try {

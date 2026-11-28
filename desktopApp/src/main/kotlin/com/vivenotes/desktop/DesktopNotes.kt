@@ -82,16 +82,27 @@ internal class DesktopNotes(
     }
     val drawMath: com.vivenotes.ui.ribbon.draw.DrawMath? get() = drawMathDelegate.value
 
+    /** PaddleOCR-VL's server when its package is installed (Settings → Models): started on demand. */
+    private val pictureRuntime = lazy {
+        aiModels?.let { models ->
+            com.vivenotes.picturereading.PictureVlRuntime({ models.installedPictureReader() }, log,
+                logFile = File(cacheDirectory, "paddleocr-vl.log"))
+        }
+    }
+
     /**
-     * Convert to text's reader of pictures, on the shared engine; none without the models. Trial:
-     * `VIVE_PICTURE_VL_URL` names a PaddleOCR-VL server (llama-server) that reads the regions instead.
+     * Convert to text's reader of pictures, on the shared engine; none without the models. With
+     * PaddleOCR-VL installed it reads through that; `VIVE_PICTURE_VL_URL` names a developer's own
+     * PaddleOCR-VL server (llama-server with `-sp`) to read through instead.
      */
     val pictureReader: com.vivenotes.picturereading.PictureReader? by lazy {
         val models = aiModels ?: return@lazy null
-        val vl = System.getenv("VIVE_PICTURE_VL_URL")?.takeIf(String::isNotBlank)?.let { address ->
+        val server = System.getenv("VIVE_PICTURE_VL_URL")?.takeIf(String::isNotBlank)
+        val vl: (suspend () -> com.vivenotes.picturereading.PictureVlModel?)? = if (server != null) {
             log.event("picture") { "PaddleOCR-VL server configured" }
-            com.vivenotes.picturereading.PictureVlClient(address, log)
-        }
+            val client = com.vivenotes.picturereading.PictureVlClient(server, log)
+            ({ client.takeIf { it.available() } })
+        } else pictureRuntime.value?.let { runtime -> ({ runtime.model() }) }
         recognitionDelegate.value?.let { com.vivenotes.picturereading.DesktopPictureReader(it, models, log, vl) }
     }
     val search = com.vivenotes.search.DesktopContentSearch(library.repository, library.attachments,
@@ -284,6 +295,7 @@ internal class DesktopNotes(
                     // package that later reads as installed.
                     if (drawMathDelegate.isInitialized()) drawMathDelegate.value?.close()
                     if (recognitionDelegate.isInitialized()) recognitionDelegate.value?.close()
+                    if (pictureRuntime.isInitialized()) pictureRuntime.value?.close()
                     aiModels?.close()
                     mathRuntime?.close()
                     search.close()

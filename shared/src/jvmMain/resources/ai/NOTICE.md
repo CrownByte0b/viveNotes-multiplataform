@@ -126,6 +126,32 @@ are not shipped in the app.
 - Downloaded graph `slanet-plus.onnx`, 7,782,138 bytes, SHA-256:
   `7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da`
 
+## PaddleOCR-VL-1.6
+
+- Convert to text's reader on the graphics card, downloaded only when the user asks (Settings →
+  Models → Pictures), together with the llama.cpp runtime below
+- Upstream project: <https://github.com/PaddlePaddle/PaddleOCR>
+- Upstream model: <https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6>
+- GGUF download, PaddlePaddle's own: <https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF>,
+  revision `511b09642bb324401f15f97cc23bc67e8f0a291d`
+- License: Apache License 2.0, Copyright PaddlePaddle Authors
+- Downloaded language model `PaddleOCR-VL-1.6-GGUF.gguf`, 935,769,056 bytes, SHA-256:
+  `f3ae46ec885050acf4b3d31944431e1fd90d50664fb09126af4a3c050ba14ee8`
+- Downloaded vision projector `PaddleOCR-VL-1.6-GGUF-mmproj.gguf`, 881,770,560 bytes, SHA-256:
+  `204d757d7610d9b3faab10d506d69e5b244e32bf765e2bab2d0167e65e0a058a`
+
+## llama.cpp
+
+- The runtime PaddleOCR-VL runs on: llama.cpp's own release build `b12823` with the Vulkan backend,
+  downloaded with PaddleOCR-VL and started by the app on a loopback port while pictures are read
+- Project: <https://github.com/ggml-org/llama.cpp>
+- Linux download `llama-b12823-bin-ubuntu-vulkan-x64.tar.gz`, 37,325,308 bytes, SHA-256:
+  `760732581b5034f459810c582f7271cb931c392f34f46b237697d11369a117a7`
+- Windows download `llama-b12823-bin-win-vulkan-x64.zip`, 39,353,699 bytes, SHA-256:
+  `57f0d96e28222142112cd47e49b6c3519b0df692caa837e2f7239456f1781110`
+- License: MIT License, Copyright (c) 2023-2026 The ggml authors. The archive carries the full text
+  in its `LICENSE` file.
+
 ## ONNX Runtime
 
 - Project: <https://github.com/microsoft/onnxruntime>

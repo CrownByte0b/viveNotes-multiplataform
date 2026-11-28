@@ -58,7 +58,17 @@ class AiModelStoreTest {
         preferences: AiModelPreferences = InMemoryAiModelPreferences(),
         bundled: BundledModelFiles = BundledModelFiles.Classpath,
         log: DebugLog = DebugLog(),
-    ) = AiModelStore(root, preferences, Dispatchers.IO, bundled, log, autoDownload, downloader)
+        extractor: ArchiveExtractor = unpacking,
+        windows: Boolean = false,
+    ) = AiModelStore(root, preferences, Dispatchers.IO, bundled, log, autoDownload, downloader, extractor, windows)
+
+    /** Every archive unpacked: what llama.cpp's Linux archive holds that matters, its server one folder down. */
+    private val unpacked: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    private val unpacking = ArchiveExtractor { archive, into ->
+        unpacked += archive.name
+        File(into, "llama-b12823").mkdirs()
+        File(into, "llama-b12823/llama-server").writeText("#!/bin/sh\n")
+    }
 
     private suspend fun settle(store: AiModelStore): AiModelsState {
         val state = withTimeout(SETTLE_TIMEOUT_MS) {
@@ -627,6 +637,109 @@ class AiModelStoreTest {
             }
             assertEquals(AiModelInstallState.NotInstalled, state.pictureLayout)
             assertNull(store.installedPictureTableFile())
+        }
+    }
+
+    /** PaddleOCR-VL is asked for, never fetched as a launch's default is. */
+    @Test
+    fun thePictureReaderIsNeverFetchedUnasked() = runBlocking<Unit> {
+        store(downloader = writing, autoDownload = true).use { store ->
+            assertEquals(AiModelInstallState.NotInstalled, settle(store).pictureReader)
+            assertNull(store.installedPictureReader())
+        }
+        assertTrue("fetched $attempted", AiModelCatalog.pictureReaderArtifacts(windows = false).none { it.fileName in attempted })
+    }
+
+    @Test
+    fun thePictureReaderInstallsWithItsRuntimeUnpackedAndIsFoundAgain() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        store(root, downloader = writing).use { store ->
+            settle(store)
+            store.downloadPictureReader()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.pictureReader == AiModelInstallState.Installed } }
+
+            val slot = File(root, AiModelStore.PICTURE_READER_SLOT)
+            val files = store.installedPictureReader()!!
+            assertEquals(File(slot, AiModelCatalog.PICTURE_READER_MODEL.fileName), files.model)
+            assertEquals(AiModelCatalog.PICTURE_READER_MODEL.bytes, files.model.length())
+            assertEquals(File(slot, AiModelCatalog.PICTURE_READER_PROJECTOR.fileName), files.projector)
+            assertEquals(File(slot, "runtime/llama-b12823/llama-server"), files.server)
+            assertEquals(AiModelCatalog.pictureReaderBytes(windows = false), store.pictureReaderBytes)
+        }
+        assertEquals(AiModelCatalog.pictureReaderArtifacts(windows = false).map { it.fileName }.toSet(), attempted.toSet())
+        assertEquals(listOf(AiModelCatalog.PICTURE_READER_RUNTIME_LINUX.fileName), unpacked.toList())
+
+        store(root).use { store -> assertEquals(AiModelInstallState.Installed, settle(store).pictureReader) }
+    }
+
+    @Test
+    fun windowsDownloadsItsOwnRuntime() = runBlocking<Unit> {
+        store(downloader = writing, windows = true).use { store ->
+            settle(store)
+            assertEquals(AiModelCatalog.pictureReaderBytes(windows = true), store.pictureReaderBytes)
+        }
+        assertTrue(AiModelCatalog.pictureReaderArtifacts(windows = true).contains(AiModelCatalog.PICTURE_READER_RUNTIME_WINDOWS))
+    }
+
+    @Test
+    fun aRuntimeThatUnpacksNoServerFailsTheInstallAndLeavesNothing() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        store(root, downloader = writing, extractor = ArchiveExtractor { _, into -> into.mkdirs() }).use { store ->
+            settle(store)
+            store.downloadPictureReader()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.pictureReader is AiModelInstallState.Failed } }
+
+            assertNull(store.installedPictureReader())
+            eventually { root.listFiles().orEmpty().none { it.name.endsWith(".part") } }
+            assertFalse(File(root, AiModelStore.PICTURE_READER_SLOT).exists())
+        }
+    }
+
+    @Test
+    fun aPictureReaderWhoseRuntimeIsGoneIsNotInstalled() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        store(root, downloader = writing).use { store ->
+            settle(store)
+            store.downloadPictureReader()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.pictureReader == AiModelInstallState.Installed } }
+        }
+        File(root, "${AiModelStore.PICTURE_READER_SLOT}/runtime").deleteRecursively()
+
+        store(root).use { store -> assertEquals(AiModelInstallState.NotInstalled, settle(store).pictureReader) }
+    }
+
+    @Test
+    fun deletingThePictureReaderRemovesItsFiles() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        store(root, downloader = writing).use { store ->
+            settle(store)
+            store.downloadPictureReader()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.pictureReader == AiModelInstallState.Installed } }
+
+            store.deletePictureReader()
+
+            assertEquals(AiModelInstallState.NotInstalled, store.state.value.pictureReader)
+            assertNull(store.installedPictureReader())
+            eventually { !File(root, AiModelStore.PICTURE_READER_SLOT).exists() }
+        }
+    }
+
+    /** The model under one revision of PaddlePaddle's repository, the runtime under one llama.cpp release. */
+    @Test
+    fun thePictureReaderPinsNameOneRevisionAndOneRelease() {
+        listOf(AiModelCatalog.PICTURE_READER_MODEL, AiModelCatalog.PICTURE_READER_PROJECTOR).forEach { artifact ->
+            assertTrue(artifact.url, Regex("^https://huggingface\\.co/PaddlePaddle/PaddleOCR-VL-1\\.6-GGUF/resolve/[0-9a-f]{40}/[^/]+\\.gguf$")
+                .matches(artifact.url))
+            assertFalse(artifact.archive)
+        }
+        listOf(AiModelCatalog.PICTURE_READER_RUNTIME_LINUX, AiModelCatalog.PICTURE_READER_RUNTIME_WINDOWS).forEach { artifact ->
+            assertTrue(artifact.url, artifact.url.startsWith(
+                "https://github.com/ggml-org/llama.cpp/releases/download/${AiModelCatalog.PICTURE_READER_RUNTIME_RELEASE}/"))
+            assertTrue(artifact.url.endsWith(artifact.fileName))
+            assertTrue(artifact.archive)
+        }
+        (listOf(true, false).flatMap { AiModelCatalog.pictureReaderArtifacts(it) }).forEach { artifact ->
+            assertTrue(Regex("^[0-9a-f]{64}$").matches(artifact.sha256))
         }
     }
 

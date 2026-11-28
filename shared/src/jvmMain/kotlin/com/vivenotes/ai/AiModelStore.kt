@@ -81,6 +81,8 @@ class AiModelStore internal constructor(
      */
     private val autoDownload: Boolean,
     private val downloader: ArtifactDownloader,
+    private val extractor: ArchiveExtractor = ModelArchives,
+    private val windows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows"),
 ) : AiModels, AutoCloseable {
     constructor(
         modelsRoot: File,
@@ -112,6 +114,18 @@ class AiModelStore internal constructor(
         name = Strings.pp_doclayoutv3_and_slanet_plus,
     )
 
+    /**
+     * PaddleOCR-VL and the llama.cpp runtime it runs on (VL6): the model's two files, and the
+     * runtime's archive unpacked into `runtime/` before the package installs. Installed only when
+     * the server it starts is there to start.
+     */
+    private val readerPackage = ModelPackage(
+        directory = File(modelsRoot, PICTURE_READER_SLOT),
+        artifacts = AiModelCatalog.pictureReaderArtifacts(windows),
+        name = Strings.paddleocr_vl,
+        ready = { directory -> serverIn(File(directory, RUNTIME_DIRECTORY)) != null },
+    )
+
     private val _state = MutableStateFlow(AiModelsState())
     override val state: StateFlow<AiModelsState> = _state.asStateFlow()
 
@@ -131,6 +145,7 @@ class AiModelStore internal constructor(
             val textState = verifyBundledTextModel()
             val formula = FormulaEngine.entries.associateWith { verifyInstalledPackage(packages.getValue(it)) }
             val layout = verifyInstalledPackage(layoutPackage)
+            val reader = verifyInstalledPackage(readerPackage)
             val choices = runCatching { preferences.load() }
                 .onFailure { log.failure("ai", "model preferences read", it) }
                 .getOrDefault(AiModelChoices())
@@ -144,10 +159,11 @@ class AiModelStore internal constructor(
                 uniMerNetBase = formula.getValue(FormulaEngine.UniMerNetBase),
                 formulaEngine = formulaEngineInUse(choices.formulaEngine, installed),
                 pictureLayout = layout,
+                pictureReader = reader,
             )
             log.event("ai") {
                 "models checked: ocr=${textState.label()}, installed=${installed.joinToString { it.name }}, " +
-                    "in use=${_state.value.formulaEngine.name}, layout=${layout.label()}"
+                    "in use=${_state.value.formulaEngine.name}, layout=${layout.label()}, reader=${reader.label()}"
             }
             val fetch = formulaEngineToFetch(installed, choices.deletedFormulaEngines)
             if (autoDownload && fetch != null && formula.getValue(fetch) == AiModelInstallState.NotInstalled) {
@@ -162,6 +178,11 @@ class AiModelStore internal constructor(
     /** Downloads the picture layout model. Repeated requests share the active job. */
     override fun downloadPictureLayout() = start(PackageKey.Layout)
 
+    override val pictureReaderBytes: Long get() = readerPackage.totalBytes
+
+    /** Downloads PaddleOCR-VL and its runtime. Repeated requests share the active job. */
+    override fun downloadPictureReader() = start(PackageKey.Reader)
+
     private fun start(key: PackageKey) {
         synchronized(downloads) {
             if (downloads[key]?.isActive == true) return
@@ -172,6 +193,7 @@ class AiModelStore internal constructor(
     private fun packageFor(key: PackageKey): ModelPackage = when (key) {
         is PackageKey.Formula -> packages.getValue(key.engine)
         PackageKey.Layout -> layoutPackage
+        PackageKey.Reader -> readerPackage
     }
 
     private suspend fun fetch(key: PackageKey, formulaPackage: ModelPackage) {
@@ -217,6 +239,10 @@ class AiModelStore internal constructor(
             }
 
             setPackageState(key, AiModelInstallState.Verifying)
+            formulaPackage.artifacts.filter { it.archive }.forEach { archive ->
+                extractor.extract(File(staging, archive.fileName), File(staging, RUNTIME_DIRECTORY))
+            }
+            check(formulaPackage.ready(staging)) { Strings.value_is_incomplete(formulaPackage.name) }
             File(staging, VERIFIED_MARKER).writeText(formulaPackage.marker)
             installStagedDirectory(staging, formulaPackage.directory)
             finishDownload(key) { current ->
@@ -253,6 +279,7 @@ class AiModelStore internal constructor(
     private fun AiModelsState.withPackage(key: PackageKey, install: AiModelInstallState): AiModelsState = when (key) {
         is PackageKey.Formula -> withFormula(key.engine, install)
         PackageKey.Layout -> copy(pictureLayout = install)
+        PackageKey.Reader -> copy(pictureReader = install)
     }
 
     /**
@@ -317,6 +344,36 @@ class AiModelStore internal constructor(
         _state.update { it.copy(pictureLayout = AiModelInstallState.NotInstalled) }
         log.event("ai") { "picture layout model deleted" }
         scope.launch { layoutPackage.directory.deleteRecursively() }
+    }
+
+    /**
+     * Removes PaddleOCR-VL and its runtime. The state changes first, so no new reading starts on it;
+     * a server already running keeps its files open until it stops. Never fetched unasked.
+     */
+    override fun deletePictureReader() {
+        if (_state.value.pictureReader != AiModelInstallState.Installed) return
+        _state.update { it.copy(pictureReader = AiModelInstallState.NotInstalled) }
+        log.event("ai") { "picture reader deleted" }
+        scope.launch { readerPackage.directory.deleteRecursively() }
+    }
+
+    /** PaddleOCR-VL's verified files and the runtime's server, or null until the package is installed. */
+    fun installedPictureReader(): PictureReaderFiles? {
+        if (_state.value.pictureReader != AiModelInstallState.Installed) return null
+        val directory = readerPackage.directory
+        val server = serverIn(File(directory, RUNTIME_DIRECTORY)) ?: return null
+        return PictureReaderFiles(
+            model = File(directory, AiModelCatalog.PICTURE_READER_MODEL.fileName),
+            projector = File(directory, AiModelCatalog.PICTURE_READER_PROJECTOR.fileName),
+            server = server,
+        )
+    }
+
+    /** The runtime's server under [runtime]: at its top, or one folder down as the Linux archive has it. */
+    private fun serverIn(runtime: File): File? {
+        val name = if (windows) "llama-server.exe" else "llama-server"
+        return sequenceOf(File(runtime, name)).plus(runtime.listFiles().orEmpty().filter { it.isDirectory }.map { File(it, name) })
+            .firstOrNull { it.isFile }
     }
 
     /** The verified picture layout graph, or null until its package is installed. */
@@ -427,6 +484,7 @@ class AiModelStore internal constructor(
                     require(file.isFile && file.length() == artifact.bytes) { Strings.value_is_incomplete(artifact.fileName) }
                 }
             }
+            require(formulaPackage.ready(directory)) { Strings.value_is_incomplete(formulaPackage.name) }
             AiModelInstallState.Installed
         } catch (failure: Exception) {
             log.failure("ai", "${formulaPackage.name} verification", failure)
@@ -454,7 +512,7 @@ class AiModelStore internal constructor(
 
     /** A process kill cannot run the coroutine's cleanup block, so discard its private staging dir. */
     private fun cleanupStaleDownloads() {
-        val prefixes = (packages.values + layoutPackage).map { ".${it.directory.name}-" }
+        val prefixes = (packages.values + layoutPackage + readerPackage).map { ".${it.directory.name}-" }
         modelsRoot.listFiles()
             ?.filter { file -> prefixes.any(file.name::startsWith) && file.name.endsWith(".part") }
             ?.forEach(File::deleteRecursively)
@@ -469,18 +527,24 @@ class AiModelStore internal constructor(
         val directory: File,
         val artifacts: List<ModelArtifact>,
         val name: String,
+        /** Whether what the package unpacked is there too: checked at install and on every launch. */
+        val ready: (File) -> Boolean = { true },
     ) {
         val marker: String = artifacts.joinToString("\n") { "${it.fileName}:${it.bytes}:${it.sha256}" }
         val totalBytes: Long = artifacts.sumOf(ModelArtifact::bytes)
     }
 
-    /** What one download is of: a formula model's package, or the picture layout model's. */
+    /** What one download is of: a formula model's package, the picture layout models', or PaddleOCR-VL's. */
     private sealed interface PackageKey {
         data class Formula(val engine: FormulaEngine) : PackageKey
         data object Layout : PackageKey
+        data object Reader : PackageKey
     }
 
     data class FormulaModelFiles(val model: File, val tokenizer: File)
+
+    /** PaddleOCR-VL's language model and vision projector, and the llama.cpp server that runs them. */
+    data class PictureReaderFiles(val model: File, val projector: File, val server: File)
     data class UniMerNetFiles(val encoder: File, val decoder: File, val tokenizer: File)
 
     companion object {
@@ -504,6 +568,10 @@ class AiModelStore internal constructor(
 
         /** The picture layout model's install slot, under the same never-renamed rule as [slot]. */
         internal const val PICTURE_LAYOUT_SLOT = "pp-doclayoutv3-v1"
+
+        /** PaddleOCR-VL's install slot, same rule, and where its runtime is unpacked inside it. */
+        internal const val PICTURE_READER_SLOT = "paddleocr-vl-v1"
+        internal const val RUNTIME_DIRECTORY = "runtime"
 
         private fun InputStream.digest(): Pair<Long, String> {
             val digest = MessageDigest.getInstance("SHA-256")

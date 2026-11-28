@@ -32,15 +32,16 @@ import kotlin.time.TimeSource
  * pixels ([ReadingImages]): layout and line detection see what they see on the stored picture, and
  * the lines, formulas and figures are cut from the full resolution.
  *
- * With [vl], a PaddleOCR-VL server, the layout model still finds the regions and PaddleOCR-VL reads
- * them ([VlPictureRecognizer]); a server that does not answer leaves the reading to this computer's
- * models, as if there were none.
+ * With [vl], which hands over PaddleOCR-VL ready to read — the installed package's server started by
+ * [PictureVlRuntime], or a developer's own server — the layout model still finds the regions and
+ * PaddleOCR-VL reads them ([VlPictureRecognizer]). When it hands over none, this computer's models
+ * read the picture as if PaddleOCR-VL were not there.
  */
 class DesktopPictureReader(
     private val engine: OnnxInkRecognitionEngine,
     private val models: AiModelStore,
     private val log: DebugLog = DebugLog(),
-    private val vl: PictureVlClient? = null,
+    private val vl: (suspend () -> PictureVlModel?)? = null,
 ) : PictureReader {
     override suspend fun read(bytes: ByteArray, onProgress: (PictureReadingProgress) -> Unit): PictureDocument {
         val started = TimeSource.Monotonic.markNow()
@@ -52,16 +53,13 @@ class DesktopPictureReader(
                 "reading ${picture.pixels.width}x${picture.pixels.height}$found, formulas=$formulas"
             }
             val local = DesktopPictureRecognizer(picture.pixels, engine, formulas, picture.finding, log)
-            val recognizer = when {
-                vl == null -> local
-                vl.available() -> {
-                    log.event("picture") { "reading through PaddleOCR-VL" }
-                    VlPictureRecognizer(local, picture.pixels, vl, log)
-                }
-                else -> {
-                    log.event("picture") { "PaddleOCR-VL server not answering; reading on this computer" }
-                    local
-                }
+            val model = vl?.invoke()
+            val recognizer = if (model != null) {
+                log.event("picture") { "reading through PaddleOCR-VL" }
+                VlPictureRecognizer(local, picture.pixels, model, log)
+            } else {
+                if (vl != null) log.event("picture") { "PaddleOCR-VL not available; reading on this computer" }
+                local
             }
             val document = readPicture(recognizer, onProgress)
             log.event("picture") {

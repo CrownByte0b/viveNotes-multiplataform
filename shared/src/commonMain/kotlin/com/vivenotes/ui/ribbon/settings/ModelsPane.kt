@@ -60,13 +60,17 @@ object ModelsTags {
     const val PictureLayoutDownload = "models-picture-layout-download"
     const val PictureLayoutDelete = "models-picture-layout-delete"
     const val PictureLayoutProgress = "models-picture-layout-progress"
+    const val PictureReader = "models-picture-reader"
+    const val PictureReaderDownload = "models-picture-reader-download"
+    const val PictureReaderDelete = "models-picture-reader-delete"
+    const val PictureReaderProgress = "models-picture-reader-progress"
 }
 
 /**
  * Settings → Models, docked beside the canvas: Android's Integrated pane. Its Math group lists the
  * formula recognition models, one row each — Download until installed, then Use and Delete, with
  * the model in use marked "In use". Text is the bundled OCR, which has nothing to do. Pictures is
- * Convert to text's layout model, a desktop addition: Download, then Delete.
+ * Convert to text's layout models and PaddleOCR-VL, desktop additions: Download, then Delete.
  */
 @Composable
 internal fun ModelsPane(models: AiModels?, onClose: () -> Unit) {
@@ -91,6 +95,18 @@ internal fun ModelsPane(models: AiModels?, onClose: () -> Unit) {
             PaneGroup(Strings.pictures_group) {
                 PictureLayoutRow(state.pictureLayout, onDownload = models::downloadPictureLayout,
                     onDelete = models::deletePictureLayout)
+                if (models.pictureReaderBytes > 0) {
+                    PackageRow(
+                        title = Strings.paddleocr_vl,
+                        detail = Strings.reads_pictures_on_the_graphics_card_value(formatModelBytes(models.pictureReaderBytes)),
+                        install = state.pictureReader,
+                        tags = PackageTags(ModelsTags.PictureReader, ModelsTags.PictureReaderDownload,
+                            ModelsTags.PictureReaderDelete, ModelsTags.PictureReaderProgress),
+                        first = false,
+                        onDownload = models::downloadPictureReader,
+                        onDelete = models::deletePictureReader,
+                    )
+                }
             }
         }
     }
@@ -102,26 +118,47 @@ internal fun ModelsPane(models: AiModels?, onClose: () -> Unit) {
  */
 @Composable
 private fun PictureLayoutRow(install: AiModelInstallState, onDownload: () -> Unit, onDelete: () -> Unit) {
-    ModelRow(
+    PackageRow(
         title = Strings.pp_doclayoutv3_and_slanet_plus,
         detail = Strings.finds_titles_paragraphs_formulas_and_tables_value(formatModelBytes(AiModelCatalog.pictureLayoutBytes)),
+        install = install,
+        tags = PackageTags(ModelsTags.PictureLayout, ModelsTags.PictureLayoutDownload,
+            ModelsTags.PictureLayoutDelete, ModelsTags.PictureLayoutProgress),
         first = true,
-        modifier = Modifier.testTag(ModelsTags.PictureLayout),
-    ) {
+        onDownload = onDownload,
+        onDelete = onDelete,
+    )
+}
+
+/** A row's test tags: the row, its Download (and Retry), its Delete, its progress line. */
+private class PackageTags(val row: String, val download: String, val delete: String, val progress: String)
+
+/** A package that is only downloaded or deleted, never chosen: the picture models. */
+@Composable
+private fun PackageRow(
+    title: String,
+    detail: String,
+    install: AiModelInstallState,
+    tags: PackageTags,
+    first: Boolean,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    ModelRow(title = title, detail = detail, first = first, modifier = Modifier.testTag(tags.row)) {
         when (install) {
             AiModelInstallState.Installed -> Row(Modifier.fillMaxWidth()) {
                 Spacer(Modifier.weight(1f))
-                DeleteButton(ModelsTags.PictureLayoutDelete, onDelete)
+                DeleteButton(tags.delete, onDelete)
             }
-            AiModelInstallState.NotInstalled -> DownloadButton(Strings.download, ModelsTags.PictureLayoutDownload, onDownload)
-            AiModelInstallState.Verifying -> ProgressLine(Strings.verifying, fraction = null, ModelsTags.PictureLayoutProgress)
+            AiModelInstallState.NotInstalled -> DownloadButton(Strings.download, tags.download, onDownload)
+            AiModelInstallState.Verifying -> ProgressLine(Strings.verifying, fraction = null, tags.progress)
             is AiModelInstallState.Downloading -> {
                 val fraction = install.fraction
-                ProgressLine(Strings.downloading_value((fraction * 100).roundToInt()), fraction, ModelsTags.PictureLayoutProgress)
+                ProgressLine(Strings.downloading_value((fraction * 100).roundToInt()), fraction, tags.progress)
             }
             is AiModelInstallState.Failed -> {
                 ErrorLine(install.message)
-                DownloadButton(Strings.retry, ModelsTags.PictureLayoutDownload, onDownload)
+                DownloadButton(Strings.retry, tags.download, onDownload)
             }
         }
     }
