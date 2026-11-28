@@ -27,7 +27,8 @@ import kotlin.time.TimeSource
  * corpus's `metadata.jsonl` transcriptions), `lecture-notes/` and `tables/`; the development profile
  * must hold the picture models (layout and table structure) and UniMERNet Small. Every picture is read and written to
  * `VIVE_PICTURE_OUTPUT` (default `build/picture-samples`) as Markdown, with the whiteboards'
- * character error rate against their transcriptions in `report.txt`.
+ * character error rate against their transcriptions in `report.txt`. With `VIVE_PICTURE_VL_URL` naming a
+ * PaddleOCR-VL server (llama-server), the pictures are read through it.
  *
  * The bounds are loose on purpose: this is where a regression in reading order or assembly shows up
  * as a jump, not a benchmark of the models.
@@ -43,7 +44,8 @@ class PictureSamplesTest {
         val models = seededStore() ?: return@runBlocking assumeTrue("the development profile lacks the models", false)
         val output = (System.getenv("VIVE_PICTURE_OUTPUT")?.let(::File) ?: File("build/picture-samples")).apply { mkdirs() }
         val engine = OnnxInkRecognitionEngine(models)
-        val reader = DesktopPictureReader(engine, models)
+        val vl = System.getenv("VIVE_PICTURE_VL_URL")?.takeIf(String::isNotBlank)?.let(::PictureVlClient)
+        val reader = DesktopPictureReader(engine, models, vl = vl)
         val report = StringBuilder()
         try {
             val transcriptions = File(samples, "whiteboards/metadata.jsonl").takeIf { it.isFile }?.readLines()

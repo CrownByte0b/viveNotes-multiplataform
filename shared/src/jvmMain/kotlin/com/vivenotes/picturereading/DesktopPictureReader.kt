@@ -31,11 +31,16 @@ import kotlin.time.TimeSource
  * A picture larger than the store keeps is found on a copy at the store's size and read from its own
  * pixels ([ReadingImages]): layout and line detection see what they see on the stored picture, and
  * the lines, formulas and figures are cut from the full resolution.
+ *
+ * With [vl], a PaddleOCR-VL server, the layout model still finds the regions and PaddleOCR-VL reads
+ * them ([VlPictureRecognizer]); a server that does not answer leaves the reading to this computer's
+ * models, as if there were none.
  */
 class DesktopPictureReader(
     private val engine: OnnxInkRecognitionEngine,
     private val models: AiModelStore,
     private val log: DebugLog = DebugLog(),
+    private val vl: PictureVlClient? = null,
 ) : PictureReader {
     override suspend fun read(bytes: ByteArray, onProgress: (PictureReadingProgress) -> Unit): PictureDocument {
         val started = TimeSource.Monotonic.markNow()
@@ -46,7 +51,19 @@ class DesktopPictureReader(
                 val found = if (picture.finding === picture.pixels) "" else ", found on ${picture.finding.width}x${picture.finding.height}"
                 "reading ${picture.pixels.width}x${picture.pixels.height}$found, formulas=$formulas"
             }
-            val document = readPicture(DesktopPictureRecognizer(picture.pixels, engine, formulas, picture.finding, log), onProgress)
+            val local = DesktopPictureRecognizer(picture.pixels, engine, formulas, picture.finding, log)
+            val recognizer = when {
+                vl == null -> local
+                vl.available() -> {
+                    log.event("picture") { "reading through PaddleOCR-VL" }
+                    VlPictureRecognizer(local, picture.pixels, vl, log)
+                }
+                else -> {
+                    log.event("picture") { "PaddleOCR-VL server not answering; reading on this computer" }
+                    local
+                }
+            }
+            val document = readPicture(recognizer, onProgress)
             log.event("picture") {
                 val counts = document.elements.groupingBy { it::class.simpleName }.eachCount()
                 "read in ${started.elapsedNow().inWholeMilliseconds} ms: $counts"
@@ -94,7 +111,7 @@ internal fun decodeForReading(bytes: ByteArray, maxPixels: Long = MAX_READ_PIXEL
  * [image] scaled by [scale] into a raster, with the attachment store's filter and rounding (its
  * `reencode`), or copied pixel for pixel at a scale of 1.
  */
-private fun resampled(image: Image, scale: Float): Image {
+internal fun resampled(image: Image, scale: Float): Image {
     val width = (image.width * scale).toInt().coerceAtLeast(1)
     val height = (image.height * scale).toInt().coerceAtLeast(1)
     return raster(width, height) { canvas ->

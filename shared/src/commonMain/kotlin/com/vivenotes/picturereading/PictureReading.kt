@@ -92,6 +92,18 @@ interface PictureRecognizer {
      */
     suspend fun table(box: PixelBox): TableStructure? = null
 
+    /**
+     * The table in [box] read whole, row by row and cell by cell (VL2): a reader that reads tables
+     * itself rather than giving a grid to fill. Null when it does not, or could not.
+     */
+    suspend fun tableCells(box: PixelBox): List<List<String>>? = null
+
+    /**
+     * Whether a line's reading already holds the formulas written in it, as `\(…\)` (VL3): a reader
+     * that reads math as it reads words. Inline formulas are then neither masked nor read apart.
+     */
+    val inlineMathInText: Boolean get() = false
+
     /** [box] cut out as a PNG, or null when it cannot be. */
     suspend fun crop(box: PixelBox): ByteArray?
 }
@@ -116,19 +128,21 @@ suspend fun readPicture(
     // A grid that could not be found costs the table its grid, not the picture its reading: the
     // table is read row by row, as it was before tables had grids.
     val structures = HashMap<LayoutRegion, TableStructure>()
+    val readTables = HashMap<LayoutRegion, List<List<String>>>()
     found.filter { it.kind == LayoutKind.Table }.forEach { region ->
-        val structure = try {
-            recognizer.table(region.box)
+        try {
+            val cells = recognizer.tableCells(region.box)
+            if (cells != null) readTables[region] = cells
+            else recognizer.table(region.box)?.let { structures[region] = it }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            null
         }
-        structure?.let { structures[region] = it }
         currentCoroutineContext().ensureActive()
     }
-    val regions = if (structures.isEmpty()) found else found.filter { region ->
-        region in structures || structures.keys.none { table -> region.box.shareInside(table.box) >= TABLE_HOLDS }
+    val holding = structures.keys + readTables.keys
+    val regions = if (holding.isEmpty()) found else found.filter { region ->
+        region in holding || holding.none { table -> region.box.shareInside(table.box) >= TABLE_HOLDS }
     }
     val lines = recognizer.lines().mapIndexed(::PictureLine)
         .filter { it.box.width >= 2f && it.box.height >= 2f }
@@ -139,7 +153,7 @@ suspend fun readPicture(
     val textLines = lines.filter { line ->
         owners[line.index].let { it == null || it.kind.readsAsText() || it.kind == LayoutKind.DisplayFormula }
     }
-    val inline = if (recognizer.formulasAvailable) {
+    val inline = if (recognizer.formulasAvailable && !recognizer.inlineMathInText) {
         regions.filter { it.kind == LayoutKind.InlineFormula }
     } else emptyList()
     var read = 0
@@ -159,16 +173,25 @@ suspend fun readPicture(
 
     fun rowText(row: List<PictureLine>) = row.joinToString(" ") { textOf[it.index]?.text.orEmpty() }.trim()
 
+    // A reader that writes math as it reads it has already said which lines are math (VL3): a line is a
+    // formula when its reading is nothing but one formula. The detector's symbol count would take a
+    // truth table's rows of T and F, or a sentence with a formula in it, for equations.
+    val formulaRow: (String, Float) -> Boolean = if (recognizer.inlineMathInText) {
+        { text, _ -> WHOLE_FORMULA.matches(text.trim()) }
+    } else ::isFormulaRow
+
     // Regions, in the model's reading order.
     regions.forEach { region ->
         val own = lines.filter { owners[it.index] === region }
         when (region.kind) {
             LayoutKind.Text -> if (own.any { it.index in textOf }) {
-                blocks += splitFormulaRows(region, pictureRows(own), ::rowText, typicalHeight, recognizer.formulasAvailable)
+                blocks += splitFormulaRows(region, pictureRows(own), ::rowText, typicalHeight, recognizer.formulasAvailable, formulaRow)
             }
             LayoutKind.Title, LayoutKind.Heading ->
                 if (own.any { it.index in textOf }) blocks += Block.Lines(region.kind, pictureRows(own), region.rank.toFloat(), region.box)
-            LayoutKind.Table -> if (own.any { it.index in textOf }) {
+            LayoutKind.Table -> if (region in readTables) {
+                blocks += Block.ReadTable(region.box, readTables.getValue(region), own, region.rank.toFloat())
+            } else if (own.any { it.index in textOf }) {
                 val structure = structures[region]
                 blocks += if (structure == null) Block.Lines(region.kind, pictureRows(own), region.rank.toFloat(), region.box)
                     else Block.Table(region.box, structure, own, region.rank.toFloat())
@@ -187,7 +210,7 @@ suspend fun readPicture(
     // Lines nothing owns (PR6): grouped into rows, each row a formula or words.
     val orphanRows = pictureRows(lines.filter { owners[it.index] == null && it.index in textOf })
     val formulaRows = orphanRows.filter { row ->
-        isFormulaRow(row.joinToString(" ") { textOf.getValue(it.index).text }, row.maxOf { it.lineHeight } / typicalHeight)
+        formulaRow(row.joinToString(" ") { textOf.getValue(it.index).text }, row.maxOf { it.lineHeight } / typicalHeight)
     }.toSet()
     val absorbed = HashSet<Int>()
     if (recognizer.formulasAvailable) {
@@ -263,6 +286,11 @@ suspend fun readPicture(
                 } else PictureElement.Formula(latex, crop)
             }
             is Block.Figure -> elements += PictureElement.Figure(block.box, recognizer.crop(block.box))
+            is Block.ReadTable -> when (val reading = readTableCells(block.cells, block.box)) {
+                is TableReading.Grid -> elements += reading.table
+                TableReading.Prose, TableReading.Unusable -> elements += paragraphs(
+                    Block.Lines(LayoutKind.Table, pictureRows(block.own), block.order, block.box), textOf, inlineReadings)
+            }
             is Block.Table -> when (val reading = readTable(block.structure, block.box, block.own, textOf)) {
                 is TableReading.Grid -> elements += reading.table
                 // Not a table after all: its lines are the notes they look like, in paragraphs as
@@ -297,6 +325,11 @@ private sealed class Block(val order: Float) {
         override val top: Float get() = box.top
     }
 
+    /** A table region its reader read whole (VL2), with the lines it owns should the cells not fit a table. */
+    class ReadTable(val box: PixelBox, val cells: List<List<String>>, val own: List<PictureLine>, order: Float) : Block(order) {
+        override val top: Float get() = box.top
+    }
+
     /** A table region whose grid was found, with the lines it owns. */
     class Table(val box: PixelBox, val structure: TableStructure, val own: List<PictureLine>, order: Float) : Block(order) {
         override val top: Float get() = box.top
@@ -317,11 +350,12 @@ private fun splitFormulaRows(
     rowText: (List<PictureLine>) -> String,
     typicalHeight: Float,
     formulasAvailable: Boolean,
+    formulaRow: (String, Float) -> Boolean = ::isFormulaRow,
 ): List<Block> {
     val order = region.rank.toFloat()
     val formula = rows.map { row ->
         val text = rowText(row)
-        formulasAvailable && isFormulaRow(text, row.maxOf { it.lineHeight } / typicalHeight) && !readsAsProse(text)
+        formulasAvailable && formulaRow(text, row.maxOf { it.lineHeight } / typicalHeight) && !readsAsProse(text)
     }
     if (formula.none { it }) return listOf(Block.Lines(region.kind, rows, order, region.box))
     // Short rows beside a formula row join it.
@@ -506,6 +540,9 @@ private fun bulletless(text: String): String? {
 }
 
 private fun List<Float>.median(): Float? = if (isEmpty()) null else sorted()[size / 2]
+
+/** A reading that is one formula and nothing else: `\(…\)` around the whole line. */
+private val WHOLE_FORMULA = Regex("^\\\\\\((?:(?!\\\\\\)).)*\\\\\\)$", RegexOption.DOT_MATCHES_ALL)
 
 /** How much of a region has to lie inside a table with a grid for the table to hold it. */
 private const val TABLE_HOLDS = 0.75f

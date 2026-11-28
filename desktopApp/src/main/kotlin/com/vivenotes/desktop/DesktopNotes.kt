@@ -82,10 +82,17 @@ internal class DesktopNotes(
     }
     val drawMath: com.vivenotes.ui.ribbon.draw.DrawMath? get() = drawMathDelegate.value
 
-    /** Convert to text's reader of pictures, on the shared engine; none without the models. */
+    /**
+     * Convert to text's reader of pictures, on the shared engine; none without the models. Trial:
+     * `VIVE_PICTURE_VL_URL` names a PaddleOCR-VL server (llama-server) that reads the regions instead.
+     */
     val pictureReader: com.vivenotes.picturereading.PictureReader? by lazy {
         val models = aiModels ?: return@lazy null
-        recognitionDelegate.value?.let { com.vivenotes.picturereading.DesktopPictureReader(it, models, log) }
+        val vl = System.getenv("VIVE_PICTURE_VL_URL")?.takeIf(String::isNotBlank)?.let { address ->
+            log.event("picture") { "PaddleOCR-VL server configured" }
+            com.vivenotes.picturereading.PictureVlClient(address, log)
+        }
+        recognitionDelegate.value?.let { com.vivenotes.picturereading.DesktopPictureReader(it, models, log, vl) }
     }
     val search = com.vivenotes.search.DesktopContentSearch(library.repository, library.attachments,
         com.vivenotes.search.SearchProcessPool(log = log), log)

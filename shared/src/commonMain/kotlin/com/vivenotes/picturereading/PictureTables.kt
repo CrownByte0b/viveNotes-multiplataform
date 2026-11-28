@@ -214,6 +214,25 @@ internal fun readTable(
     ))
 }
 
+/**
+ * A table its reader read whole (VL2) as a table the page can hold: empty rows and columns dropped,
+ * one column or past the table's caps refused. A reader that reads cells gives no column widths, so
+ * each column is as wide as its longest cell's text asks, within limits.
+ */
+internal fun readTableCells(cells: List<List<String>>, box: PixelBox): TableReading {
+    val width = cells.maxOfOrNull { it.size } ?: 0
+    val rows = cells.map { it + List(width - it.size) { "" } }.filter { row -> row.any(String::isNotBlank) }
+    val kept = (0 until width).filter { column -> rows.any { it[column].isNotBlank() } }
+    if (rows.isEmpty() || kept.size < MIN_COLUMNS) return TableReading.Unusable
+    if (kept.size > Outline.Table.MAX_COLUMNS || rows.size > Outline.Table.MAX_ROWS ||
+        kept.size * rows.size > Outline.Table.MAX_CELLS) return TableReading.Unusable
+    val text = rows.map { row -> kept.map { row[it].trim() } }
+    val widths = kept.indices.map { column ->
+        text.maxOf { it[column].length }.coerceIn(READ_COLUMN_MIN_CHARACTERS, READ_COLUMN_MAX_CHARACTERS).toFloat()
+    }
+    return TableReading.Grid(PictureElement.Table(cells = text, columnWidths = widths, headerRow = false, box = box))
+}
+
 /** A run of one line's characters in one cell: what it says, where it starts, and how tall its line is. */
 private class CellPiece(val text: String, val x: Float, val y: Float, val height: Float)
 
@@ -251,6 +270,10 @@ private fun List<Float>.medianOrNull(): Float? = if (isEmpty()) null else sorted
 /** The structure model writes spans of up to 20. */
 private const val MAX_SPAN = 20
 private const val MIN_COLUMNS = 2
+
+/** A read table's columns are sized by their longest cell, as if each character were as wide, between these. */
+private const val READ_COLUMN_MIN_CHARACTERS = 3
+private const val READ_COLUMN_MAX_CHARACTERS = 30
 
 /** A word this long along a line stays in one cell; a shorter one (`TF`, `00`) may be two cells' letters. */
 private const val WHOLE_WORD = 4

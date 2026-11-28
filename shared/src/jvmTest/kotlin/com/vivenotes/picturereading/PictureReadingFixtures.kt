@@ -40,6 +40,8 @@ internal class TableRecognizer(
     private val edges: (String) -> FloatArray = ::evenEdges,
     private val formula: (PixelBox) -> String = { "x^{2}" },
     private val grid: (PixelBox) -> TableStructure? = { null },
+    private val cells: (PixelBox) -> List<List<String>>? = { null },
+    override val inlineMathInText: Boolean = false,
 ) : PictureRecognizer {
     val read = mutableListOf<String>()
     val tables = mutableListOf<PixelBox>()
@@ -70,6 +72,8 @@ internal class TableRecognizer(
         tables += box
         return grid(box)
     }
+
+    override suspend fun tableCells(box: PixelBox): List<List<String>>? = cells(box)
 
     override suspend fun crop(box: PixelBox): ByteArray {
         crops += box

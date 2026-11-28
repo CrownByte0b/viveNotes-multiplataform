@@ -414,6 +414,51 @@ class PictureReadingTest {
         assertTrue("$failure", failure is CancellationException)
     }
 
+    /** VL2: PaddleOCR-VL reads a table's cells itself; no grid is asked for. */
+    @Test
+    fun `a table its reader reads whole is a table, its columns sized by their text`() = runBlocking {
+        val recognizer = TableRecognizer(
+            lineTexts = listOf(box(50, 100, 300, 140) to "Mass of beaker", box(400, 100, 700, 140) to "50.68g"),
+            regions = listOf(detection("table", 0.9f, box(40, 90, 710, 210), rank = 1)),
+            cells = { listOf(listOf("", "Trial 1"), listOf("Mass of beaker and hydrate", "51.27"), listOf("", "")) },
+        )
+
+        val document = readPicture(recognizer)
+
+        assertEquals(listOf("Table:  | Trial 1 / Mass of beaker and hydrate | 51.27"), document.summary())
+        val table = document.elements.single() as PictureElement.Table
+        assertEquals(listOf(26f, 7f), table.columnWidths)
+        assertTrue("asked for a grid: ${recognizer.tables}", recognizer.tables.isEmpty())
+    }
+
+    /** VL3: a reading that carries its math needs no masks, no inline formulas, and no symbol count. */
+    @Test
+    fun `a reader that writes math in its text has nothing masked, and only a line of math alone is a formula`() = runBlocking {
+        val recognizer = TableRecognizer(
+            lineTexts = listOf(
+                box(50, 100, 700, 140) to "Let \\(f\\) be continuous on \\([a, b]\\)",
+                box(50, 300, 400, 340) to "T T F T",
+                box(50, 400, 400, 440) to "\\(x^{2}+1=0\\)",
+            ),
+            regions = listOf(
+                detection("text", 0.8f, box(40, 90, 710, 150), rank = 1),
+                detection("inline_formula", 0.7f, box(160, 100, 200, 140), rank = 2),
+            ),
+            inlineMathInText = true,
+            formula = { "x^{2}+1=0" },
+        )
+
+        val document = readPicture(recognizer)
+
+        assertEquals(listOf(
+            "Body: Let \\(f\\) be continuous on \\([a, b]\\)",
+            "Body: T T F T",
+            "Formula: x^{2}+1=0",
+        ), document.summary())
+        assertTrue("masked ${recognizer.masks}", recognizer.masks.isEmpty())
+        assertEquals(1, recognizer.formulas.size)
+    }
+
     @Test
     fun `a picture with no lines is read as nothing`() = runBlocking {
         val document = readPicture(TableRecognizer(lineTexts = emptyList(), regions = emptyList()))
