@@ -1,6 +1,7 @@
 package com.vivenotes.picturereading
 
 import com.vivenotes.model.ocr.TextDetection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlin.math.abs
@@ -26,6 +27,17 @@ sealed interface PictureElement {
 
     /** Part of the picture kept as a picture: a drawing, a chart, or a formula nothing could read. */
     class Figure(override val box: PixelBox, val png: ByteArray?) : PictureElement
+
+    /**
+     * A table (TB4): its cells' text by row and column, how wide each column was across the picture
+     * in its pixels, and whether its first row is the table's head.
+     */
+    data class Table(
+        val cells: List<List<String>>,
+        val columnWidths: List<Float>,
+        val headerRow: Boolean,
+        override val box: PixelBox,
+    ) : PictureElement
 }
 
 enum class ParagraphStyle { Title, Heading, Body, Bullet }
@@ -74,14 +86,20 @@ interface PictureRecognizer {
     /** The formula in [box], as LaTeX; blank when the model made nothing of it. */
     suspend fun readFormula(box: PixelBox): String
 
+    /**
+     * The grid of the table in [box] (TB2): its rows, columns and cells, each cell's box in the
+     * picture's pixels. Null when there is no table model, or it found no cell.
+     */
+    suspend fun table(box: PixelBox): TableStructure? = null
+
     /** [box] cut out as a PNG, or null when it cannot be. */
     suspend fun crop(box: PixelBox): ByteArray?
 }
 
 /**
- * Reads a picture into text, formulas and figures (PR1): layout, lines, text, then formulas, then
- * assembly in reading order. All text is read before any formula, so a formula model that evicts the
- * text recognizer does so once.
+ * Reads a picture into text, formulas, figures and tables (PR1): layout, tables' grids, lines, text,
+ * then formulas, then assembly in reading order. All text is read before any formula, so a formula
+ * model that evicts the text recognizer does so once.
  */
 suspend fun readPicture(
     recognizer: PictureRecognizer,
@@ -90,8 +108,28 @@ suspend fun readPicture(
     val width = recognizer.width
     val height = recognizer.height
     onProgress(PictureReadingProgress.Layout)
-    val regions = recognizer.layout()?.let { pictureRegions(it, width, height) }.orEmpty()
+    val found = recognizer.layout()?.let { pictureRegions(it, width, height) }.orEmpty()
     currentCoroutineContext().ensureActive()
+    // A table whose grid was found holds everything inside it (TB3): the layout model calls a
+    // cell's "-4-5 = -9" a display formula and a column head's "P∧R" an inline one, and both are
+    // the table's text.
+    // A grid that could not be found costs the table its grid, not the picture its reading: the
+    // table is read row by row, as it was before tables had grids.
+    val structures = HashMap<LayoutRegion, TableStructure>()
+    found.filter { it.kind == LayoutKind.Table }.forEach { region ->
+        val structure = try {
+            recognizer.table(region.box)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        structure?.let { structures[region] = it }
+        currentCoroutineContext().ensureActive()
+    }
+    val regions = if (structures.isEmpty()) found else found.filter { region ->
+        region in structures || structures.keys.none { table -> region.box.shareInside(table.box) >= TABLE_HOLDS }
+    }
     val lines = recognizer.lines().mapIndexed(::PictureLine)
         .filter { it.box.width >= 2f && it.box.height >= 2f }
     val owners = lineOwners(lines, regions)
@@ -128,8 +166,13 @@ suspend fun readPicture(
             LayoutKind.Text -> if (own.any { it.index in textOf }) {
                 blocks += splitFormulaRows(region, pictureRows(own), ::rowText, typicalHeight, recognizer.formulasAvailable)
             }
-            LayoutKind.Title, LayoutKind.Heading, LayoutKind.Table ->
+            LayoutKind.Title, LayoutKind.Heading ->
                 if (own.any { it.index in textOf }) blocks += Block.Lines(region.kind, pictureRows(own), region.rank.toFloat(), region.box)
+            LayoutKind.Table -> if (own.any { it.index in textOf }) {
+                val structure = structures[region]
+                blocks += if (structure == null) Block.Lines(region.kind, pictureRows(own), region.rank.toFloat(), region.box)
+                    else Block.Table(region.box, structure, own, region.rank.toFloat())
+            }
             LayoutKind.DisplayFormula -> {
                 val rows = pictureRows(own)
                 val reading = rows.joinToString(" ") { row -> row.joinToString(" ") { textOf[it.index]?.text.orEmpty() } }
@@ -220,6 +263,17 @@ suspend fun readPicture(
                 } else PictureElement.Formula(latex, crop)
             }
             is Block.Figure -> elements += PictureElement.Figure(block.box, recognizer.crop(block.box))
+            is Block.Table -> when (val reading = readTable(block.structure, block.box, block.own, textOf)) {
+                is TableReading.Grid -> elements += reading.table
+                // Not a table after all: its lines are the notes they look like, in paragraphs as
+                // lines no region holds are.
+                TableReading.Prose -> paragraphsOf(pictureRows(block.own.filter { it.index in textOf }), typicalHeight).forEach { rows ->
+                    elements += paragraphs(Block.Lines(LayoutKind.Text, rows, block.order, rows.flatten().bounds()), textOf, inlineReadings)
+                }
+                // A grid the page cannot hold: its rows as they were read before tables had grids.
+                TableReading.Unusable -> elements += paragraphs(
+                    Block.Lines(LayoutKind.Table, pictureRows(block.own), block.order, block.box), textOf, inlineReadings)
+            }
         }
     }
     return PictureDocument(width, height, elements)
@@ -240,6 +294,11 @@ private sealed class Block(val order: Float) {
     }
 
     class Figure(val box: PixelBox, order: Float) : Block(order) {
+        override val top: Float get() = box.top
+    }
+
+    /** A table region whose grid was found, with the lines it owns. */
+    class Table(val box: PixelBox, val structure: TableStructure, val own: List<PictureLine>, order: Float) : Block(order) {
         override val top: Float get() = box.top
     }
 }
@@ -421,7 +480,7 @@ private fun boundaryNearest(edges: FloatArray, fraction: Float, length: Int): In
 }
 
 /** Rows of one paragraph joined: a word broken with a hyphen at a line's end is mended. */
-private fun joinRows(rows: List<List<TextPiece>>): List<TextPiece> {
+internal fun joinRows(rows: List<List<TextPiece>>): List<TextPiece> {
     val joined = ArrayList<TextPiece>()
     rows.forEach { row ->
         row.forEach { piece ->
@@ -448,6 +507,8 @@ private fun bulletless(text: String): String? {
 
 private fun List<Float>.median(): Float? = if (isEmpty()) null else sorted()[size / 2]
 
+/** How much of a region has to lie inside a table with a grid for the table to hold it. */
+private const val TABLE_HOLDS = 0.75f
 private const val SHORT_READING = 3
 private const val LIMIT_ROW_GAP = 0.6f
 private const val HEADING_HEIGHT = 1.5f

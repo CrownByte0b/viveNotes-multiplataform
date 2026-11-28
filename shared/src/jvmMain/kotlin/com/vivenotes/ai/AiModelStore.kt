@@ -100,11 +100,16 @@ class AiModelStore internal constructor(
         )
     }
 
-    /** Convert to text's layout model: a package like a formula model's, outside their rules of choice. */
+    /**
+     * Convert to text's picture models, layout and table structure: a package like a formula model's,
+     * outside their rules of choice. Its slot keeps the name it had when it held the layout graph
+     * alone; the marker says what is in it, so a slot from before the table graph verifies again
+     * and reads as not installed.
+     */
     private val layoutPackage = ModelPackage(
         directory = File(modelsRoot, PICTURE_LAYOUT_SLOT),
         artifacts = AiModelCatalog.pictureLayoutArtifacts,
-        name = Strings.pp_doclayoutv3,
+        name = Strings.pp_doclayoutv3_and_slanet_plus,
     )
 
     private val _state = MutableStateFlow(AiModelsState())
@@ -318,6 +323,12 @@ class AiModelStore internal constructor(
     fun installedPictureLayoutFile(): File? {
         if (_state.value.pictureLayout != AiModelInstallState.Installed) return null
         return File(layoutPackage.directory, AiModelCatalog.PICTURE_LAYOUT_MODEL.fileName)
+    }
+
+    /** The verified table structure graph, installed with the layout graph, or null until they are. */
+    fun installedPictureTableFile(): File? {
+        if (_state.value.pictureLayout != AiModelInstallState.Installed) return null
+        return File(layoutPackage.directory, AiModelCatalog.PICTURE_TABLE_MODEL.fileName)
     }
 
     private suspend fun editPreferences(transform: (AiModelChoices) -> AiModelChoices) {

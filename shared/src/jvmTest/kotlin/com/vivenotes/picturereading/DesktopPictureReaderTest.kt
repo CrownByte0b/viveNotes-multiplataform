@@ -33,8 +33,9 @@ import java.nio.file.Files
 
 /**
  * The desktop side of Convert to text: masking, the layout graph's input and output, and reading
- * through the real engine. The bundled OCR always runs; the layout model runs when the development
- * profile has it (`devdb/ai_models`, Gradle's `vivenotes.test.formulaModels`), and skips otherwise.
+ * through the real engine. The bundled OCR always runs; the picture models (layout and table
+ * structure) run when the development profile has them (`devdb/ai_models`, Gradle's
+ * `vivenotes.test.formulaModels`), and skip otherwise.
  */
 class DesktopPictureReaderTest {
     @get:Rule
@@ -147,6 +148,46 @@ class DesktopPictureReaderTest {
             assertTrue("${document.elements}", paragraphs.first().style in setOf(ParagraphStyle.Title, ParagraphStyle.Heading))
             assertTrue("${document.elements}", paragraphs.any { it.style == ParagraphStyle.Body &&
                 it.plainText.contains("classical problem", ignoreCase = true) })
+        } finally {
+            image.close()
+            engine.close()
+            models.close()
+        }
+    }
+
+    /** With the table model: a printed ruled table's grid, and its cells read into it whole. */
+    @Test
+    fun `the table model finds a ruled table's rows and columns, and its cells are read into them`() = runBlocking {
+        val models = seededStore() ?: return@runBlocking assumeTrue("no picture models in the development profile", false)
+        val engine = OnnxInkRecognitionEngine(models)
+        val image = ruledTable()
+        try {
+            val structure = withTimeout(60_000) {
+                DesktopPictureRecognizer(image, engine, formulasAvailable = false).table(TABLE_AREA)
+            }
+            assertNotNull(structure)
+            assertEquals("$structure", TABLE_TEXT.size, structure!!.rows)
+            assertEquals("$structure", TABLE_TEXT.first().size, structure.columns)
+            // Boxes come back in the picture's pixels, on the table.
+            structure.cells.forEach { cell ->
+                assertTrue("$cell", cell.box.centerX in TABLE_AREA.left..TABLE_AREA.right &&
+                    cell.box.centerY in TABLE_AREA.top..TABLE_AREA.bottom)
+            }
+
+            val document = withTimeout(60_000) { readPicture(DesktopPictureRecognizer(image, engine, formulasAvailable = false)) }
+            val table = document.elements.filterIsInstance<PictureElement.Table>().single()
+            val cells = table.cells.map { row -> row.map { it.lowercase().replace(" ", "") } }
+            assertEquals("$cells", TABLE_TEXT.size, cells.size)
+            // Every cell's text is in its own cell. The symbols are checked only for being there: the
+            // bundled recognizer reads a lone "H" as "工" and "Li" as "u" wherever they stand.
+            TABLE_TEXT.forEachIndexed { row, expected ->
+                assertEquals("$cells", expected.size, cells[row].size)
+                assertEquals("$cells", expected[0].lowercase(), cells[row][0])
+                assertEquals("$cells", expected[2].lowercase(), cells[row][2])
+                assertTrue("$cells", cells[row][1].isNotBlank())
+            }
+            assertEquals("symbol", cells[0][1])
+            assertTrue("${document.elements}", document.elements.first() is PictureElement.Paragraph)
         } finally {
             image.close()
             engine.close()
@@ -277,6 +318,42 @@ class DesktopPictureReaderTest {
         }
     }
 
+    /** A caption, then a printed table ruled in black: [TABLE_TEXT] in [TABLE_AREA]. */
+    private fun ruledTable(): Image {
+        val typeface = textTypeface()
+        val paint = Paint().apply {
+            color = Color.BLACK
+            isAntiAlias = true
+        }
+        val rule = Paint().apply {
+            color = Color.BLACK
+            strokeWidth = 3f
+        }
+        val rows = TABLE_TEXT.size
+        val columns = TABLE_TEXT.first().size
+        val cellWidth = TABLE_AREA.width / columns
+        val cellHeight = TABLE_AREA.height / rows
+        return raster(1000, 700) { canvas ->
+            canvas.clear(Color.WHITE)
+            canvas.drawString("Atomic masses of the lightest elements", 60f, 90f, Font(typeface, 40f), paint)
+            (0..rows).forEach { row ->
+                val y = TABLE_AREA.top + row * cellHeight
+                canvas.drawLine(TABLE_AREA.left, y, TABLE_AREA.right, y, rule)
+            }
+            (0..columns).forEach { column ->
+                val x = TABLE_AREA.left + column * cellWidth
+                canvas.drawLine(x, TABLE_AREA.top, x, TABLE_AREA.bottom, rule)
+            }
+            val font = Font(typeface, 34f)
+            TABLE_TEXT.forEachIndexed { row, cells ->
+                cells.forEachIndexed { column, text ->
+                    canvas.drawString(text, TABLE_AREA.left + column * cellWidth + 24f,
+                        TABLE_AREA.top + row * cellHeight + cellHeight / 2f + 12f, font, paint)
+                }
+            }
+        }
+    }
+
     private suspend fun settledStore(root: File = temporary.newFolder(AiModelStore.DIRECTORY)): AiModelStore {
         val store = AiModelStore(root)
         withTimeout(60_000) {
@@ -289,20 +366,32 @@ class DesktopPictureReaderTest {
         return store
     }
 
-    /** A store holding the development profile's layout model, linked in; null when it has none. */
+    /** A store holding the development profile's picture models, linked in; null when it lacks one. */
     private suspend fun seededStore(): AiModelStore? {
-        val seed = System.getProperty("vivenotes.test.formulaModels")?.let(::File)
-            ?.let { File(it, "${AiModelStore.PICTURE_LAYOUT_SLOT}/${AiModelCatalog.PICTURE_LAYOUT_MODEL.fileName}") }
-        if (seed == null || seed.length() != AiModelCatalog.PICTURE_LAYOUT_MODEL.bytes) return null
+        val profile = System.getProperty("vivenotes.test.formulaModels")?.let(::File) ?: return null
+        val seeds = AiModelCatalog.pictureLayoutArtifacts.map { artifact ->
+            File(profile, "${AiModelStore.PICTURE_LAYOUT_SLOT}/${artifact.fileName}").takeIf { it.length() == artifact.bytes }
+                ?: return null
+        }
         val root = temporary.newFolder()
         val slot = File(root, AiModelStore.PICTURE_LAYOUT_SLOT).apply { mkdirs() }
-        val target = File(slot, AiModelCatalog.PICTURE_LAYOUT_MODEL.fileName).toPath()
-        runCatching { Files.createLink(target, seed.toPath()) }.getOrElse { Files.copy(seed.toPath(), target) }
+        seeds.forEach { seed ->
+            val target = File(slot, seed.name).toPath()
+            runCatching { Files.createLink(target, seed.toPath()) }.getOrElse { Files.copy(seed.toPath(), target) }
+        }
         val store = settledStore(root)
-        check(store.state.value.pictureLayout == AiModelInstallState.Installed) { "the development profile's layout model failed verification" }
+        check(store.state.value.pictureLayout == AiModelInstallState.Installed) { "the development profile's picture models failed verification" }
         return store
     }
 }
+
+private val TABLE_AREA = PixelBox(60f, 160f, 940f, 620f)
+private val TABLE_TEXT = listOf(
+    listOf("Element", "Symbol", "Mass"),
+    listOf("Hydrogen", "H", "1.008"),
+    listOf("Helium", "He", "4.0026"),
+    listOf("Lithium", "Li", "6.94"),
+)
 
 private const val WHITE = 0xFFFFFFFF.toInt()
 private const val BLACK = 0xFF000000.toInt()

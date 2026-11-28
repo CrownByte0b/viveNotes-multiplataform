@@ -29,6 +29,7 @@ import com.vivenotes.data.PictureLibrary
 import com.vivenotes.model.Outline
 import com.vivenotes.picturereading.ParagraphStyle
 import com.vivenotes.picturereading.PictureDocument
+import com.vivenotes.ui.ribbon.draw.TableTags
 import com.vivenotes.picturereading.PictureElement
 import com.vivenotes.picturereading.PictureReader
 import com.vivenotes.picturereading.PictureReadingProgress
@@ -116,6 +117,35 @@ class TextFromImageTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(PictureConversionTags.Bar).fetchSemanticsNodes().isEmpty() }
         assertEquals(0, pictures.imports, "the file itself is not stored")
         assertEquals(1, readBytes.size)
+    }
+
+    /** A photographed truth table lands as the page's table: cells that show what was read, and can be typed in. */
+    @Test
+    fun anImagesTableLandsOnThePageAsATableShowingItsCells() = runDesktopComposeUiTest(width = 2000, height = 1000) {
+        val tableReader = object : PictureReader {
+            override suspend fun read(bytes: ByteArray, onProgress: (PictureReadingProgress) -> Unit): PictureDocument =
+                PictureDocument(1000, 800, listOf(PictureElement.Table(
+                    cells = listOf(listOf("p", "q", "p→q"), listOf("T", "F", "F")),
+                    columnWidths = listOf(100f, 100f, 200f),
+                    headerRow = true,
+                    box = PixelBox(100f, 100f, 900f, 400f),
+                )))
+        }
+        var observed = WorkspaceState.demo()
+        setWorkspace(Pictures(photo), reader = tableReader) { observed = it }
+
+        onNodeWithTag(FileRibbonTags.Import).performClick()
+        onNodeWithTag(FileRibbonTags.ImportTextFromImage).performClick()
+
+        waitUntil(timeoutMillis = 10_000) {
+            observed.selectedPage?.document?.outlines?.any { it is Outline.Table } == true
+        }
+        val table = observed.selectedPage!!.document.outlines.filterIsInstance<Outline.Table>().single()
+        assertEquals(listOf(listOf("p", "q", "p→q"), listOf("T", "F", "F")), table.rows.map { row -> row.cells.map { it.plainText } })
+        waitForIdle()
+        table.rows.flatMap { it.cells }.forEach { cell ->
+            onNodeWithTag(TableTags.cell(cell.id)).assertIsDisplayed().assert(hasText(cell.plainText))
+        }
     }
 
     @Test

@@ -28,7 +28,8 @@ internal fun evenEdges(text: String): FloatArray = FloatArray(text.length + 1) {
 
 /**
  * A recognizer answered from tables: the detector's lines and what each reads as, the layout rows,
- * and what a formula crop reads as. It records what it was asked for.
+ * what a formula crop reads as, and the grid a table region has (none by default: no table model).
+ * It records what it was asked for.
  */
 internal class TableRecognizer(
     private val lineTexts: List<Pair<PixelBox, String>>,
@@ -38,8 +39,10 @@ internal class TableRecognizer(
     override val height: Int = 1000,
     private val edges: (String) -> FloatArray = ::evenEdges,
     private val formula: (PixelBox) -> String = { "x^{2}" },
+    private val grid: (PixelBox) -> TableStructure? = { null },
 ) : PictureRecognizer {
     val read = mutableListOf<String>()
+    val tables = mutableListOf<PixelBox>()
     var masks: List<PixelBox> = emptyList()
     val formulas = mutableListOf<PixelBox>()
     val crops = mutableListOf<PixelBox>()
@@ -63,8 +66,28 @@ internal class TableRecognizer(
         return formula(box)
     }
 
+    override suspend fun table(box: PixelBox): TableStructure? {
+        tables += box
+        return grid(box)
+    }
+
     override suspend fun crop(box: PixelBox): ByteArray {
         crops += box
         return byteArrayOf(1, 2, 3)
     }
+}
+
+/**
+ * A grid of [rows] by [columns] cells tiling [box] evenly, as the structure model would give for a
+ * plain ruled table, the first [headerRows] in its head.
+ */
+internal fun evenGrid(box: PixelBox, rows: Int, columns: Int, headerRows: Int = 0): TableStructure {
+    val width = box.width / columns
+    val height = box.height / rows
+    return TableStructure(rows, columns, (0 until rows).flatMap { row ->
+        (0 until columns).map { column ->
+            TableCellBox(row, column, 1, 1, PixelBox(box.left + column * width, box.top + row * height,
+                box.left + (column + 1) * width, box.top + (row + 1) * height))
+        }
+    }, headerRows)
 }

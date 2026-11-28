@@ -35,6 +35,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -115,6 +116,37 @@ class PictureConversionsTest {
         assertEquals(setOf(equation.id), state.selectedObjectIds)
         assertEquals(CanvasScrollTarget(state.selectedPageId!!, text.y), placement.scrollTarget)
         assertNull(conversions.running.value)
+        assertNull(conversions.message)
+
+        state = state.undoStructure()
+
+        assertEquals(listOf<Outline>(picture), outlines)
+    }
+
+    @Test
+    fun aPicturesTableLandsAsATableObjectUnderItsTextAndOneUndoTakesBothAway() = runTest {
+        reading = { document(paragraph("Truth table"), PictureElement.Table(
+            cells = listOf(listOf("p", "q", "p→q"), listOf("T", "F", "F")),
+            columnWidths = listOf(100f, 100f, 200f),
+            headerRow = true,
+            box = PixelBox(100f, 100f, 900f, 400f),
+        )) }
+        val conversions = conversions()
+        canvasAnswers(height = 50f, contentBottom = 440f)
+
+        conversions.convert(picture)
+        advanceUntilIdle()
+
+        val added = outlines - picture
+        val text = added.filterIsInstance<Outline.Text>().single()
+        val table = added.filterIsInstance<Outline.Table>().single()
+        assertEquals(listOf("Truth table"), text.blocks.map { it.text })
+        assertEquals(listOf(listOf("p", "q", "p→q"), listOf("T", "F", "F")), table.rows.map { row -> row.cells.map { it.plainText } })
+        assertTrue(table.headerRow)
+        assertFalse(table.inkOnly)
+        assertEquals(100f, table.x)
+        assertEquals(text.y + 50f + 24f, table.y)
+        assertEquals(setOf(table.id), state.selectedObjectIds)
         assertNull(conversions.message)
 
         state = state.undoStructure()

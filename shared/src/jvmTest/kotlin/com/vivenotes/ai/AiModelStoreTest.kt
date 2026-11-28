@@ -521,8 +521,10 @@ class AiModelStoreTest {
 
             assertEquals(AiModelInstallState.NotInstalled, state.pictureLayout)
             assertNull(store.installedPictureLayoutFile())
+            assertNull(store.installedPictureTableFile())
         }
         assertFalse("fetched $attempted", AiModelCatalog.PICTURE_LAYOUT_MODEL.fileName in attempted)
+        assertFalse("fetched $attempted", AiModelCatalog.PICTURE_TABLE_MODEL.fileName in attempted)
     }
 
     @Test
@@ -536,10 +538,16 @@ class AiModelStoreTest {
             val file = store.installedPictureLayoutFile()!!
             assertEquals(AiModelCatalog.PICTURE_LAYOUT_MODEL.bytes, file.length())
             assertEquals(File(root, AiModelStore.PICTURE_LAYOUT_SLOT), file.parentFile)
+            // The table structure graph is the same package, installed beside it.
+            val table = store.installedPictureTableFile()!!
+            assertEquals(AiModelCatalog.PICTURE_TABLE_MODEL.bytes, table.length())
+            assertEquals(file.parentFile, table.parentFile)
             // A formula model is a different package: installing the layout model chose nothing.
             assertFalse(store.state.value.formulaReady)
         }
-        assertEquals(listOf(AiModelCatalog.PICTURE_LAYOUT_MODEL.fileName), attempted.toList())
+        assertEquals(setOf(AiModelCatalog.PICTURE_LAYOUT_MODEL.fileName, AiModelCatalog.PICTURE_TABLE_MODEL.fileName),
+            attempted.toSet())
+        assertEquals(2, attempted.size)
 
         store(root).use { store ->
             assertEquals(AiModelInstallState.Installed, settle(store).pictureLayout)
@@ -575,6 +583,7 @@ class AiModelStoreTest {
 
             assertEquals(AiModelInstallState.NotInstalled, store.state.value.pictureLayout)
             assertNull(store.installedPictureLayoutFile())
+            assertNull(store.installedPictureTableFile())
             eventually { !File(root, AiModelStore.PICTURE_LAYOUT_SLOT).exists() }
         }
         store(root).use { store -> assertEquals(AiModelInstallState.NotInstalled, settle(store).pictureLayout) }
@@ -587,7 +596,38 @@ class AiModelStoreTest {
         assertTrue(artifact.url, Regex("^https://huggingface\\.co/PaddlePaddle/PP-DocLayoutV3_onnx/resolve/[0-9a-f]{40}/inference\\.onnx$")
             .matches(artifact.url))
         assertTrue(Regex("^[0-9a-f]{64}$").matches(artifact.sha256))
-        assertEquals(artifact.bytes, AiModelCatalog.pictureLayoutBytes)
+    }
+
+    @Test
+    fun theTableStructurePinNamesOneRevisionAndRidesInThePicturePackage() {
+        val artifact = AiModelCatalog.PICTURE_TABLE_MODEL
+        assertTrue(artifact.url, Regex("^https://huggingface\\.co/PaddlePaddle/SLANet_plus_onnx/resolve/[0-9a-f]{40}/inference\\.onnx$")
+            .matches(artifact.url))
+        assertTrue(Regex("^[0-9a-f]{64}$").matches(artifact.sha256))
+        assertEquals(listOf(AiModelCatalog.PICTURE_LAYOUT_MODEL, artifact), AiModelCatalog.pictureLayoutArtifacts)
+        assertEquals(AiModelCatalog.PICTURE_LAYOUT_MODEL.bytes + artifact.bytes, AiModelCatalog.pictureLayoutBytes)
+    }
+
+    /**
+     * A slot installed before the table graph joined the package holds the layout graph alone, under
+     * a marker for it alone: it verifies again, misses the table graph, and is not installed — a
+     * conversion asks for the package rather than finding tables with no model.
+     */
+    @Test
+    fun aPictureSlotFromBeforeTheTableGraphIsNotInstalled() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        val slot = File(root, AiModelStore.PICTURE_LAYOUT_SLOT).apply { mkdirs() }
+        val layout = AiModelCatalog.PICTURE_LAYOUT_MODEL
+        RandomAccessFile(File(slot, layout.fileName), "rw").use { it.setLength(layout.bytes) }
+        File(slot, ".verified").writeText("${layout.fileName}:${layout.bytes}:${layout.sha256}")
+
+        store(root).use { store ->
+            val state = withTimeout(SETTLE_TIMEOUT_MS) {
+                store.state.first { it.pictureLayout !is AiModelInstallState.Verifying }
+            }
+            assertEquals(AiModelInstallState.NotInstalled, state.pictureLayout)
+            assertNull(store.installedPictureTableFile())
+        }
     }
 
     private companion object {

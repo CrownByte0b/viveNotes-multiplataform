@@ -96,12 +96,15 @@ internal fun ModelsPane(models: AiModels?, onClose: () -> Unit) {
     }
 }
 
-/** Convert to text's layout model: there is only one, so it is downloaded or deleted, never chosen. */
+/**
+ * Convert to text's picture models, layout and table structure: one package, so it is downloaded or
+ * deleted, never chosen.
+ */
 @Composable
 private fun PictureLayoutRow(install: AiModelInstallState, onDownload: () -> Unit, onDelete: () -> Unit) {
     ModelRow(
-        title = Strings.pp_doclayoutv3,
-        detail = Strings.finds_titles_paragraphs_and_formulas_value(formatModelBytes(AiModelCatalog.pictureLayoutBytes)),
+        title = Strings.pp_doclayoutv3_and_slanet_plus,
+        detail = Strings.finds_titles_paragraphs_formulas_and_tables_value(formatModelBytes(AiModelCatalog.pictureLayoutBytes)),
         first = true,
         modifier = Modifier.testTag(ModelsTags.PictureLayout),
     ) {

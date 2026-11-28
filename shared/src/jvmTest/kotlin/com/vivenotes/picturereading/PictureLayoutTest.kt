@@ -120,4 +120,17 @@ class PictureLayoutTest {
         assertEquals("inline_formula" to LayoutKind.InlineFormula, LAYOUT_CLASSES[15])
         assertEquals("text" to LayoutKind.Text, LAYOUT_CLASSES[22])
     }
+
+    /** hand-13: a worksheet's table at 0.38 around its caption at 0.78. */
+    @Test
+    fun `a table is not a repeat of a surer paragraph inside it, but a paragraph inside a surer table is`() {
+        val regions = pictureRegions(listOf(
+            detection("table", 0.38f, box(0, 0, 800, 600), rank = 1),
+            detection("text", 0.78f, box(20, 20, 700, 120), rank = 2),
+            detection("table", 0.9f, box(0, 700, 800, 900), rank = 3),
+            detection("text", 0.5f, box(20, 720, 700, 800), rank = 4),
+        ), 1000, 1000)
+
+        assertEquals(listOf(1, 2, 3), regions.map { it.rank })
+    }
 }

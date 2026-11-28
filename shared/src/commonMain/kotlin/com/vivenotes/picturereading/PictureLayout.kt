@@ -148,7 +148,9 @@ private fun LayoutKind.family(): Int = when (this) {
  * - Each kind at its own [threshold].
  * - Within a family, a region that mostly repeats a surer one goes: half its area shared, or three
  *   quarters of the smaller inside the other. Never across families — a formula inside a paragraph
- *   is a formula in that paragraph, not a duplicate of it.
+ *   is a formula in that paragraph, not a duplicate of it. A table is not a repeat of a surer
+ *   paragraph inside it either: a table holds what is in it (TB3), and on a worksheet the model is
+ *   surer of a cell's caption than of the table around it.
  */
 fun pictureRegions(detections: List<LayoutDetection>, width: Int, height: Int): List<LayoutRegion> {
     val best = HashMap<Int, LayoutDetection>()
@@ -172,8 +174,9 @@ fun pictureRegions(detections: List<LayoutDetection>, width: Int, height: Int): 
             other.kind.family() == region.kind.family() && run {
                 val shared = region.box.intersection(other.box)
                 val union = region.box.area + other.box.area - shared
+                val holds = region.kind == LayoutKind.Table && other.box.area < region.box.area
                 shared / union.coerceAtLeast(1f) > SAME_REGION_OVERLAP ||
-                    shared / min(region.box.area, other.box.area).coerceAtLeast(1f) >= SAME_REGION_CONTAINMENT
+                    !holds && shared / min(region.box.area, other.box.area).coerceAtLeast(1f) >= SAME_REGION_CONTAINMENT
             }
         }
         if (!repeats) kept += region

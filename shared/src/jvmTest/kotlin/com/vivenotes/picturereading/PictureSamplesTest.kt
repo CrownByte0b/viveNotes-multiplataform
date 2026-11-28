@@ -24,8 +24,8 @@ import kotlin.time.TimeSource
 /**
  * Convert to text over real photographs: opt-in, because the pictures are not the project's to
  * publish. `VIVE_PICTURE_SAMPLES=<dir>` names a folder holding `whiteboards/` (photos and the
- * corpus's `metadata.jsonl` transcriptions) and `lecture-notes/`; the development profile must hold
- * the layout model and UniMERNet Small. Every picture is read and written to
+ * corpus's `metadata.jsonl` transcriptions), `lecture-notes/` and `tables/`; the development profile
+ * must hold the picture models (layout and table structure) and UniMERNet Small. Every picture is read and written to
  * `VIVE_PICTURE_OUTPUT` (default `build/picture-samples`) as Markdown, with the whiteboards'
  * character error rate against their transcriptions in `report.txt`.
  *
@@ -54,9 +54,9 @@ class PictureSamplesTest {
                 }.orEmpty()
             var errors = 0
             var characters = 0
-            val pictures = listOf("whiteboards", "lecture-notes").flatMap { folder ->
+            val pictures = listOf("whiteboards", "lecture-notes", "tables").flatMap { folder ->
                 File(samples!!, folder).listFiles().orEmpty()
-                    .filter { it.extension.lowercase() in setOf("webp", "jpg", "jpeg", "png") }.sortedBy { it.name }
+                    .filter { it.extension.lowercase() in setOf("webp", "jpg", "jpeg", "png", "gif") }.sortedBy { it.name }
                     .map { folder to it }
             }
             pictures.forEach { (folder, picture) ->
@@ -92,8 +92,7 @@ class PictureSamplesTest {
         val seedRoot = System.getProperty("vivenotes.test.formulaModels")?.let(::File) ?: return null
         val wanted = AiModelCatalog.formulaArtifacts(FormulaEngine.UniMerNetSmall).map {
             "${AiModelStore.slot(FormulaEngine.UniMerNetSmall)}/${it.fileName}" to it.bytes
-        } + ("${AiModelStore.PICTURE_LAYOUT_SLOT}/${AiModelCatalog.PICTURE_LAYOUT_MODEL.fileName}" to
-            AiModelCatalog.PICTURE_LAYOUT_MODEL.bytes)
+        } + AiModelCatalog.pictureLayoutArtifacts.map { "${AiModelStore.PICTURE_LAYOUT_SLOT}/${it.fileName}" to it.bytes }
         if (wanted.any { (path, bytes) -> File(seedRoot, path).length() != bytes }) return null
         val root = temporary.newFolder()
         wanted.forEach { (path, _) ->
@@ -118,6 +117,10 @@ class PictureSamplesTest {
             } + element.pieces.written()
             is PictureElement.Formula -> "$$ ${element.latex} $$"
             is PictureElement.Figure -> "[figure ${element.box.width.toInt()}x${element.box.height.toInt()}]"
+            is PictureElement.Table -> element.cells.mapIndexed { index, row ->
+                val line = row.joinToString(" | ", "| ", " |") { it.replace("|", "\\|") }
+                if (index == 0) line + "\n" + row.joinToString(" | ", "| ", " |") { "---" } else line
+            }.joinToString("\n")
         }
     } + "\n"
 

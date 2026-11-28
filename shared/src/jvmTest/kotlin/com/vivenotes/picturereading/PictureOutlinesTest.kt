@@ -6,6 +6,7 @@ import com.vivenotes.model.BlockType
 import com.vivenotes.model.Mark
 import com.vivenotes.model.Outline
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -104,5 +105,48 @@ class PictureOutlinesTest {
         assertEquals("a \\(x_{1}\\) b \\(y\\)",
             listOf(TextPiece.Words("a"), TextPiece.Math("x_{1}"), TextPiece.Words("b"), TextPiece.Math("y")).written())
         assertEquals("cells\tapart", listOf(TextPiece.Words("cells\tapart")).written())
+    }
+
+    @Test
+    fun `a table is a table object between text boxes, its columns in the picture's proportions`() {
+        val table = PictureElement.Table(
+            cells = listOf(listOf("p", "q"), listOf("T", "")),
+            columnWidths = listOf(100f, 300f),
+            headerRow = true,
+            box = box(0, 0, 800, 200),
+        )
+        val document = PictureDocument(1000, 1000, listOf(
+            paragraph(ParagraphStyle.Body, TextPiece.Words("Truth table")),
+            table,
+            paragraph(ParagraphStyle.Body, TextPiece.Words("after it")),
+        ))
+
+        val outlines = document.toOutlines(marks, emptyMap(), equationSize = { null })
+
+        assertEquals(listOf(Outline.Text::class, Outline.Table::class, Outline.Text::class), outlines.map { it::class })
+        val placed = outlines[1] as Outline.Table
+        // Four fifths of the picture across: four fifths of the text's width, split one to three.
+        val total = Outline.Text.DEFAULT_WIDTH * 0.8f
+        assertEquals(listOf(total / 4f, total * 3f / 4f), placed.columns)
+        assertEquals(total, placed.width)
+        assertEquals(0f, placed.x)
+        assertTrue(placed.headerRow)
+        assertEquals(true, placed.borderFollowsTheme)
+        assertFalse(placed.inkOnly)
+        assertEquals(listOf(listOf("p", "q"), listOf("T", "")), placed.rows.map { row -> row.cells.map { it.plainText } })
+        assertTrue(placed.rows.all { it.minHeight == Outline.Table.MIN_ROW_HEIGHT })
+        assertTrue(placed.rows.flatMap { it.cells }.flatMap { it.blocks }.flatMap { it.runs }.all { it.marks == marks })
+        assertEquals(placed.cellIds().size, placed.cellIds().toSet().size)
+    }
+
+    @Test
+    fun `a table in a corner of the picture is half the text's width, no column under a table's least`() {
+        val table = PictureElement.Table(listOf(listOf("a", "b")), columnWidths = listOf(5f, 95f), headerRow = false,
+            box = box(0, 0, 100, 50))
+
+        val placed = PictureDocument(1000, 1000, listOf(table)).toOutlines(marks, emptyMap(), { null }).single() as Outline.Table
+
+        val total = Outline.Text.DEFAULT_WIDTH / 2f
+        assertEquals(listOf(Outline.Table.MIN_COLUMN_WIDTH, total * 0.95f), placed.columns)
     }
 }

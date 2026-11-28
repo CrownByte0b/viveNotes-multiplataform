@@ -406,6 +406,29 @@ class OnnxInkRecognitionEngine(
             }
         }
 
+    /**
+     * SLANet+'s reading of the table in [image] — its structure tokens and a box for each cell, in
+     * [image]'s pixels — or null when the picture models are not installed.
+     */
+    suspend fun detectTable(image: Image): TableTokens? = withContext(inferenceDispatcher) {
+        models.installedPictureTableFile() ?: return@withContext null
+        val input = preprocessTable(image)
+        inLane {
+            val session = session(ModelKind.Table)
+            OnnxTensor.createTensor(environment, FloatBuffer.wrap(input.values),
+                longArrayOf(1, 3, TABLE_SIZE.toLong(), TABLE_SIZE.toLong())).use { picture ->
+                session.run(mapOf(TABLE_IMAGE to picture)).use { output ->
+                    val tensors = (0 until output.size()).map { output[it] as OnnxTensor }
+                    // Told apart by their last dimension rather than their generated names.
+                    val structure = tensors.first { it.info.shape.last() == TABLE_TOKENS.size.toLong() }
+                    val locations = tensors.first { it.info.shape.last() == 8L }
+                    decodeTableTokens(structure.floatBuffer, locations.floatBuffer,
+                        structure.info.shape[1].toInt(), input.ratio)
+                }
+            }
+        }
+    }
+
     override fun close() {
         synchronized(sessions) {
             if (closed) return
@@ -553,6 +576,10 @@ class OnnxInkRecognitionEngine(
                     val file = models.installedPictureLayoutFile() ?: error(Strings.value_is_not_installed(Strings.pp_doclayoutv3))
                     environment.createSession(file.absolutePath, options)
                 }
+                ModelKind.Table -> {
+                    val file = models.installedPictureTableFile() ?: error(Strings.value_is_not_installed(Strings.slanet_plus))
+                    environment.createSession(file.absolutePath, options)
+                }
                 ModelKind.Formula -> {
                     val file = models.installedFormulaFiles()?.model
                         ?: error(Strings.pp_formulanet_s_is_not_installed)
@@ -601,6 +628,8 @@ class OnnxInkRecognitionEngine(
         Detect(ModelFamily.Ocr),
         /** Picture layout rides with the OCR graphs: a picture is laid out, then its lines are read. */
         Layout(ModelFamily.Ocr),
+        /** So does table structure, between the two: 7.8 MB, run once per table a picture has. */
+        Table(ModelFamily.Ocr),
         Formula(ModelFamily.FormulaNet),
         UniMerNetEncoder(ModelFamily.UniMerNetTiny, encoder = true),
         UniMerNetDecoder(ModelFamily.UniMerNetTiny),
@@ -633,6 +662,9 @@ class OnnxInkRecognitionEngine(
         private const val LAYOUT_SHAPE = "im_shape"
         private const val LAYOUT_IMAGE = "image"
         private const val LAYOUT_SCALE = "scale_factor"
+
+        /** The official SLANet+ export's input name. */
+        private const val TABLE_IMAGE = "x"
 
         /** `<s>` starts a formula and `</s>` ends it, in the tokenizer FormulaNet shares. */
         private const val UNIMERNET_START_TOKEN = 0L

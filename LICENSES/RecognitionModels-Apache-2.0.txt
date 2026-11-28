@@ -5,7 +5,7 @@ PP-OCRv5_mobile_det and ppocrv5_en dictionary; these are not included in the app
 Copyright PaddlePaddle Authors
 Source: https://github.com/PaddlePaddle/PaddleOCR
 ONNX conversion: https://github.com/GreatV/oar-ocr
-The downloadable formula and picture layout models are listed with their sources in ai/NOTICE.md.
+The downloadable formula, picture layout and table structure models are listed with their sources in ai/NOTICE.md.
 
                                  Apache License
                            Version 2.0, January 2004
