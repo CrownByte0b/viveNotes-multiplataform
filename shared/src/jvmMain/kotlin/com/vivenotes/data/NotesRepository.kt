@@ -242,6 +242,11 @@ class NotesRepository(
 
     suspend fun retryFailedImageText() = db.imageTextDao().deleteFailed()
 
+    suspend fun imageTextCount(engine: String): Int = db.imageTextDao().countForEngine(engine)
+
+    /** Throws away every picture reading. The pictures are untouched: this table is derived. */
+    suspend fun clearImageText() = db.imageTextDao().clear()
+
     suspend fun pagesWithSearchInk(pageIds: List<String>): Set<String> = pageIds.chunked(400)
         .flatMap { ink.pagesWithInk(it) }.toSet()
 
@@ -257,6 +262,13 @@ class NotesRepository(
     }
 
     suspend fun retryFailedInkText() = inkText.deleteFailed()
+
+    fun observeInkTextChanges() = db.invalidationTracker.createFlow("ink_text")
+
+    suspend fun inkTextCount(engine: String): Int = inkText.countForEngine(engine)
+
+    /** Throws away every handwriting reading. The ink is untouched: this table is derived. */
+    suspend fun clearInkText() = inkText.clear()
 
     // --- notebooks -------------------------------------------------------------------------
 

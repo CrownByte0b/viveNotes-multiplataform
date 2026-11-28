@@ -38,6 +38,9 @@ data class SearchResults(
     val hitCount: Int get() = pages.sumOf { it.hits.size }
 }
 
+/** How many handwritten pages and pictures hold a reading by the engines this build ships. */
+data class SearchIndexCounts(val handwritingPages: Int = 0, val pictures: Int = 0)
+
 interface ContentSearchService {
     /** Emits typed/cached results first, then adds picture and handwriting readings as workers finish. */
     fun search(request: SearchRequest): Flow<SearchResults>
@@ -47,4 +50,10 @@ interface ContentSearchService {
     suspend fun pictureHighlight(hit: ContentHit): PictureHighlight? = null
     suspend fun retryFailedImages() {}
     suspend fun retryFailedHandwriting() {}
+    /** Stored readings, kept current as Search reads and clears them. */
+    fun indexCounts(): Flow<SearchIndexCounts> = flowOf(SearchIndexCounts())
+    /** Throws away every handwriting reading; the next search reads the ink again. */
+    suspend fun clearHandwriting() {}
+    /** Throws away every picture reading; the next search reads the pictures again. */
+    suspend fun clearPictureText() {}
 }

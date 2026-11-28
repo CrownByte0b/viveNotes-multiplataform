@@ -1079,6 +1079,8 @@ interface ImageTextDao {
     @Upsert
     suspend fun upsert(row: AttachmentTextEntity)
 
+    @Query("SELECT COUNT(*) FROM attachment_text WHERE engine = :engine")
+    suspend fun countForEngine(engine: String): Int
 
     /** Clears the cache. Nothing a user made is in here, so this needs no confirmation beyond the UI's. */
     @Query("DELETE FROM attachment_text")
@@ -1108,6 +1110,8 @@ interface InkTextDao {
     )
     suspend fun bumpGeneration(pageId: String)
 
+    @Query("SELECT COUNT(*) FROM ink_text WHERE engine = :engine")
+    suspend fun countForEngine(engine: String): Int
 
     @Query("DELETE FROM ink_text WHERE pageId = :pageId")
     suspend fun deleteForPage(pageId: String)

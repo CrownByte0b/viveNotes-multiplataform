@@ -52,6 +52,14 @@ class DesktopContentSearch private constructor(
     }
     private data class ImageKey(val attachment: String, val engine: String = IMAGE_ENGINE)
     private val readings = LinkedHashMap<ImageKey, Deferred<AttachmentTextEntity>>(16, .75f, true)
+    /**
+     * Bumped by [clearPictureText] under both [readings] and [pictureWrites]: a reading begun before
+     * a clear finishes without writing, so nothing read before the clear comes back after it.
+     */
+    @Volatile private var pictureEpoch = 0L
+    private val pictureWrites = Mutex()
+    /** Restarts open searches after a clear, since they hold the readings that were thrown away. */
+    private val clears = MutableStateFlow(0L)
 
     private val pictureHighlighter = PictureTextHighlighter(repository)
     private val imageTextVersion = MutableStateFlow(0L)
@@ -78,7 +86,7 @@ class DesktopContentSearch private constructor(
 
     override fun search(request: SearchRequest): Flow<SearchResults> {
         if (request.query.isBlank()) return flowOf(SearchResults())
-        return repository.observeSearchChanges().transformLatest {
+        return combine(repository.observeSearchChanges(), clears) { _, _ -> }.transformLatest {
             emitAll(searchSnapshot(request))
         }.catch { error ->
             if (error is CancellationException) throw error
@@ -196,6 +204,7 @@ class DesktopContentSearch private constructor(
         indexingQueue.acquire()
         return synchronized(readings) {
             readings[key]?.let { indexingQueue.release(); return@synchronized it }
+            val epoch = pictureEpoch
             val job = indexing.async(start = CoroutineStart.LAZY) {
                     imageLanes.withPermit {
                         val started = TimeSource.Monotonic.markNow()
@@ -212,7 +221,9 @@ class DesktopContentSearch private constructor(
                         }
                         AttachmentTextEntity(id, reading.text, if (reading.text.isEmpty()) 0 else reading.text.lines().size,
                             reading.confidence, IMAGE_ENGINE, status, started.elapsedNow().inWholeMilliseconds,
-                            System.currentTimeMillis(), layout = reading.imageLayout).also { repository.storeImageText(it) }
+                            System.currentTimeMillis(), layout = reading.imageLayout).also { row ->
+                            pictureWrites.withLock { if (pictureEpoch == epoch) repository.storeImageText(row) }
+                        }
                     }
             }
             readings[key] = job
@@ -269,6 +280,26 @@ class DesktopContentSearch private constructor(
         repository.retryFailedInkText()
         inkIndex.retryFailures()
         log.event("search") { "failed handwriting queued for retry" }
+    }
+
+    override fun indexCounts(): Flow<SearchIndexCounts> = combine(
+        repository.observeInkTextChanges().map { repository.inkTextCount(SearchInkIndex.ENGINE) },
+        repository.observeImageTextChanges().map { repository.imageTextCount(IMAGE_ENGINE) },
+    ) { pages, pictures -> SearchIndexCounts(pages, pictures) }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    override suspend fun clearHandwriting() {
+        inkIndex.clear()
+        clears.update { it + 1 }
+        log.event("search") { "handwriting readings cleared" }
+    }
+
+    override suspend fun clearPictureText() {
+        pictureWrites.withLock {
+            synchronized(readings) { pictureEpoch++; readings.clear() }
+            repository.clearImageText()
+        }
+        clears.update { it + 1 }
+        log.event("search") { "picture readings cleared" }
     }
 
     override fun close() {

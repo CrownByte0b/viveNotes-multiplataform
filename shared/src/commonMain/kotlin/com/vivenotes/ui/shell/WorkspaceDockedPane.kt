@@ -122,7 +122,7 @@ internal fun WorkspaceDockedPane(
                 else if (inkMathValid) InkMathPane(request, math, showInterpretation = developmentBuild,
                     log = debugLog, onPlaceGraph = place, onClose = onCloseInkMath)
             }
-            DockedPane.Models -> ModelsPane(aiModels, onClose = onClosePane)
+            DockedPane.Models -> ModelsPane(aiModels, search, onClose = onClosePane)
         }
     }
 }

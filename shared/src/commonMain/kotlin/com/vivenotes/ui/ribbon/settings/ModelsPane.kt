@@ -26,6 +26,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -39,12 +43,19 @@ import com.vivenotes.ai.FormulaEngine
 import com.vivenotes.ai.displayName
 import com.vivenotes.ai.formatModelBytes
 import com.vivenotes.ai.strength
+import com.vivenotes.search.ContentSearchService
+import com.vivenotes.search.SearchIndexCounts
 import com.vivenotes.ui.components.PaneGroup
 import com.vivenotes.ui.components.ToolPane
 import com.vivenotes.ui.icons.ObjectSymbols
 import com.vivenotes.ui.icons.SettingsSymbols
 import com.vivenotes.ui.icons.ViewSymbols
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+import multiplataform_vive.shared.generated.resources.Res
+import multiplataform_vive.shared.generated.resources.search_index_pages_read
+import multiplataform_vive.shared.generated.resources.search_index_pictures_read
+import org.jetbrains.compose.resources.pluralStringResource
 
 /** Semantics identifiers for the Models pane. */
 object ModelsTags {
@@ -64,6 +75,10 @@ object ModelsTags {
     const val PictureReaderDownload = "models-picture-reader-download"
     const val PictureReaderDelete = "models-picture-reader-delete"
     const val PictureReaderProgress = "models-picture-reader-progress"
+    const val HandwritingIndex = "models-search-handwriting"
+    const val HandwritingIndexClear = "models-search-handwriting-clear"
+    const val PictureIndex = "models-search-pictures"
+    const val PictureIndexClear = "models-search-pictures-clear"
 }
 
 /**
@@ -71,10 +86,11 @@ object ModelsTags {
  * formula recognition models, one row each — Download until installed, then Use and Delete, with
  * the model in use marked "In use". OCR is the bundled text recognizer, which has nothing to do,
  * and Convert to text's layout model. Multimodal is PaddleOCR-VL, which reads pictures whole. The
- * layout model and PaddleOCR-VL are desktop additions: Download, then Delete.
+ * layout model and PaddleOCR-VL are desktop additions: Download, then Delete. Search counts the
+ * handwriting and picture readings Search has stored, each with Clear (Android's "Read every … again").
  */
 @Composable
-internal fun ModelsPane(models: AiModels?, onClose: () -> Unit) {
+internal fun ModelsPane(models: AiModels?, search: ContentSearchService? = null, onClose: () -> Unit) {
     ToolPane(title = Strings.models, onClose = onClose) {
         if (models != null) {
             val state by models.state.collectAsState()
@@ -111,6 +127,66 @@ internal fun ModelsPane(models: AiModels?, onClose: () -> Unit) {
                     )
                 }
             }
+        }
+        if (search != null) SearchIndexGroup(search)
+    }
+}
+
+/**
+ * What Search has read and stored, with Clear for each. The readings are derived, so clearing loses
+ * nothing but the time to read again, which the next search does.
+ */
+@Composable
+private fun ColumnScope.SearchIndexGroup(search: ContentSearchService) {
+    val counts by remember(search) { search.indexCounts() }.collectAsState(SearchIndexCounts())
+    PaneGroup(Strings.search) {
+        IndexRow(
+            title = Strings.handwriting,
+            detail = pluralStringResource(Res.plurals.search_index_pages_read, counts.handwritingPages, counts.handwritingPages),
+            stored = counts.handwritingPages,
+            rowTag = ModelsTags.HandwritingIndex,
+            clearTag = ModelsTags.HandwritingIndexClear,
+            first = true,
+            onClear = search::clearHandwriting,
+        )
+        IndexRow(
+            title = Strings.text_in_pictures,
+            detail = pluralStringResource(Res.plurals.search_index_pictures_read, counts.pictures, counts.pictures),
+            stored = counts.pictures,
+            rowTag = ModelsTags.PictureIndex,
+            clearTag = ModelsTags.PictureIndexClear,
+            first = false,
+            onClear = search::clearPictureText,
+        )
+    }
+}
+
+/** One kind of stored reading: how many, then Clear, which waits for nothing but the delete. */
+@Composable
+private fun IndexRow(
+    title: String,
+    detail: String,
+    stored: Int,
+    rowTag: String,
+    clearTag: String,
+    first: Boolean,
+    onClear: suspend () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var clearing by remember { mutableStateOf(false) }
+    ModelRow(title = title, detail = detail, first = first, modifier = Modifier.testTag(rowTag)) {
+        Row(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.weight(1f))
+            TextButton(
+                onClick = {
+                    clearing = true
+                    scope.launch { try { onClear() } finally { clearing = false } }
+                },
+                enabled = stored > 0 && !clearing,
+                shape = MaterialTheme.shapes.small,
+                contentPadding = CompactButtonPadding,
+                modifier = Modifier.testTag(clearTag),
+            ) { Text(Strings.clear) }
         }
     }
 }

@@ -450,6 +450,16 @@
     <string name="downloading_value">Downloading %1$s%</string>
     <!-- %1$s = formatModelBytes(AiModelCatalog.bundledTextBytes) -->
     <string name="handwriting_and_pictures_value_built_in">Handwriting and pictures · %1$s · built in</string>
+    <!-- Settings → Models → Search: the stored handwriting and picture readings, and Clear. -->
+    <string name="text_in_pictures">Text in pictures</string>
+    <plurals name="search_index_pages_read">
+        <item quantity="one">%1$d page read</item>
+        <item quantity="other">%1$d pages read</item>
+    </plurals>
+    <plurals name="search_index_pictures_read">
+        <item quantity="one">%1$d picture read</item>
+        <item quantity="other">%1$d pictures read</item>
+    </plurals>
     <string name="link_previews">Link previews</string>
     <string name="about">About</string>
     <string name="set_shortcut">Set Shortcut</string>

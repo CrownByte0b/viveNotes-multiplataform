@@ -6,7 +6,9 @@ import com.vivenotes.data.db.InkTextEntity
 import com.vivenotes.data.db.InkTextStatus
 import com.vivenotes.ink.desktopGeometry
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import org.jetbrains.skia.Image
 import java.util.Base64
@@ -21,6 +23,9 @@ internal class SearchInkIndex(
 ) {
     private data class Key(val page: String, val generation: Long, val layout: String)
     private val readings = LinkedHashMap<Key, Deferred<InkTextEntity?>>(16, .75f, true)
+    /** Bumped by [clear]; a reading begun before a clear finishes without writing. */
+    @Volatile private var epoch = 0L
+    private val writes = Mutex()
     private val queue = Semaphore(parallelism * 2)
     private val pages = Semaphore(2)
     private val recognizer = HandwritingRecognizer(object : InkRecognitionEngine {
@@ -43,6 +48,7 @@ internal class SearchInkIndex(
         queue.acquire()
         return synchronized(readings) {
             readings[key]?.let { queue.release(); return@synchronized it }
+            val epoch = epoch
             val job = scope.async(start = CoroutineStart.LAZY) {
                 pages.withPermit {
                     val began = TimeSource.Monotonic.markNow()
@@ -57,7 +63,7 @@ internal class SearchInkIndex(
                             regions.isEmpty() -> InkTextStatus.Empty
                             else -> InkTextStatus.Read
                         }, began.elapsedNow().inWholeMilliseconds, System.currentTimeMillis())
-                    row.takeIf { repository.saveInkText(it, key.generation) }
+                    writes.withLock { row.takeIf { this@SearchInkIndex.epoch == epoch && repository.saveInkText(it, key.generation) } }
                 }
             }
             readings[key] = job
@@ -72,6 +78,12 @@ internal class SearchInkIndex(
             job.start()
             job
         }
+    }
+
+    /** Forgets every reading, stored or in flight. The ink itself is untouched. */
+    suspend fun clear() = writes.withLock {
+        synchronized(readings) { epoch++; readings.clear() }
+        repository.clearInkText()
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

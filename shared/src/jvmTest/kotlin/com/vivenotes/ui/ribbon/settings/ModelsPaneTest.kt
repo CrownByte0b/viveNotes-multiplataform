@@ -33,7 +33,15 @@ import com.vivenotes.ui.shell.WorkspaceScreen
 import com.vivenotes.ui.theme.ViveNotesTheme
 import com.vivenotes.workspace.RibbonTab
 import com.vivenotes.workspace.WorkspaceState
+import com.vivenotes.search.ContentSearchService
+import com.vivenotes.search.SearchIndexCounts
+import com.vivenotes.search.SearchRequest
+import com.vivenotes.search.SearchResults
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -327,6 +335,63 @@ class ModelsPaneTest {
         assertTrue(layout < multimodal && multimodal < reader, "layout $layout, Multimodal $multimodal, reader $reader")
     }
 
+    /** Search's stored readings, after the model groups: how many of each, and Clear for each kind. */
+    @Test
+    fun searchCountsItsStoredReadingsAndClearsEachKind() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        val search = FakeSearch(SearchIndexCounts(handwritingPages = 3, pictures = 1))
+        setWorkspace(search = search)
+        openModels()
+
+        onNodeWithTag(ModelsTags.PictureIndex).performScrollTo()
+        onNodeWithTag(ModelsTags.HandwritingIndex).assertTextContains("Handwriting").assertTextContains("3 pages read")
+        onNodeWithTag(ModelsTags.PictureIndex).assertTextContains("Text in pictures").assertTextContains("1 picture read")
+        val layout = top { onNodeWithTag(ModelsTags.PictureLayout) }
+        val handwriting = top { onNodeWithTag(ModelsTags.HandwritingIndex) }
+        val pictures = top { onNodeWithTag(ModelsTags.PictureIndex) }
+        assertTrue(layout < handwriting && handwriting < pictures, "layout $layout, handwriting $handwriting, pictures $pictures")
+
+        onNodeWithTag(ModelsTags.HandwritingIndexClear).assertIsEnabled().performClick()
+        waitUntil(timeoutMillis = 5_000) { search.handwritingClears == 1 }
+        onNodeWithTag(ModelsTags.HandwritingIndex).assertTextContains("0 pages read")
+        onNodeWithTag(ModelsTags.HandwritingIndexClear).assertIsNotEnabled()
+        assertEquals(0, search.pictureClears)
+        onNodeWithTag(ModelsTags.PictureIndex).assertTextContains("1 picture read")
+
+        onNodeWithTag(ModelsTags.PictureIndexClear).assertIsEnabled().performClick()
+        waitUntil(timeoutMillis = 5_000) { search.pictureClears == 1 }
+        onNodeWithTag(ModelsTags.PictureIndex).assertTextContains("0 pictures read")
+        onNodeWithTag(ModelsTags.PictureIndexClear).assertIsNotEnabled()
+        assertEquals(1, search.handwritingClears)
+    }
+
+    /** A second press while the first clear is still deleting does nothing. */
+    @Test
+    fun clearIsUnavailableWhileClearingAndWithNothingStored() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        val search = FakeSearch(SearchIndexCounts(handwritingPages = 0, pictures = 2))
+        val gate = CompletableDeferred<Unit>()
+        search.gate = gate
+        setWorkspace(search = search)
+        openModels()
+
+        onNodeWithTag(ModelsTags.PictureIndex).performScrollTo()
+        onNodeWithTag(ModelsTags.HandwritingIndexClear).assertIsNotEnabled()
+        onNodeWithTag(ModelsTags.PictureIndexClear).assertIsEnabled().performClick()
+        onNodeWithTag(ModelsTags.PictureIndexClear).assertIsNotEnabled()
+        onNodeWithTag(ModelsTags.PictureIndex).assertTextContains("2 pictures read")
+        gate.complete(Unit)
+        waitUntil(timeoutMillis = 5_000) { search.pictureClears == 1 }
+        onNodeWithTag(ModelsTags.PictureIndex).assertTextContains("0 pictures read")
+    }
+
+    @Test
+    fun withoutSearchThereIsNoSearchGroup() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        setWorkspace()
+        openModels()
+
+        onNodeWithTag(ModelsTags.HandwritingIndex).assertDoesNotExist()
+        onNodeWithTag(ModelsTags.PictureIndex).assertDoesNotExist()
+    }
+
     /** Where a node's top is in the window, for the order of the pane's groups and rows. */
     private fun ComposeUiTest.top(node: ComposeUiTest.() -> SemanticsNodeInteraction): Float =
         node().fetchSemanticsNode().boundsInRoot.top
@@ -347,13 +412,32 @@ class ModelsPaneTest {
         onNodeWithTag(ToolPaneTags.Pane).assertExists()
     }
 
-    private fun ComposeUiTest.setWorkspace(models: AiModels? = this@ModelsPaneTest.models) {
+    private fun ComposeUiTest.setWorkspace(models: AiModels? = this@ModelsPaneTest.models, search: ContentSearchService? = null) {
         setContent {
             var state by remember { mutableStateOf(WorkspaceState.demo().copy(activeTab = RibbonTab.Settings)) }
             ViveNotesTheme(darkTheme = true) {
                 WorkspaceScreen(state = state, onStateChange = { state = it(state) },
-                    aiModels = models)
+                    aiModels = models, search = search)
             }
+        }
+    }
+
+    private class FakeSearch(initial: SearchIndexCounts) : ContentSearchService {
+        val counts = MutableStateFlow(initial)
+        var gate: CompletableDeferred<Unit>? = null
+        @Volatile var handwritingClears = 0
+        @Volatile var pictureClears = 0
+        override fun search(request: SearchRequest): Flow<SearchResults> = flowOf(SearchResults())
+        override fun indexCounts(): Flow<SearchIndexCounts> = counts
+        override suspend fun clearHandwriting() {
+            gate?.await()
+            counts.update { it.copy(handwritingPages = 0) }
+            handwritingClears++
+        }
+        override suspend fun clearPictureText() {
+            gate?.await()
+            counts.update { it.copy(pictures = 0) }
+            pictureClears++
         }
     }
 
