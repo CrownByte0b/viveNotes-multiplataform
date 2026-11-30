@@ -163,6 +163,7 @@ internal fun WorkspaceContent(
     var linkEditor by remember { mutableStateOf<LinkEditorRequest?>(null) }
     var pictureDialog by remember { mutableStateOf<PictureDialog?>(null) }
     var confirmResetShortcuts by remember { mutableStateOf(false) }
+    var bestModelReport by remember { mutableStateOf<com.vivenotes.ai.HardwareReport?>(null) }
     val currentView by rememberUpdatedState(view)
     val currentThemePreference by rememberUpdatedState(themePreference)
     val currentOnViewChange by rememberUpdatedState(onViewChange)
@@ -476,7 +477,8 @@ internal fun WorkspaceContent(
                         developmentBuild = developmentBuild,
                         debugLog = debugLog,
                         onCloseInkMath = { inkMath = null; openPane = null },
-                        aiModels = aiModels
+                        aiModels = aiModels,
+                        onOfferBestModel = { bestModelReport = it },
                     )
 
                 }
@@ -510,7 +512,10 @@ internal fun WorkspaceContent(
             bindings = bindings,
             onBindingsChange = onBindingsChange,
             confirmResetShortcuts = confirmResetShortcuts,
-            onDismissReset = { confirmResetShortcuts = false }
+            onDismissReset = { confirmResetShortcuts = false },
+            bestModels = aiModels,
+            bestModelReport = bestModelReport,
+            onDismissBestModel = { bestModelReport = null },
         )
         // Over the workspace rather than in its place: the canvas under it measures what lands.
         val importSource = importRequests.source

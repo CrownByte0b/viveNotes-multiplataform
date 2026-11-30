@@ -9,7 +9,10 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -20,14 +23,23 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.vivenotes.ai.AiModelInstallState
 import com.vivenotes.ai.AiModels
 import com.vivenotes.ai.AiModelsState
 import com.vivenotes.ai.FormulaEngine
+import com.vivenotes.ai.GraphicsDevice
+import com.vivenotes.ai.HardwareReport
+import com.vivenotes.ai.ProcessorInfo
+import com.vivenotes.ui.theme.LocalDesktopColors
+import androidx.compose.material3.MaterialTheme
 import com.vivenotes.ui.components.assertIsDeterminateWavyBar
 import com.vivenotes.ui.components.assertIsIndeterminateWavyBar
+import com.vivenotes.ui.components.assertIsIndeterminateWavyRing
+import androidx.compose.ui.unit.dp
 import com.vivenotes.ui.components.ToolPaneTags
 import com.vivenotes.ui.shell.WorkspaceScreen
 import com.vivenotes.ui.theme.ViveNotesTheme
@@ -392,6 +404,242 @@ class ModelsPaneTest {
         onNodeWithTag(ModelsTags.PictureIndex).assertDoesNotExist()
     }
 
+    /** Every package checked: UniMERNet-T installed and in use, PaddleOCR-VL offered and not installed. */
+    private val installedTiny = AiModelsState(
+        handwritingText = AiModelInstallState.Installed,
+        formulaLatex = AiModelInstallState.NotInstalled,
+        uniMerNet = AiModelInstallState.Installed,
+        uniMerNetSmall = AiModelInstallState.NotInstalled,
+        uniMerNetBase = AiModelInstallState.NotInstalled,
+        formulaEngine = FormulaEngine.UniMerNetTiny,
+        pictureLayout = AiModelInstallState.NotInstalled,
+        pictureReader = AiModelInstallState.NotInstalled,
+    )
+
+    private val mib = 1024L * 1024
+
+    /** PaddleOCR-VL's Linux download: model, projector and runtime. */
+    private val readerBytes = 935_769_056L + 881_770_560L + 37_325_308L
+
+    /** This machine as its reading came out: 32 GB, a Ryzen, an RTX 4080 SUPER beside the Ryzen's iGPU. */
+    private val desktop = HardwareReport(
+        memoryBytes = 32_724_000_000L,
+        processor = ProcessorInfo("AMD Ryzen 9 7900X 12-Core Processor", cores = 12, threads = 24),
+        graphics = listOf(GraphicsDevice("AMD Raphael", 512 * mib), GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376 * mib)),
+    )
+
+    /** A small laptop: 8 GB, two threads, integrated graphics only. */
+    private val laptop = HardwareReport(
+        memoryBytes = 8L * 1024 * mib,
+        processor = ProcessorInfo("Intel(R) Celeron(R) N4020 CPU @ 1.10GHz", cores = 2, threads = 2),
+        graphics = listOf(GraphicsDevice("Intel UHD Graphics 600", null)),
+    )
+
+    private fun ComposeUiTest.pressBest() {
+        onNodeWithTag(ModelsTags.BestModel).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(BestModelTags.Dialog).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /**
+     * Opening Models reads nothing: the button waits only for the launch to check the packages, and
+     * the hardware is read when it is pressed.
+     */
+    @Test
+    fun theHardwareIsReadOnlyWhenTheButtonIsPressed() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.report = desktop
+        models.state.value = installedTiny.copy(uniMerNetSmall = AiModelInstallState.Verifying)
+        setWorkspace()
+        openModels()
+
+        onNodeWithTag(ModelsTags.BestModel).assertIsNotEnabled().assertTextContains("Give me the best")
+        val tops = listOf(top { onNodeWithTag(ModelsTags.BestModel) },
+            top { onNodeWithTag(ModelsTags.formula(FormulaEngine.UniMerNetSmall)) })
+        assertEquals(tops.sorted(), tops)
+        models.state.value = installedTiny
+        onNodeWithTag(ModelsTags.BestModel).assertIsEnabled()
+        assertEquals(0, models.readings)
+
+        pressBest()
+        assertEquals(1, models.readings)
+    }
+
+    /**
+     * This machine: what it has, UniMERNet Small on the processor, PaddleOCR-VL on the GeForce rather
+     * than the Ryzen's iGPU; OK switches Math and downloads both.
+     */
+    @Test
+    fun aDesktopWithAGraphicsCardIsOfferedSmallAndPaddleOcrVl() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.report = desktop
+        models.readerBytes = readerBytes
+        models.state.value = installedTiny
+        setWorkspace()
+        openModels()
+
+        pressBest()
+
+        onNodeWithText("Best for this computer", useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithTag(BestModelTags.MemoryRow).assertTextContains("Memory").assertTextContains("30.5 GB")
+        onNodeWithTag(BestModelTags.ProcessorRow).assertTextContains("AMD Ryzen 9 7900X 12-Core Processor")
+            .assertTextContains("12 cores · 24 threads")
+        onNodeWithTag(BestModelTags.GraphicsRow).assertTextContains("NVIDIA GeForce RTX 4080 SUPER · 16 GB")
+            .assertTextContains("AMD Raphael · 512 MB")
+        onNodeWithTag(BestModelTags.MathCard)
+            .assertTextContains("Math")
+            .assertTextContains("UniMERNet Small")
+            .assertTextContains("Best on algebra · 209 MB")
+            .assertTextContains("202 M")
+            .assertTextContains("INT8")
+            .assertTextContains("≈ 440 MB")
+            .assertTextContains("Download · 209 MB")
+        onNodeWithTag(BestModelTags.PictureReaderCard)
+            .assertTextContains("PaddleOCR-VL")
+            .assertTextContains("Runs on NVIDIA GeForce RTX 4080 SUPER")
+            .assertTextContains("Download · 1855 MB")
+        onNodeWithTag(BestModelTags.PictureReaderNote, useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK downloads 2064 MB.")
+        onNodeWithTag(BestModelTags.Ok).performClick()
+
+        assertEquals(listOf(FormulaEngine.UniMerNetSmall), models.accepted)
+        assertEquals(1, models.readerDownloads)
+        onNodeWithTag(BestModelTags.Dialog).assertDoesNotExist()
+    }
+
+    /** A small laptop: UniMERNet-T, and a line on why not PaddleOCR-VL. Cancel changes nothing. */
+    @Test
+    fun aSmallLaptopIsOfferedTinyAndCancelChangesNothing() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.report = laptop
+        models.readerBytes = readerBytes
+        models.state.value = installedTiny.copy(uniMerNet = AiModelInstallState.NotInstalled)
+        setWorkspace()
+        openModels()
+
+        pressBest()
+        onNodeWithTag(BestModelTags.ProcessorRow).assertTextContains("2 cores · 2 threads")
+        onNodeWithTag(BestModelTags.GraphicsRow).assertTextContains("Intel UHD Graphics 600")
+        onNodeWithTag(BestModelTags.MathCard)
+            .assertTextContains("UniMERNet-T")
+            .assertTextContains("Smaller download · 113 MB")
+            .assertTextContains("107 M")
+            .assertTextContains("≈ 270 MB")
+        onNodeWithTag(BestModelTags.PictureReaderCard).assertDoesNotExist()
+        onNodeWithTag(BestModelTags.PictureReaderNote, useUnmergedTree = true)
+            .assertTextContains("PaddleOCR-VL is not recommended: it needs a graphics card with 4 GB of its own memory.")
+        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK downloads 113 MB.")
+        onNodeWithTag(BestModelTags.Cancel).performClick()
+
+        assertEquals(emptyList(), models.accepted)
+        assertEquals(0, models.readerDownloads)
+        onNodeWithTag(BestModelTags.Dialog).assertDoesNotExist()
+    }
+
+    /** With everything recommended already in use there is nothing to accept, only OK, which has the keyboard. */
+    @Test
+    fun everythingAlreadyInUseNeedsOnlyOk() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.report = desktop
+        models.readerBytes = readerBytes
+        models.state.value = installedTiny.copy(uniMerNetSmall = AiModelInstallState.Installed,
+            formulaEngine = FormulaEngine.UniMerNetSmall, pictureReader = AiModelInstallState.Installed)
+        setWorkspace()
+        openModels()
+
+        pressBest()
+        onNodeWithTag(BestModelTags.MathCard).assertTextContains("In use")
+        onNodeWithTag(BestModelTags.PictureReaderCard).assertTextContains("In use")
+        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("Everything recommended is already in use.")
+        onNodeWithTag(BestModelTags.Cancel).assertDoesNotExist()
+        onNodeWithTag(BestModelTags.Ok).assertIsFocused().performClick()
+
+        assertEquals(emptyList(), models.accepted)
+        assertEquals(0, models.readerDownloads)
+        onNodeWithTag(BestModelTags.Dialog).assertDoesNotExist()
+    }
+
+    /**
+     * The best Math model installed but not in use, on a platform without PaddleOCR-VL: OK only
+     * switches, and nothing is said about a model the platform does not have.
+     */
+    @Test
+    fun anInstalledModelIsSwitchedToWithoutADownload() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.report = desktop
+        models.state.value = installedTiny.copy(uniMerNetSmall = AiModelInstallState.Installed)
+        setWorkspace()
+        openModels()
+
+        pressBest()
+        onNodeWithTag(BestModelTags.MathCard).assertTextContains("UniMERNet Small").assertTextContains("Installed")
+        onNodeWithTag(BestModelTags.PictureReaderCard).assertDoesNotExist()
+        onNodeWithTag(BestModelTags.PictureReaderNote, useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK switches Math to UniMERNet Small.")
+        onNodeWithTag(BestModelTags.Ok).performClick()
+
+        assertEquals(listOf(FormulaEngine.UniMerNetSmall), models.accepted)
+        assertEquals(0, models.readerDownloads)
+    }
+
+    /** The keyboard starts on Cancel, since OK downloads, and Escape closes without accepting. */
+    @Test
+    fun escapeClosesTheOfferFromCancel() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.report = desktop
+        models.state.value = installedTiny
+        setWorkspace()
+        openModels()
+
+        pressBest()
+        onNodeWithTag(BestModelTags.Cancel).assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+
+        onNodeWithTag(BestModelTags.Dialog).assertDoesNotExist()
+        assertEquals(emptyList(), models.accepted)
+    }
+
+    /** While a reading runs the button shows a wave and waits, so a second press cannot ask twice. */
+    @Test
+    fun theButtonWaitsForTheReading() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        val gate = CompletableDeferred<Unit>()
+        models.readingGate = gate
+        models.report = laptop
+        models.state.value = installedTiny
+        setWorkspace()
+        openModels()
+
+        onNodeWithTag(ModelsTags.BestModel).performClick()
+        onNodeWithTag(ModelsTags.BestModel).assertIsNotEnabled()
+        onNodeWithTag(ModelsTags.BestModelReading, useUnmergedTree = true).assertIsIndeterminateWavyRing(16.dp)
+        onNodeWithTag(BestModelTags.Dialog).assertDoesNotExist()
+        gate.complete(Unit)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(BestModelTags.Dialog).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag(ModelsTags.BestModel).assertIsEnabled()
+        onNodeWithTag(ModelsTags.BestModelReading, useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(1, models.readings)
+    }
+
+    /**
+     * The hardware list and the model cards each stand apart from the dialog in both themes: light
+     * paints the dialog white, so a list in the lowest container would vanish into it.
+     */
+    @Test
+    fun theListAndCardsStandApartFromTheDialogInBothThemes() {
+        for (dark in listOf(true, false)) runDesktopComposeUiTest(width = 1600, height = 900) {
+            models.report = desktop
+            models.readerBytes = readerBytes
+            models.state.value = installedTiny
+            var list = Color.Unspecified
+            var card = Color.Unspecified
+            var dialog = Color.Unspecified
+            setWorkspace(dark = dark) {
+                list = MaterialTheme.colorScheme.surfaceContainerHighest
+                card = MaterialTheme.colorScheme.primaryContainer
+                dialog = LocalDesktopColors.current.dialog
+            }
+            openModels()
+            pressBest()
+
+            assertTrue(list != dialog && card != dialog, "dark=$dark: list $list, card $card, dialog $dialog")
+            assertBackground(BestModelTags.MemoryRow, list)
+            assertBackground(BestModelTags.MathCard, card)
+            assertBackground(BestModelTags.PictureReaderCard, card)
+        }
+    }
+
     /** Where a node's top is in the window, for the order of the pane's groups and rows. */
     private fun ComposeUiTest.top(node: ComposeUiTest.() -> SemanticsNodeInteraction): Float =
         node().fetchSemanticsNode().boundsInRoot.top
@@ -407,17 +655,35 @@ class ModelsPaneTest {
         }, "$tag should paint $expected")
     }
 
+    /**
+     * The colour inside a node's right padding, halfway down: where only its background paints, away
+     * from the text, whose anti-aliased edges hold every grey, and from the rounded corners.
+     */
+    private fun ComposeUiTest.assertBackground(tag: String, expected: Color, tolerance: Float = 0.02f) {
+        val pixels = onNodeWithTag(tag).captureToImage().toPixelMap()
+        val pixel = pixels[pixels.width - 4, pixels.height / 2]
+        assertTrue(abs(pixel.red - expected.red) < tolerance && abs(pixel.green - expected.green) < tolerance &&
+            abs(pixel.blue - expected.blue) < tolerance, "$tag background $pixel, expected $expected")
+    }
+
     private fun ComposeUiTest.openModels() {
         onNodeWithTag(ModelsTags.Open).performClick()
         onNodeWithTag(ToolPaneTags.Pane).assertExists()
     }
 
-    private fun ComposeUiTest.setWorkspace(models: AiModels? = this@ModelsPaneTest.models, search: ContentSearchService? = null) {
+    private fun ComposeUiTest.setWorkspace(
+        models: AiModels? = this@ModelsPaneTest.models,
+        search: ContentSearchService? = null,
+        dark: Boolean = true,
+        /** Reads the theme the workspace paints with, from inside it. */
+        theme: @androidx.compose.runtime.Composable () -> Unit = {},
+    ) {
         setContent {
             var state by remember { mutableStateOf(WorkspaceState.demo().copy(activeTab = RibbonTab.Settings)) }
-            ViveNotesTheme(darkTheme = true) {
+            ViveNotesTheme(darkTheme = dark) {
                 WorkspaceScreen(state = state, onStateChange = { state = it(state) },
                     aiModels = models, search = search)
+                ViveNotesTheme(darkTheme = dark) { theme() }
             }
         }
     }
@@ -454,6 +720,10 @@ class ModelsPaneTest {
         val downloads = mutableListOf<FormulaEngine>()
         val deletes = mutableListOf<FormulaEngine>()
         val selections = mutableListOf<FormulaEngine>()
+        val accepted = mutableListOf<FormulaEngine>()
+        @Volatile var readings = 0
+        var readingGate: CompletableDeferred<Unit>? = null
+        var report: HardwareReport? = null
         var readerBytes = 0L
         var readerDownloads = 0
         var readerDeletes = 0
@@ -467,5 +737,11 @@ class ModelsPaneTest {
         override fun download(engine: FormulaEngine) { downloads += engine }
         override fun delete(engine: FormulaEngine) { deletes += engine }
         override fun selectFormulaEngine(engine: FormulaEngine) { selections += engine }
+        override suspend fun readHardware(): HardwareReport? {
+            readingGate?.await()
+            readings++
+            return report
+        }
+        override fun installAndUse(engine: FormulaEngine) { accepted += engine }
     }
 }

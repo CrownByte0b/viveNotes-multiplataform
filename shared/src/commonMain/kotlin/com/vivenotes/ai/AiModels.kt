@@ -67,6 +67,14 @@ data class AiModelsState(
     /** Whether formula recognition has a model behind it: the selected one, installed. */
     val formulaReady: Boolean
         get() = formula(formulaEngine) == AiModelInstallState.Installed
+
+    /**
+     * Whether the launch has checked every package "Give me the best" can recommend, so it never
+     * offers to download one that is about to turn out installed.
+     */
+    val packagesChecked: Boolean
+        get() = FormulaEngine.entries.none { formula(it) == AiModelInstallState.Verifying } &&
+            pictureReader != AiModelInstallState.Verifying
 }
 
 /** What Settings → Models can ask of this device's recognition models. */
@@ -81,6 +89,19 @@ interface AiModels {
 
     /** Makes an installed formula model the one recognition runs. */
     fun selectFormulaEngine(engine: FormulaEngine)
+
+    /**
+     * Reads this computer's memory, processor and graphics for "Give me the best", which is the only
+     * caller: nothing reads the hardware until it is pressed. Null where the platform cannot.
+     */
+    suspend fun readHardware(): HardwareReport? = null
+
+    /**
+     * "Give me the best"'s OK: [engine] becomes the user's choice at once, and is fetched unless it
+     * is installed. Recognition stays on the best installed model while the download runs, and the
+     * install hands it over — [formulaEngineInUse].
+     */
+    fun installAndUse(engine: FormulaEngine) {}
 
     /**
      * Downloads the picture layout model. Repeated requests share the download under way. A
@@ -365,3 +386,17 @@ fun formatModelBytes(bytes: Long): String {
     val tenths = (bytes / 100_000.0).roundToLong()
     return if (tenths >= 1_000L) Strings.value_mb((tenths + 5) / 10) else Strings.value_value_mb(tenths / 10, tenths % 10)
 }
+
+/**
+ * Memory as a system monitor writes it: binary gigabytes, as RAM and graphics cards are sold —
+ * `16 GB` for a 16 GiB card, `30.5 GB` for what a 32 GB machine has left after the firmware —
+ * with one decimal unless it is whole; below a gigabyte, whole megabytes, `512 MB`.
+ */
+fun formatMemoryBytes(bytes: Long): String {
+    if (bytes < GIBIBYTE) return Strings.value_mb((bytes / MEBIBYTE.toDouble()).roundToLong())
+    val tenths = (bytes * 10.0 / GIBIBYTE).roundToLong()
+    return if (tenths % 10 == 0L) Strings.value_gb(tenths / 10) else Strings.value_value_gb(tenths / 10, tenths % 10)
+}
+
+private const val MEBIBYTE = 1024L * 1024
+private const val GIBIBYTE = 1024L * MEBIBYTE

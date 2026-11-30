@@ -60,7 +60,15 @@ class AiModelStoreTest {
         log: DebugLog = DebugLog(),
         extractor: ArchiveExtractor = unpacking,
         windows: Boolean = false,
-    ) = AiModelStore(root, preferences, Dispatchers.IO, bundled, log, autoDownload, downloader, extractor, windows)
+        hardware: () -> HardwareReport = { desktopPc },
+    ) = AiModelStore(root, preferences, Dispatchers.IO, bundled, log, autoDownload, downloader, extractor, windows, hardware)
+
+    /** A desktop: 32 GB, twelve cores, a 16 GB graphics card. */
+    private val desktopPc = HardwareReport(
+        memoryBytes = 32L * 1024 * 1024 * 1024,
+        processor = ProcessorInfo("AMD Ryzen 9 7900X 12-Core Processor", cores = 12, threads = 24),
+        graphics = listOf(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376L * 1024 * 1024)),
+    )
 
     /** Every archive unpacked: what llama.cpp's Linux archive holds that matters, its server one folder down. */
     private val unpacked: MutableList<String> = Collections.synchronizedList(mutableListOf())
@@ -755,6 +763,99 @@ class AiModelStoreTest {
         }
         (listOf(true, false).flatMap { AiModelCatalog.pictureReaderArtifacts(it) }).forEach { artifact ->
             assertTrue(Regex("^[0-9a-f]{64}$").matches(artifact.sha256))
+        }
+    }
+
+    /** Nothing reads the hardware at launch: only "Give me the best" does, each time it is pressed. */
+    @Test
+    fun theHardwareIsReadOnlyWhenAsked() = runBlocking<Unit> {
+        val readings = AtomicInteger()
+        val lines = Collections.synchronizedList(mutableListOf<String>())
+        store(log = DebugLog(true) { lines += it }, hardware = { readings.incrementAndGet(); desktopPc }).use { store ->
+            settle(store)
+            assertEquals(0, readings.get())
+            assertTrue(lines.toString(), lines.none { it.contains("hardware read") })
+
+            assertEquals(desktopPc, store.readHardware())
+            assertEquals(desktopPc, store.readHardware())
+            assertEquals(2, readings.get())
+        }
+        assertTrue(lines.toString(), lines.any {
+            it.contains("hardware read: memory=34359 MB, cores=12, threads=24, graphics=NVIDIA GeForce RTX 4080 SUPER 17171 MB")
+        })
+    }
+
+    /** A reading that fails is logged and reported as nothing found: only UniMERNet-T is recommended. */
+    @Test
+    fun aFailedReadingRecommendsOnlyTheSmallestModel() = runBlocking<Unit> {
+        val lines = Collections.synchronizedList(mutableListOf<String>())
+        store(log = DebugLog(true) { lines += it }, hardware = { throw IllegalStateException("no bean") }).use { store ->
+            settle(store)
+            val report = store.readHardware()
+            assertEquals(0L, report.memoryBytes)
+            assertEquals(emptyList<GraphicsDevice>(), report.graphics)
+            assertEquals(ModelRecommendation(FormulaEngine.UniMerNetTiny, null), recommendModels(report, true))
+        }
+        assertTrue(lines.toString(), lines.any { it.contains("hardware reading failed") })
+    }
+
+    /**
+     * Accepting a model that is not installed makes it the choice and fetches it. Recognition stays
+     * on the installed model while the download runs, and moves once it installs; the choice is
+     * remembered across a relaunch.
+     */
+    @Test
+    fun acceptingTheBestModelDownloadsItAndHandsRecognitionOverOnceInstalled() = runBlocking<Unit> {
+        val small = FormulaEngine.UniMerNetSmall
+        val tiny = FormulaEngine.UniMerNetTiny
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        val preferences = InMemoryAiModelPreferences()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val gated = ArtifactDownloader { artifact, destination, onBytes ->
+            if (artifact in AiModelCatalog.formulaArtifacts(small)) gate.await()
+            writing.download(artifact, destination, onBytes)
+        }
+        store(root, downloader = gated, preferences = preferences).use { store ->
+            settle(store)
+            store.download(tiny)
+            installed(store, tiny)
+            attempted.clear()
+
+            store.installAndUse(small)
+            eventually { store.state.value.formula(small) is AiModelInstallState.Downloading }
+            assertEquals(tiny, store.state.value.formulaEngine)
+            assertTrue(store.state.value.formulaReady)
+            eventually { preferences.load().formulaEngine == small }
+
+            gate.complete(Unit)
+            assertEquals(small, installed(store, small).formulaEngine)
+            assertEquals(AiModelCatalog.formulaArtifacts(small).map { it.fileName }.sorted(), attempted.sorted())
+        }
+        store(root, preferences = preferences).use { store ->
+            assertEquals(small, settle(store).formulaEngine)
+        }
+    }
+
+    /** Accepting a model already installed uses it at once, and downloads nothing. */
+    @Test
+    fun acceptingAnInstalledModelUsesItAtOnce() = runBlocking<Unit> {
+        val small = FormulaEngine.UniMerNetSmall
+        val tiny = FormulaEngine.UniMerNetTiny
+        val preferences = InMemoryAiModelPreferences()
+        store(downloader = writing, preferences = preferences).use { store ->
+            settle(store)
+            store.download(tiny)
+            installed(store, tiny)
+            store.download(small)
+            installed(store, small)
+            store.selectFormulaEngine(tiny)
+            attempted.clear()
+
+            store.installAndUse(small)
+            assertEquals(small, store.state.value.formulaEngine)
+            eventually { preferences.load().formulaEngine == small }
+            delay(SETTLE_GRACE_MS)
+            assertTrue("fetched $attempted", attempted.isEmpty())
         }
     }
 

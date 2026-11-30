@@ -174,4 +174,16 @@ class FormulaEngineSelectionTest {
         assertEquals(uniMerNet, formulaEngineToFetch(installed = setOf(tiny), deleted = setOf(formulaNet)))
         assertEquals(null, formulaEngineToFetch(installed = setOf(tiny), deleted = setOf(uniMerNet)))
     }
+
+    /** A choice accepted before its model installs waits, and the install hands it recognition. */
+    @Test
+    fun anAcceptedModelTakesOverWhenItInstalls() {
+        val small = FormulaEngine.UniMerNetSmall
+        val tiny = FormulaEngine.UniMerNetTiny
+        assertEquals(tiny, formulaEngineInUse(chosen = small, installed = setOf(tiny)))
+        assertEquals(small, formulaEngineInUse(chosen = small, installed = setOf(tiny, small)))
+        // Accepting Tiny where Small is installed keeps Small reading until Tiny arrives.
+        assertEquals(small, formulaEngineInUse(chosen = tiny, installed = setOf(small)))
+        assertEquals(tiny, formulaEngineInUse(chosen = tiny, installed = setOf(small, tiny)))
+    }
 }

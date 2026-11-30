@@ -83,6 +83,8 @@ class AiModelStore internal constructor(
     private val downloader: ArtifactDownloader,
     private val extractor: ArchiveExtractor = ModelArchives,
     private val windows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows"),
+    /** Reads this computer's hardware, only when "Give me the best" is pressed. */
+    private val hardware: () -> HardwareReport = { readHardwareReport() },
 ) : AiModels, AutoCloseable {
     constructor(
         modelsRoot: File,
@@ -301,6 +303,41 @@ class AiModelStore internal constructor(
         _state.update { it.copy(formulaEngine = engine) }
         log.event("ai") { "formula model in use: ${engine.name}" }
         scope.launch { editPreferences { it.copy(formulaEngine = engine) } }
+    }
+
+    /**
+     * Reads memory, processor and graphics on the store's IO dispatcher: a few small files, and on
+     * an NVIDIA machine or Windows a short-lived command or two. A reading that fails is reported
+     * as nothing found — no memory, no graphics — so nothing but UniMERNet-T is recommended.
+     */
+    override suspend fun readHardware(): HardwareReport = scope.async {
+        val report = runCatching(hardware)
+            .onFailure { log.failure("ai", "hardware reading", it) }
+            .getOrDefault(HardwareReport(0L, ProcessorInfo(null, null, 0), emptyList()))
+        log.event("ai") {
+            "hardware read: memory=${report.memoryBytes / 1_000_000} MB, cores=${report.processor.cores}, " +
+                "threads=${report.processor.threads}, graphics=" +
+                report.graphics.joinToString { "${it.name} ${it.memoryBytes?.let { bytes -> "${bytes / 1_000_000} MB" } ?: "?"}" +
+                    if (it.virtual) " (virtual)" else "" }
+        }
+        report
+    }.await()
+
+    /**
+     * "Give me the best"'s OK: [engine] becomes the user's choice at once, and is fetched unless it
+     * is installed.
+     *
+     * The choice is made before the model exists, which [selectFormulaEngine] never allows, and
+     * [formulaEngineInUse] carries it from there: recognition stays on the best installed model
+     * while the download runs, and the install hands it over. A failed download leaves recognition
+     * where it was, and the row offers Retry.
+     */
+    override fun installAndUse(engine: FormulaEngine) {
+        chosenFormulaEngine = engine
+        _state.update { it.copy(formulaEngine = formulaEngineInUse(engine, it.installedFormulaEngines)) }
+        log.event("ai") { "best model accepted: ${engine.name}; in use=${_state.value.formulaEngine.name}" }
+        scope.launch { editPreferences { it.copy(formulaEngine = engine) } }
+        if (_state.value.formula(engine) != AiModelInstallState.Installed) download(engine)
     }
 
     /**

@@ -2,6 +2,8 @@ package com.vivenotes.ui.shell
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import com.vivenotes.ai.AiModels
+import com.vivenotes.ai.HardwareReport
 import com.vivenotes.localization.Strings
 import com.vivenotes.ui.navigation.NavigationDialogs
 import com.vivenotes.ui.navigation.NavigationRequests
@@ -12,6 +14,7 @@ import com.vivenotes.ui.ribbon.document.PictureDialogHost
 import com.vivenotes.ui.ribbon.file.FileConfirmDialog
 import com.vivenotes.ui.ribbon.file.FilePaneTags
 import com.vivenotes.ui.ribbon.file.NotebookTransferDialog
+import com.vivenotes.ui.ribbon.settings.BestModelDialog
 import com.vivenotes.ui.ribbon.settings.ResetAllShortcutsDialog
 import com.vivenotes.ui.ribbon.settings.ShortcutCaptureDialog
 import com.vivenotes.workspace.FileActions
@@ -40,6 +43,10 @@ internal fun WorkspaceDialogs(
     onBindingsChange: (KeyBindings) -> Unit,
     confirmResetShortcuts: Boolean,
     onDismissReset: () -> Unit,
+    /** The models "Give me the best" recommends from, and the reading its press took, while its dialog is open. */
+    bestModels: AiModels? = null,
+    bestModelReport: HardwareReport? = null,
+    onDismissBestModel: () -> Unit = {},
 ) {
     NavigationDialogs(state, navigationRequests, navigation)
     linkEditor?.let { request -> LinkEditorDialog(request, onDismiss = { onDismissLink() }) }
@@ -85,6 +92,9 @@ internal fun WorkspaceDialogs(
             },
             onDismiss = { onDismissShortcut() },
         )
+    }
+    if (bestModels != null && bestModelReport != null) {
+        BestModelDialog(bestModels, bestModelReport, onDismiss = { onDismissBestModel() })
     }
     if (confirmResetShortcuts) {
         ResetAllShortcutsDialog(

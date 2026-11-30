@@ -20,6 +20,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +41,7 @@ import com.vivenotes.ai.AiModelCatalog
 import com.vivenotes.ai.AiModelInstallState
 import com.vivenotes.ai.AiModels
 import com.vivenotes.ai.FormulaEngine
+import com.vivenotes.ai.HardwareReport
 import com.vivenotes.ai.displayName
 import com.vivenotes.ai.formatModelBytes
 import com.vivenotes.ai.strength
@@ -47,6 +49,7 @@ import com.vivenotes.search.ContentSearchService
 import com.vivenotes.search.SearchIndexCounts
 import com.vivenotes.ui.components.PaneGroup
 import com.vivenotes.ui.components.ToolPane
+import com.vivenotes.ui.components.WavyLoadingIndicator
 import com.vivenotes.ui.icons.ObjectSymbols
 import com.vivenotes.ui.icons.SettingsSymbols
 import com.vivenotes.ui.icons.ViewSymbols
@@ -61,6 +64,8 @@ import org.jetbrains.compose.resources.pluralStringResource
 object ModelsTags {
     const val Open = "settings-models"
     const val TextModel = "models-text"
+    const val BestModel = "models-best"
+    const val BestModelReading = "models-best-reading"
     fun formula(engine: FormulaEngine): String = "models-formula-${engine.name}"
     fun download(engine: FormulaEngine): String = "models-formula-download-${engine.name}"
     fun delete(engine: FormulaEngine): String = "models-formula-delete-${engine.name}"
@@ -82,26 +87,33 @@ object ModelsTags {
 }
 
 /**
- * Settings → Models, docked beside the canvas: Android's Integrated pane. Its Math group lists the
- * formula recognition models, one row each — Download until installed, then Use and Delete, with
- * the model in use marked "In use". OCR is the bundled text recognizer, which has nothing to do,
- * and Convert to text's layout model. Multimodal is PaddleOCR-VL, which reads pictures whole. The
+ * Settings → Models, docked beside the canvas: Android's Integrated pane. Its Math group opens with
+ * "Give me the best", which reads this computer's hardware when pressed — never before — and hands
+ * the reading to [onOfferBestModel] for [BestModelDialog], then lists the formula recognition models, one row each — Download until installed,
+ * then Use and Delete, with the model in use marked "In use". OCR is the bundled text recognizer,
+ * which has nothing to do, and Convert to text's layout model. Multimodal is PaddleOCR-VL, which reads pictures whole. The
  * layout model and PaddleOCR-VL are desktop additions: Download, then Delete. Search counts the
  * handwriting and picture readings Search has stored, each with Clear (Android's "Read every … again").
  */
 @Composable
-internal fun ModelsPane(models: AiModels?, search: ContentSearchService? = null, onClose: () -> Unit) {
+internal fun ModelsPane(
+    models: AiModels?,
+    search: ContentSearchService? = null,
+    onOfferBestModel: (HardwareReport) -> Unit = {},
+    onClose: () -> Unit,
+) {
     ToolPane(title = Strings.models, onClose = onClose) {
         if (models != null) {
             val state by models.state.collectAsState()
             PaneGroup(Strings.math) {
-                FormulaEngine.entries.forEachIndexed { index, engine ->
+                BestModelButton(models, enabled = state.packagesChecked, onOffer = onOfferBestModel)
+                FormulaEngine.entries.forEach { engine ->
                     val install = state.formula(engine)
                     FormulaModelRow(
                         engine = engine,
                         install = install,
                         inUse = engine == state.formulaEngine && install == AiModelInstallState.Installed,
-                        first = index == 0,
+                        first = false,
                         onDownload = { models.download(engine) },
                         onDelete = { models.delete(engine) },
                         onUse = { models.selectFormulaEngine(engine) },
@@ -129,6 +141,48 @@ internal fun ModelsPane(models: AiModels?, search: ContentSearchService? = null,
             }
         }
         if (search != null) SearchIndexGroup(search)
+    }
+}
+
+/**
+ * "Give me the best": reads this computer's memory, processor and graphics, then hands the reading
+ * on for [BestModelDialog]. The reading happens here, on the press, and nowhere else.
+ *
+ * Disabled until the launch has checked the packages ([enabled]), so the dialog never offers to
+ * download a model that is about to turn out installed, and while a reading runs — a wave in place
+ * of its icon — so a second press cannot ask twice.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun BestModelButton(models: AiModels, enabled: Boolean, onOffer: (HardwareReport) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var reading by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+        FilledTonalButton(
+            onClick = {
+                reading = true
+                scope.launch {
+                    try {
+                        models.readHardware()?.let(onOffer)
+                    } finally {
+                        reading = false
+                    }
+                }
+            },
+            enabled = enabled && !reading,
+            shape = MaterialTheme.shapes.small,
+            contentPadding = CompactButtonPadding,
+            modifier = Modifier.fillMaxWidth().testTag(ModelsTags.BestModel),
+        ) {
+            if (reading) {
+                WavyLoadingIndicator(Modifier.testTag(ModelsTags.BestModelReading), size = 16.dp,
+                    color = LocalContentColor.current)
+            } else {
+                Icon(SettingsSymbols.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(Strings.give_me_the_best)
+        }
     }
 }
 

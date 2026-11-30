@@ -97,4 +97,15 @@ class AiModelCatalogTest {
         assertEquals("1 kB", formatModelBytes(1_416))
         assertEquals("100 MB", formatModelBytes(99_960_000))
     }
+
+    /** "Give me the best"'s memory and graphics memory, in the binary units they are sold in. */
+    @Test
+    fun memoryReadsAsASystemMonitorWritesIt() {
+        assertEquals("16 GB", formatMemoryBytes(16_376L * 1024 * 1024))
+        assertEquals("30.5 GB", formatMemoryBytes(32_724_000_000L))
+        assertEquals("8 GB", formatMemoryBytes(8L * 1024 * 1024 * 1024))
+        assertEquals("3.5 GB", formatMemoryBytes(3_584L * 1024 * 1024))
+        assertEquals("512 MB", formatMemoryBytes(536_870_912L))
+        assertEquals("1 GB", formatMemoryBytes(1024L * 1024 * 1024))
+    }
 }

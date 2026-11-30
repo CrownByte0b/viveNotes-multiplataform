@@ -444,6 +444,46 @@
     <string name="models">Models</string>
     <string name="in_use">In use</string>
     <string name="use">Use</string>
+    <!-- Models, top of Math: reads this computer's hardware and recommends the best models for it. -->
+    <string name="give_me_the_best">Give me the best</string>
+    <string name="best_for_this_computer">Best for this computer</string>
+    <!-- Heading over what the hardware reading found. -->
+    <string name="this_computer">This computer</string>
+    <string name="memory">Memory</string>
+    <string name="processor">Processor</string>
+    <string name="graphics">Graphics</string>
+    <!-- %1$s = physical cores; %2$s = threads: "12 cores · 24 threads". -->
+    <string name="value_cores_value_threads">%1$s cores · %2$s threads</string>
+    <!-- Where the physical cores cannot be counted. -->
+    <string name="value_threads">%1$s threads</string>
+    <!-- No graphics device found. -->
+    <string name="none_found">None found</string>
+    <string name="recommended">Recommended</string>
+    <string name="parameters">Parameters</string>
+    <!-- A model's size in millions of parameters: "202 M". -->
+    <string name="value_m">%1$s M</string>
+    <!-- How the model's weights are stored, shown as INT8 or FP32. -->
+    <string name="weights">Weights</string>
+    <!-- The most memory the model used while reading a formula. -->
+    <string name="peak_memory">Peak memory</string>
+    <!-- A measured figure, so approximate: "≈ 440 MB". -->
+    <string name="approximately_value">≈ %1$s</string>
+    <!-- %1$s = whole gigabytes -->
+    <string name="value_gb">%1$s GB</string>
+    <!-- %1$s = whole gigabytes; %2$s = tenths -->
+    <string name="value_value_gb">%1$s.%2$s GB</string>
+    <!-- %1$s = the graphics card PaddleOCR-VL would run on. -->
+    <string name="runs_on_value">Runs on %1$s</string>
+    <string name="installed">Installed</string>
+    <!-- A recommended model OK would fetch; %1$s = its download size. -->
+    <string name="download_value">Download · %1$s</string>
+    <!-- %1$s = the graphics memory PaddleOCR-VL needs, such as "3.8 GB". -->
+    <string name="picture_reader_needs_value">PaddleOCR-VL is not recommended: it needs a graphics card with %1$s of its own memory.</string>
+    <!-- %1$s = everything OK downloads together. -->
+    <string name="ok_downloads_value">OK downloads %1$s.</string>
+    <!-- %1$s = the Math model's name. -->
+    <string name="ok_switches_math_to_value">OK switches Math to %1$s.</string>
+    <string name="everything_recommended_is_already_in_use">Everything recommended is already in use.</string>
     <string name="download">Download</string>
     <string name="verifying">Verifying…</string>
     <!-- %1$s = (fraction * 100).roundToInt() -->

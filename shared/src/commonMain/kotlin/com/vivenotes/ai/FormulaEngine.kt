@@ -18,12 +18,36 @@ import com.vivenotes.localization.Strings
  * [recognitionStemSize] uses for every width. That frame is only the yardstick — UniMERNet's own
  * input is 192×672 — so the two numbers compare directly. FormulaNet-S wants 10 px; UniMERNet-T was
  * exact on 66/88 at 3–4 px, 65 at 6 and 55 at 10, so drawing for one model starves the other.
+ *
+ * The rest is what "Give me the best" shows about a model, as Android measured it for the same
+ * releases the desktop downloads:
+ *
+ * - [parameterMillions] were counted from the published graphs, leaving out quantization scales and
+ *   zero points: 107.5 M, 202.6 M and 325.3 M for UniMERNet-T, Small and Base, which UniMERNet
+ *   publishes as 107, 202 and 325. FormulaNet-S's one graph holds 57.9 M.
+ * - [weights] is how they are stored. The UniMERNets are 8-bit in MatMul and Gather, with float
+ *   convolutions; FormulaNet-S is float throughout, which is why it is the largest download per
+ *   parameter.
+ * - [peakMemoryBytes] is peak process memory loaded and reading a formula, measured on desktop
+ *   x86-64 with ONNX Runtime 1.27.0: about 270 MB for T and 440 MB for Small (Android's
+ *   `simulations/formula-models`), 719 MiB for Base and about 674 MB for FormulaNet-S.
  */
-enum class FormulaEngine(val stemPx: Float) {
-    UniMerNetSmall(UNIMERNET_STEM_PX),
-    UniMerNetTiny(UNIMERNET_STEM_PX),
-    FormulaNetS(RECOGNITION_STEM_PX),
-    UniMerNetBase(UNIMERNET_STEM_PX),
+enum class FormulaEngine(
+    val stemPx: Float,
+    val parameterMillions: Int,
+    val weights: WeightFormat,
+    val peakMemoryBytes: Long,
+) {
+    UniMerNetSmall(UNIMERNET_STEM_PX, 202, WeightFormat.Int8, 440_000_000L),
+    UniMerNetTiny(UNIMERNET_STEM_PX, 107, WeightFormat.Int8, 270_000_000L),
+    FormulaNetS(RECOGNITION_STEM_PX, 58, WeightFormat.Fp32, 674_000_000L),
+    UniMerNetBase(UNIMERNET_STEM_PX, 325, WeightFormat.Int8, 719L * 1024 * 1024),
+}
+
+/** How a model's weights are stored, as "Give me the best" names it. */
+enum class WeightFormat(val label: String) {
+    Int8("INT8"),
+    Fp32("FP32"),
 }
 
 /** The name a person reads for a formula model, in the Models pane and in log lines. */
@@ -54,7 +78,9 @@ internal val DEFAULT_FORMULA_ENGINE = FormulaEngine.UniMerNetSmall
  * The model formula recognition runs, at launch and again after every install.
  *
  * That is the user's own choice while its model is installed. A choice is made only by pressing
- * Use, never by a default. Otherwise it is the best installed model, and otherwise the default. So
+ * Use or accepting "Give me the best", never by a default. A choice accepted there can name a model
+ * still downloading, which takes over when it installs. Otherwise it is the best installed model,
+ * and otherwise the default. So
  * someone with only Tiny or FormulaNet-S keeps reading with it until Small arrives, then moves to
  * it. Someone who explicitly picked a model stays on it while it is installed.
  */

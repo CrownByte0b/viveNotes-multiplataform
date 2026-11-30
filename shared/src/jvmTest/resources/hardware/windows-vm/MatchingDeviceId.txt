@@ -1,0 +1,17 @@
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000
+    MatchingDeviceId    REG_SZ    PCI\VEN_1B36&DEV_0100&SUBSYS_11001AF4
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0001
+    MatchingDeviceId    REG_SZ    PCI\VEN_1AF4&DEV_1050&SUBSYS_11001AF4&REV_01
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0002
+    MatchingDeviceId    REG_SZ    RdpIdd_IndirectDisplay
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0003
+    MatchingDeviceId    REG_SZ    RdpIdd_IndirectDisplay
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0004
+    MatchingDeviceId    REG_SZ    RdpIdd_IndirectDisplay
+
+End of search: 5 match(es) found.
