@@ -1,5 +1,6 @@
 package com.vivenotes.ai
 
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import java.io.File
@@ -97,9 +98,21 @@ class HardwareReaderTest {
             recommendModels(report, pictureReaderOffered = true).pictureReaderDevice)
     }
 
-    /** Without `nvidia-smi` — a Flatpak, say — the card keeps its name, from the driver or the ID list, and no memory. */
+    /** Without `nvidia-smi` — a Flatpak, say — the card keeps its name from the ID list, and no memory. */
     @Test
     fun withoutNvidiaSmiTheCardHasNoKnownMemory() {
+        val report = readHardwareReport(sources(linux()))
+        assertEquals(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", null), report.graphics[1])
+        assertNull(recommendModels(report, true).pictureReaderDevice)
+    }
+
+    /**
+     * Without `nvidia-smi`, the driver's own name comes first. Its folder is named for the PCI slot,
+     * whose colons no Windows file name can hold, so this Linux layout is only built on other hosts.
+     */
+    @Test
+    fun withoutNvidiaSmiTheDriverNamesTheCard() {
+        assumeFalse("a PCI slot name is no Windows file name", System.getProperty("os.name").startsWith("Windows"))
         val root = linux()
         File(root, "proc/driver/nvidia/gpus/0000:01:00.0").mkdirs()
         File(root, "proc/driver/nvidia/gpus/0000:01:00.0/information").writeText(
@@ -107,10 +120,7 @@ class HardwareReaderTest {
         )
         val report = readHardwareReport(sources(root))
         assertEquals(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", null), report.graphics[1])
-
-        File(root, "proc/driver/nvidia/gpus/0000:01:00.0/information").delete()
-        assertEquals(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", null), readHardwareReport(sources(root)).graphics[1])
-        assertNull(recommendModels(readHardwareReport(sources(root)), true).pictureReaderDevice)
+        assertNull(recommendModels(report, true).pictureReaderDevice)
     }
 
     /** A discrete AMD card names its model from the brackets; a virtual machine's GPU is marked virtual. */

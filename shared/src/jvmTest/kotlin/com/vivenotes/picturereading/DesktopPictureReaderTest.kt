@@ -263,7 +263,9 @@ class DesktopPictureReaderTest {
 
             assertEquals(engine.detectTextLines(images.finding).map { it.scaled(2f, 2f) }, lines)
             assertTrue("${lines.size} lines", lines.size >= SMALL_PRINT.size / 2)
-            val band = SMALL_PRINT_TOP - SMALL_PRINT_SIZE..SMALL_PRINT_TOP + SMALL_PRINT.size * SMALL_PRINT_SIZE * 1.6f + SMALL_PRINT_SIZE
+            // Room for the detector's padding above the first line's ascenders: Windows finds that
+            // line, and its box starts 20 px above the baseline (Linux misses it).
+            val band = SMALL_PRINT_TOP - 2 * SMALL_PRINT_SIZE..SMALL_PRINT_TOP + SMALL_PRINT.size * SMALL_PRINT_SIZE * 1.6f + SMALL_PRINT_SIZE
             assertTrue("$lines", lines.all { it.top in band && it.bottom in band && it.left >= 250f })
         } finally {
             images.close()

@@ -9,6 +9,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
@@ -73,7 +74,10 @@ class ModelArchivesTest {
         val server = File(into, "llama-b12823/llama-server")
         assertEquals("#!/bin/sh\n", server.readText())
         assertTrue(server.canExecute())
-        assertFalse(File(into, "llama-b12823/libllama.so.1").canExecute())
+        // Windows keeps no executable bit: every file there can run.
+        if ("posix" in FileSystems.getDefault().supportedFileAttributeViews()) {
+            assertFalse(File(into, "llama-b12823/libllama.so.1").canExecute())
+        }
         val link = File(into, "llama-b12823/libllama.so").toPath()
         assertTrue(Files.isSymbolicLink(link))
         assertEquals("library", Files.readString(link))

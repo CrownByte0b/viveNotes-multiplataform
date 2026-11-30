@@ -13,6 +13,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -137,11 +138,18 @@ class AiModelStore internal constructor(
     /** Read-modify-write of [preferences], one at a time, as DataStore's `edit` is. */
     private val preferencesLock = Mutex()
 
+    /**
+     * The model choices' preference edits, saved one at a time in the order they were made. Each
+     * launched on its own, two could take [preferencesLock] the other way round and save the older.
+     */
+    private val choiceEdits = Channel<(AiModelChoices) -> AiModelChoices>(Channel.UNLIMITED)
+
     /** The model the user pressed Use on, if they ever did — [formulaEngineInUse]'s `chosen`. */
     @Volatile
     private var chosenFormulaEngine: FormulaEngine? = null
 
     init {
+        scope.launch { for (edit in choiceEdits) editPreferences(edit) }
         scope.launch {
             cleanupStaleDownloads()
             val textState = verifyBundledTextModel()
@@ -302,7 +310,7 @@ class AiModelStore internal constructor(
         chosenFormulaEngine = engine
         _state.update { it.copy(formulaEngine = engine) }
         log.event("ai") { "formula model in use: ${engine.name}" }
-        scope.launch { editPreferences { it.copy(formulaEngine = engine) } }
+        choiceEdits.trySend { it.copy(formulaEngine = engine) }
     }
 
     /**
@@ -336,7 +344,7 @@ class AiModelStore internal constructor(
         chosenFormulaEngine = engine
         _state.update { it.copy(formulaEngine = formulaEngineInUse(engine, it.installedFormulaEngines)) }
         log.event("ai") { "best model accepted: ${engine.name}; in use=${_state.value.formulaEngine.name}" }
-        scope.launch { editPreferences { it.copy(formulaEngine = engine) } }
+        choiceEdits.trySend { it.copy(formulaEngine = engine) }
         if (_state.value.formula(engine) != AiModelInstallState.Installed) download(engine)
     }
 

@@ -1,6 +1,7 @@
 package com.vivenotes.ai
 
 import com.vivenotes.diagnostics.DebugLog
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -22,6 +23,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The model store on desktop paths: what is installed is read from the files, never remembered;
@@ -61,7 +63,34 @@ class AiModelStoreTest {
         extractor: ArchiveExtractor = unpacking,
         windows: Boolean = false,
         hardware: () -> HardwareReport = { desktopPc },
-    ) = AiModelStore(root, preferences, Dispatchers.IO, bundled, log, autoDownload, downloader, extractor, windows, hardware)
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) = AiModelStore(root, preferences, ioDispatcher, bundled, log, autoDownload, downloader, extractor, windows, hardware)
+
+    /** [Dispatchers.IO], except that while [holding] it keeps what is dispatched, and [release] runs that newest first. */
+    private class ReversingDispatcher : CoroutineDispatcher() {
+        private val held = mutableListOf<Runnable>()
+
+        @Volatile
+        var holding = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            synchronized(held) {
+                if (holding) {
+                    held += block
+                    return
+                }
+            }
+            Dispatchers.IO.dispatch(context, block)
+        }
+
+        fun release() {
+            val blocks = synchronized(held) {
+                holding = false
+                held.reversed().also { held.clear() }
+            }
+            blocks.forEach { it.run() }
+        }
+    }
 
     /** A desktop: 32 GB, twelve cores, a 16 GB graphics card. */
     private val desktopPc = HardwareReport(
@@ -833,6 +862,38 @@ class AiModelStoreTest {
         }
         store(root, preferences = preferences).use { store ->
             assertEquals(small, settle(store).formulaEngine)
+        }
+    }
+
+    /**
+     * Regression: each choice launched its own preferences write, and two of them could take the
+     * lock the other way round, saving the older choice for the next launch (a full local run of
+     * [acceptingAnInstalledModelUsesItAtOnce] timed out on it, 2026-11-30). Choices are saved in
+     * the order they were made even when what they dispatch runs newest first.
+     */
+    @Test
+    fun choicesAreSavedInTheOrderTheyWereMade() = runBlocking<Unit> {
+        val small = FormulaEngine.UniMerNetSmall
+        val tiny = FormulaEngine.UniMerNetTiny
+        val preferences = InMemoryAiModelPreferences()
+        val dispatcher = ReversingDispatcher()
+        store(downloader = writing, preferences = preferences, ioDispatcher = dispatcher).use { store ->
+            settle(store)
+            store.download(tiny)
+            installed(store, tiny)
+            store.download(small)
+            installed(store, small)
+
+            dispatcher.holding = true
+            store.selectFormulaEngine(tiny)
+            store.installAndUse(small)
+            store.selectFormulaEngine(tiny)
+            store.selectFormulaEngine(small)
+            dispatcher.release()
+            delay(SETTLE_GRACE_MS)
+
+            assertEquals(small, store.state.value.formulaEngine)
+            assertEquals(small, preferences.load().formulaEngine)
         }
     }
 
