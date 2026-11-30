@@ -36,8 +36,8 @@ data class ModelRecommendation(val math: FormulaEngine, val pictureReaderDevice:
  * handwriting corpus worse than both, so they are never recommended.
  *
  * PaddleOCR-VL runs on the graphics card, so the graphics device decides it: the real device with
- * the most memory of its own, if that is at least [PICTURE_READER_MIN_GRAPHICS_MEMORY_BYTES].
- * Integrated graphics reserve a few hundred megabytes and fall short by themselves; a device that
+ * the most memory of its own, if that is at least [PICTURE_READER_MIN_GRAPHICS_MEMORY_BYTES], an
+ * 8 GB card. Integrated graphics reserve a few hundred megabytes and fall short by themselves; a device that
  * does not say how much it has is not counted on. [pictureReaderOffered] is false where the
  * platform has no PaddleOCR-VL to download.
  */
@@ -65,7 +65,14 @@ internal const val SMALL_MIN_MEMORY_BYTES = 3_584L * 1024 * 1024
 internal const val SMALL_MIN_THREADS = 4
 
 /**
- * PaddleOCR-VL held about 2 GB of the RTX 4080's memory while reading (`memory/picture-reading.md`),
- * beside what the desktop itself keeps there; 4 GB cards pass, 2 and 3 GB ones do not.
+ * The graphics card PaddleOCR-VL is recommended for, as cards are sold: 8 GB. Reading four pictures
+ * at once, as the app does, its server peaks at 5.4 GB ([PictureReaderModel.PEAK_GRAPHICS_MEMORY_BYTES]),
+ * beside the few hundred megabytes the desktop itself keeps there — more than a 6 GB card has.
  */
-internal const val PICTURE_READER_MIN_GRAPHICS_MEMORY_BYTES = 3_584L * 1024 * 1024
+internal const val PICTURE_READER_GRAPHICS_GIGABYTES = 8
+
+/**
+ * An 8 GB card reports a little less than 8 GiB (`nvidia-smi` gives 8188 MiB for some), so the
+ * floor sits half a gigabyte under it: 8 GB cards pass, 6 GB ones do not.
+ */
+internal const val PICTURE_READER_MIN_GRAPHICS_MEMORY_BYTES = (PICTURE_READER_GRAPHICS_GIGABYTES * 1024L - 512) * 1024 * 1024

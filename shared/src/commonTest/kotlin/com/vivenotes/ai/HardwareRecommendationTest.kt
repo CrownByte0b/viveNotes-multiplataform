@@ -43,13 +43,21 @@ class HardwareRecommendationTest {
         assertNull(recommendModels(pc(), true).pictureReaderDevice)
     }
 
-    /** 4 GB cards pass, 3 GB ones do not; a card that does not say how much it has is not counted on. */
+    /**
+     * 8 GB cards pass, even reporting a little under 8 GiB as `nvidia-smi` does; 6 and 4 GB ones do
+     * not, since PaddleOCR-VL peaks at 5.4 GB reading four pictures at once. A card that does not say
+     * how much it has is not counted on.
+     */
     @Test
-    fun theCardNeedsFourGigabytesItKnowsOf() {
+    fun theCardNeedsEightGigabytesItKnowsOf() {
+        val eightGigabytes = GraphicsDevice("NVIDIA GeForce RTX 4060", 8_188L * 1024 * 1024)
+        assertEquals(eightGigabytes, recommendModels(pc(graphics = arrayOf(eightGigabytes)), true).pictureReaderDevice)
+        val amdEightGigabytes = GraphicsDevice("AMD Radeon RX 6600", 8 * gib)
+        assertEquals(amdEightGigabytes, recommendModels(pc(graphics = arrayOf(amdEightGigabytes)), true).pictureReaderDevice)
+        val sixGigabytes = GraphicsDevice("NVIDIA GeForce RTX 3060 Laptop GPU", 6_144L * 1024 * 1024)
+        assertNull(recommendModels(pc(graphics = arrayOf(sixGigabytes)), true).pictureReaderDevice)
         val fourGigabytes = GraphicsDevice("NVIDIA GeForce GTX 1650", 4_096L * 1024 * 1024)
-        assertEquals(fourGigabytes, recommendModels(pc(graphics = arrayOf(fourGigabytes)), true).pictureReaderDevice)
-        val threeGigabytes = GraphicsDevice("NVIDIA GeForce GTX 1060 3GB", 3_072L * 1024 * 1024)
-        assertNull(recommendModels(pc(graphics = arrayOf(threeGigabytes)), true).pictureReaderDevice)
+        assertNull(recommendModels(pc(graphics = arrayOf(fourGigabytes)), true).pictureReaderDevice)
         assertNull(recommendModels(pc(graphics = arrayOf(rtx4080.copy(memoryBytes = null))), true).pictureReaderDevice)
     }
 

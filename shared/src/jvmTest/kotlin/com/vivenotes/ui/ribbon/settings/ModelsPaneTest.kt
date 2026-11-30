@@ -529,7 +529,7 @@ class ModelsPaneTest {
             .assertTextContains("≈ 270 MB")
         onNodeWithTag(BestModelTags.PictureReaderCard).assertDoesNotExist()
         onNodeWithTag(BestModelTags.PictureReaderNote, useUnmergedTree = true)
-            .assertTextContains("PaddleOCR-VL is not recommended: it needs a graphics card with 4 GB of its own memory.")
+            .assertTextContains("PaddleOCR-VL is not recommended: it needs a graphics card with 8 GB of its own memory.")
         onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK downloads 113 MB.")
         onNodeWithTag(BestModelTags.Cancel).performClick()
 

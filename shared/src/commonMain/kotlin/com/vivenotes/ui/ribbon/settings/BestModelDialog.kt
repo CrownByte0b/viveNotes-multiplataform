@@ -35,6 +35,7 @@ import com.vivenotes.ai.AiModelInstallState
 import com.vivenotes.ai.AiModels
 import com.vivenotes.ai.FormulaEngine
 import com.vivenotes.ai.HardwareReport
+import com.vivenotes.ai.PICTURE_READER_GRAPHICS_GIGABYTES
 import com.vivenotes.ai.PictureReaderModel
 import com.vivenotes.ai.WeightFormat
 import com.vivenotes.ai.displayName
@@ -133,7 +134,7 @@ internal fun BestModelDialog(models: AiModels, report: HardwareReport, onDismiss
                     }
                 } else if (readerBytes > 0 && state.pictureReader != AiModelInstallState.Installed) {
                     Text(
-                        text = Strings.picture_reader_needs_value(Strings.value_gb(4)),
+                        text = Strings.picture_reader_needs_value(Strings.value_gb(PICTURE_READER_GRAPHICS_GIGABYTES)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp).testTag(BestModelTags.PictureReaderNote),

@@ -481,7 +481,7 @@
     <string name="installed">Installed</string>
     <!-- A recommended model OK would fetch; %1$s = its download size. -->
     <string name="download_value">Download · %1$s</string>
-    <!-- %1$s = the graphics memory PaddleOCR-VL needs, such as "3.8 GB". -->
+    <!-- %1$s = the graphics memory PaddleOCR-VL needs, such as "8 GB". -->
     <string name="picture_reader_needs_value">PaddleOCR-VL is not recommended: it needs a graphics card with %1$s of its own memory.</string>
     <!-- %1$s = everything OK downloads together. -->
     <string name="ok_downloads_value">OK downloads %1$s.</string>
