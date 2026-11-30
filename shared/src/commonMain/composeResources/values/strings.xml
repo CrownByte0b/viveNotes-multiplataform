@@ -462,10 +462,14 @@
     <string name="parameters">Parameters</string>
     <!-- A model's size in millions of parameters: "202 M". -->
     <string name="value_m">%1$s M</string>
-    <!-- How the model's weights are stored, shown as INT8 or FP32. -->
+    <!-- A model's size in billions of parameters; %1$s = whole billions, %2$s = tenths: "1.0 B". -->
+    <string name="value_value_b">%1$s.%2$s B</string>
+    <!-- How the model's weights are stored, shown as INT8, FP32 or BF16. -->
     <string name="weights">Weights</string>
     <!-- The most memory the model used while reading a formula. -->
     <string name="peak_memory">Peak memory</string>
+    <!-- The most of the graphics card's own memory PaddleOCR-VL held while reading pictures. -->
+    <string name="graphics_memory">Graphics memory</string>
     <!-- A measured figure, so approximate: "≈ 440 MB". -->
     <string name="approximately_value">≈ %1$s</string>
     <!-- %1$s = whole gigabytes -->

@@ -35,9 +35,12 @@ import com.vivenotes.ai.AiModelInstallState
 import com.vivenotes.ai.AiModels
 import com.vivenotes.ai.FormulaEngine
 import com.vivenotes.ai.HardwareReport
+import com.vivenotes.ai.PictureReaderModel
+import com.vivenotes.ai.WeightFormat
 import com.vivenotes.ai.displayName
 import com.vivenotes.ai.formatMemoryBytes
 import com.vivenotes.ai.formatModelBytes
+import com.vivenotes.ai.formatParameters
 import com.vivenotes.ai.recommendModels
 import com.vivenotes.ai.strength
 import com.vivenotes.localization.Strings
@@ -64,8 +67,9 @@ object BestModelTags {
  * "Give me the best"'s answer for the [report] its press just read: what this computer has, then
  * the models [recommendModels] picks for it, each with what OK would do about it, then OK.
  *
- * The Math model runs on the processor and PaddleOCR-VL on the graphics card, so the card for each
- * says what it costs there: the model's size and memory for Math, the graphics card for PaddleOCR-VL.
+ * The Math model runs on the processor and PaddleOCR-VL on the graphics card, so each card gives
+ * its model's parameters, weights and the memory it holds where it runs, and PaddleOCR-VL's names
+ * the graphics card it would run on.
  * Where the platform offers PaddleOCR-VL and no graphics card is up to it, a line says why it is not
  * recommended. OK makes the Math model the one in use and downloads whatever is not installed; with
  * nothing to change there is only OK, which closes the dialog.
@@ -117,6 +121,12 @@ internal fun BestModelDialog(models: AiModels, report: HardwareReport, onDismiss
                         else state.pictureReader.status(readerBytes),
                         tag = BestModelTags.PictureReaderCard,
                     ) {
+                        ModelStats(
+                            parameterMillions = PictureReaderModel.PARAMETER_MILLIONS,
+                            weights = PictureReaderModel.weights,
+                            memoryLabel = Strings.graphics_memory,
+                            memory = formatMemoryBytes(PictureReaderModel.PEAK_GRAPHICS_MEMORY_BYTES),
+                        )
                         Spacer(Modifier.height(10.dp))
                         Text(Strings.runs_on_value(readerDevice.name), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -233,13 +243,26 @@ private fun MathCard(engine: FormulaEngine, status: String) {
         status = status,
         tag = BestModelTags.MathCard,
     ) {
-        Spacer(Modifier.height(14.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ModelStat(Strings.value_m(engine.parameterMillions), Strings.parameters, Modifier.weight(1f))
-            ModelStat(engine.weights.label, Strings.weights, Modifier.weight(1f))
-            ModelStat(Strings.approximately_value(formatModelBytes(engine.peakMemoryBytes)), Strings.peak_memory,
-                Modifier.weight(1f))
-        }
+        ModelStats(
+            parameterMillions = engine.parameterMillions,
+            weights = engine.weights,
+            memoryLabel = Strings.peak_memory,
+            memory = formatModelBytes(engine.peakMemoryBytes),
+        )
+    }
+}
+
+/**
+ * A model's three figures side by side: its parameters, how its weights are stored, and the most
+ * memory it was measured holding — the processor's for Math, the graphics card's for PaddleOCR-VL.
+ */
+@Composable
+private fun ModelStats(parameterMillions: Int, weights: WeightFormat, memoryLabel: String, memory: String) {
+    Spacer(Modifier.height(14.dp))
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ModelStat(formatParameters(parameterMillions), Strings.parameters, Modifier.weight(1f))
+        ModelStat(weights.label, Strings.weights, Modifier.weight(1f))
+        ModelStat(Strings.approximately_value(memory), memoryLabel, Modifier.weight(1f))
     }
 }
 

@@ -48,6 +48,7 @@ enum class FormulaEngine(
 enum class WeightFormat(val label: String) {
     Int8("INT8"),
     Fp32("FP32"),
+    Bf16("BF16"),
 }
 
 /** The name a person reads for a formula model, in the Models pane and in log lines. */

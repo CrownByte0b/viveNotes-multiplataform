@@ -108,4 +108,18 @@ class AiModelCatalogTest {
         assertEquals("512 MB", formatMemoryBytes(536_870_912L))
         assertEquals("1 GB", formatMemoryBytes(1024L * 1024 * 1024))
     }
+
+    /** Parameters as a model page writes them: millions for the Math models, billions from 950 M on. */
+    @Test
+    fun parametersReadAsAModelPageWritesThem() {
+        assertEquals("107 M", formatParameters(FormulaEngine.UniMerNetTiny.parameterMillions))
+        assertEquals("202 M", formatParameters(FormulaEngine.UniMerNetSmall.parameterMillions))
+        assertEquals("949 M", formatParameters(949))
+        assertEquals("1.0 B", formatParameters(950))
+        assertEquals("1.0 B", formatParameters(1_000))
+        // Hugging Face's "1.0B params" for PaddleOCR-VL-1.6's 958,588,736.
+        assertEquals("1.0 B", formatParameters(PictureReaderModel.PARAMETER_MILLIONS))
+        assertEquals("1.5 B", formatParameters(1_450))
+        assertEquals("12.3 B", formatParameters(12_340))
+    }
 }

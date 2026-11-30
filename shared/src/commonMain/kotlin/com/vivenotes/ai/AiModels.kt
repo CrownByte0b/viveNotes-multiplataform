@@ -398,5 +398,15 @@ fun formatMemoryBytes(bytes: Long): String {
     return if (tenths % 10 == 0L) Strings.value_gb(tenths / 10) else Strings.value_value_gb(tenths / 10, tenths % 10)
 }
 
+/**
+ * A model's parameter count as Hugging Face's model page writes it: billions with one decimal once
+ * that rounds to a billion or more, `1.0 B` for PaddleOCR-VL's 959 million; whole millions below,
+ * `202 M`.
+ */
+fun formatParameters(millions: Int): String {
+    val tenths = (millions / 100.0).roundToLong()
+    return if (tenths < 10) Strings.value_m(millions) else Strings.value_value_b(tenths / 10, tenths % 10)
+}
+
 private const val MEBIBYTE = 1024L * 1024
 private const val GIBIBYTE = 1024L * MEBIBYTE
