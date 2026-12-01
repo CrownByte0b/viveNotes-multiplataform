@@ -215,7 +215,10 @@ private fun ColumnScope.SearchIndexGroup(search: ContentSearchService) {
     }
 }
 
-/** One kind of stored reading: how many, then Clear, which waits for nothing but the delete. */
+/**
+ * One kind of stored reading: how many, with Clear beside it on the same line so the row stays as
+ * short as a settings row. Clear waits for nothing but the delete.
+ */
 @Composable
 private fun IndexRow(
     title: String,
@@ -228,20 +231,27 @@ private fun IndexRow(
 ) {
     val scope = rememberCoroutineScope()
     var clearing by remember { mutableStateOf(false) }
-    ModelRow(title = title, detail = detail, first = first, modifier = Modifier.testTag(rowTag)) {
-        Row(Modifier.fillMaxWidth()) {
-            Spacer(Modifier.weight(1f))
-            TextButton(
-                onClick = {
-                    clearing = true
-                    scope.launch { try { onClear() } finally { clearing = false } }
-                },
-                enabled = stored > 0 && !clearing,
-                shape = MaterialTheme.shapes.small,
-                contentPadding = CompactButtonPadding,
-                modifier = Modifier.testTag(clearTag),
-            ) { Text(Strings.clear) }
+    if (!first) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).semantics(mergeDescendants = true) {}
+            .padding(horizontal = 12.dp, vertical = 6.dp).testTag(rowTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        TextButton(
+            onClick = {
+                clearing = true
+                scope.launch { try { onClear() } finally { clearing = false } }
+            },
+            enabled = stored > 0 && !clearing,
+            shape = MaterialTheme.shapes.small,
+            contentPadding = CompactButtonPadding,
+            modifier = Modifier.testTag(clearTag),
+        ) { Text(Strings.clear) }
     }
 }
 

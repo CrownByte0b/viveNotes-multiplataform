@@ -361,6 +361,8 @@ class ModelsPaneTest {
         val handwriting = top { onNodeWithTag(ModelsTags.HandwritingIndex) }
         val pictures = top { onNodeWithTag(ModelsTags.PictureIndex) }
         assertTrue(layout < handwriting && handwriting < pictures, "layout $layout, handwriting $handwriting, pictures $pictures")
+        assertClearBesideTitle(ModelsTags.HandwritingIndex, ModelsTags.HandwritingIndexClear)
+        assertClearBesideTitle(ModelsTags.PictureIndex, ModelsTags.PictureIndexClear)
 
         onNodeWithTag(ModelsTags.HandwritingIndexClear).assertIsEnabled().performClick()
         waitUntil(timeoutMillis = 5_000) { search.handwritingClears == 1 }
@@ -649,6 +651,19 @@ class ModelsPaneTest {
     /** Where a node's top is in the window, for the order of the pane's groups and rows. */
     private fun ComposeUiTest.top(node: ComposeUiTest.() -> SemanticsNodeInteraction): Float =
         node().fetchSemanticsNode().boundsInRoot.top
+
+    /**
+     * A stored-reading row is one line: Clear sits at its end, level with the title and count,
+     * not on a line of its own below them, so the row is no taller than a settings row.
+     */
+    private fun ComposeUiTest.assertClearBesideTitle(rowTag: String, clearTag: String) {
+        val row = onNodeWithTag(rowTag).fetchSemanticsNode().boundsInRoot
+        val clear = onNodeWithTag(clearTag).fetchSemanticsNode().boundsInRoot
+        assertTrue(clear.top >= row.top && clear.bottom <= row.bottom, "Clear $clear outside row $row")
+        assertTrue(abs(clear.center.y - row.center.y) <= 2f, "Clear $clear not centred in row $row")
+        assertTrue(clear.right > row.center.x, "Clear $clear not at the row's end, row $row")
+        assertTrue(row.height <= 60f, "row $row is taller than one line")
+    }
 
     private fun ComposeUiTest.assertPaints(tag: String, expected: Color, tolerance: Float = 0.05f) {
         val pixels = onNodeWithTag(tag).captureToImage().toPixelMap()
