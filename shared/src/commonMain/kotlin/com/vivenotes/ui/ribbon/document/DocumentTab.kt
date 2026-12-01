@@ -58,6 +58,9 @@ internal class DocumentCommands(
     val insertPicture: ((PictureSource) -> Unit)?,
     /** The Picture menu's entries this computer can serve, asked each time the menu opens. */
     val pictureSources: suspend () -> List<PictureSource> = { listOf(PictureSource.Device) },
+    /** The Picture menu's Text from image, the same command as File ▸ Import's; null where nothing reads pictures. */
+    val textFromImage: (() -> Unit)? = null,
+    val textFromImageAvailable: Boolean = false,
 )
 
 /**
@@ -78,6 +81,9 @@ internal fun DocumentTab(
     onEditorDefaultsChange: (EditorDefaults) -> Unit = {},
     /** Opens the Picture menu's Search online and Camera windows over the workspace. */
     onPictureDialog: (PictureDialog) -> Unit = {},
+    /** File ▸ Import ▸ Text from image, offered in the Picture menu too; null where nothing reads pictures. */
+    onTextFromImage: (() -> Unit)? = null,
+    textFromImageAvailable: Boolean = false,
     log: DebugLog = DebugLog(),
 ) {
     var wordsAtPress by remember { mutableStateOf<WordSelections?>(null) }
@@ -195,6 +201,8 @@ internal fun DocumentTab(
             insertLink = { label, url, selection -> edit(selection) { insertLink(label, url) } },
             insertPicture = insertPicture,
             pictureSources = pictureSources,
+            textFromImage = onTextFromImage,
+            textFromImageAvailable = textFromImageAvailable,
         ),
         colorSelection = colorSelection,
         fontFamily = state.fontFamilyChoice,

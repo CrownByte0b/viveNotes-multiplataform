@@ -34,7 +34,7 @@ internal fun WorkspaceRibbon(
     onExportPdf: () -> Unit,
     /** File ▸ Import ▸ File. */
     onImportFile: () -> Unit = {},
-    /** File ▸ Import ▸ Text from image; null where nothing reads pictures. */
+    /** File ▸ Import ▸ Text from image, also in the Document tab's Picture menu; null where nothing reads pictures. */
     onImportTextFromImage: (() -> Unit)? = null,
     textFromImageAvailable: Boolean = false,
     onShapeSettingsChange: (ShapeToolSettings) -> Unit,
@@ -74,6 +74,7 @@ internal fun WorkspaceRibbon(
         RibbonTab.Document -> DocumentTab(state, onStateChange, applyEditorCommand, pictures,
             { canvasOrigin.read() }, documentColorSelection, onLinkRequest = onLinkRequest,
             onEditorDefaultsChange = onEditorDefaultsChange, onPictureDialog = onPictureDialog,
+            onTextFromImage = onImportTextFromImage, textFromImageAvailable = textFromImageAvailable,
             log = debugLog)
         RibbonTab.View -> ViewTab(state, view, canvasDark, viewActions,
             onDefaultRuleLines = { rule ->

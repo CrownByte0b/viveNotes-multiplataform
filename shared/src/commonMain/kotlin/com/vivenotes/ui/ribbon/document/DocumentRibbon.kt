@@ -56,6 +56,7 @@ internal object DocumentRibbonTags {
     const val PictureDevice = "document-picture-device"
     const val PictureOnline = "document-picture-online"
     const val PictureCamera = "document-picture-camera"
+    const val PictureTextFromImage = "document-picture-text-from-image"
 
     fun blockType(type: BlockType): String = "workspace-document-block-${type.name}"
     fun alignment(align: Align): String = "workspace-document-align-${align.name}"
@@ -214,7 +215,9 @@ internal fun DocumentRibbon(
                 ))
             },
         )
-        PictureButton(enabled = commands.insertPicture != null, sources = commands.pictureSources) { source ->
+        PictureButton(enabled = commands.insertPicture != null, sources = commands.pictureSources,
+            onTextFromImage = commands.textFromImage,
+            textFromImageAvailable = commands.textFromImageAvailable) { source ->
             commands.insertPicture?.invoke(source)
         }
     }

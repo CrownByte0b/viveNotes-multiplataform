@@ -36,6 +36,7 @@ import com.vivenotes.picturereading.PictureReadingProgress
 import com.vivenotes.picturereading.PixelBox
 import com.vivenotes.picturereading.TextPiece
 import com.vivenotes.ui.ribbon.PictureConversionTags
+import com.vivenotes.ui.ribbon.document.DocumentRibbonTags
 import com.vivenotes.ui.shell.WorkspaceScreen
 import com.vivenotes.ui.theme.ViveNotesTheme
 import com.vivenotes.workspace.FileActions
@@ -51,9 +52,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertSame
 
 /**
- * File ▸ Import ▸ Text from image as the user meets it: the Import menu, the platform's chooser, the
- * bar while the file reads, and its text on the open page — the file's own bytes handed to the
- * reader, never stored.
+ * File ▸ Import ▸ Text from image as the user meets it: the Import menu (and the Document tab's
+ * Picture menu, which offers it too), the platform's chooser, the bar while the file reads, and its
+ * text on the open page — the file's own bytes handed to the reader, never stored.
  */
 @OptIn(ExperimentalTestApi::class)
 class TextFromImageTest {
@@ -192,6 +193,40 @@ class TextFromImageTest {
         onNodeWithTag(FileRibbonTags.Import).performClick()
         onNodeWithTag(FileRibbonTags.ImportFile).assertIsDisplayed()
         onAllNodesWithTag(FileRibbonTags.ImportTextFromImage).assertCountEquals(0)
+    }
+
+    /** The Document tab's Picture menu offers the same command: the chosen file's text, not the picture, on the page. */
+    @Test
+    fun thePictureMenuReadsAnImageFilesTextOntoTheOpenPage() = runDesktopComposeUiTest(width = 2000, height = 1000) {
+        val pictures = Pictures(photo)
+        var observed = WorkspaceState.demo()
+        setWorkspace(pictures, initial = WorkspaceState.demo().copy(activeTab = RibbonTab.Document)) { observed = it }
+        val before = written(WorkspaceState.demo())
+
+        onNodeWithTag(DocumentRibbonTags.Picture).assertIsEnabled().performClick()
+        onNodeWithTag(DocumentRibbonTags.PictureDevice).assertIsDisplayed()
+        onNodeWithTag(DocumentRibbonTags.PictureTextFromImage).assertIsEnabled().performClick()
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(PictureConversionTags.Bar).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, pictures.choices)
+        assertSame(photo, readBytes.single())
+        // While it reads, a second image waits, here as in the File tab's menu.
+        onNodeWithTag(DocumentRibbonTags.Picture).performClick()
+        onNodeWithTag(DocumentRibbonTags.PictureTextFromImage).assertIsNotEnabled()
+        onNodeWithTag(DocumentRibbonTags.PictureDevice).assertIsEnabled()
+
+        reading.complete(Unit)
+        waitUntil(timeoutMillis = 10_000) { written(observed) == before + listOf("Week nine", "Read from the photo") }
+        assertEquals(0, pictures.imports, "the file itself is not stored")
+    }
+
+    @Test
+    fun withoutAReaderThePictureMenuHasNoTextFromImage() = runDesktopComposeUiTest(width = 2000, height = 1000) {
+        setWorkspace(Pictures(photo), initial = WorkspaceState.demo().copy(activeTab = RibbonTab.Document), reader = null)
+
+        onNodeWithTag(DocumentRibbonTags.Picture).performClick()
+        onNodeWithTag(DocumentRibbonTags.PictureDevice).assertIsDisplayed()
+        onAllNodesWithTag(DocumentRibbonTags.PictureTextFromImage).assertCountEquals(0)
     }
 
     /** The chooser's answer ([chosen], or a cancel), how often it was opened, and what was stored. */

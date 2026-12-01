@@ -2,8 +2,10 @@
 package com.vivenotes.ui.ribbon.document
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +23,7 @@ import com.vivenotes.data.PictureCamera
 import com.vivenotes.localization.Strings
 import com.vivenotes.ui.components.ScaledDropdownMenu
 import com.vivenotes.ui.icons.DocumentSymbols
+import com.vivenotes.ui.icons.ObjectSymbols
 import com.vivenotes.ui.ribbon.RibbonIcon
 import kotlinx.coroutines.launch
 
@@ -32,11 +35,16 @@ enum class PictureSource { Device, Online, Camera }
  *
  * [sources] is asked each time the menu opens, because a camera can be plugged in or out between
  * two menus. Android asks once whether the device has a camera at all; a computer's comes and goes.
+ *
+ * Below them, [onTextFromImage] is File ▸ Import ▸ Text from image offered here too: an image file's
+ * text onto the page rather than the picture itself. Null where nothing can read pictures.
  */
 @Composable
 internal fun PictureButton(
     enabled: Boolean,
     sources: suspend () -> List<PictureSource>,
+    onTextFromImage: (() -> Unit)? = null,
+    textFromImageAvailable: Boolean = false,
     onPick: (PictureSource) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -60,6 +68,19 @@ internal fun PictureButton(
                         onPick(source)
                     },
                     modifier = Modifier.testTag(source.tag),
+                )
+            }
+            if (onTextFromImage != null) {
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                DropdownMenuItem(
+                    text = { Text(Strings.import_text_from_image) },
+                    leadingIcon = { Icon(ObjectSymbols.ConvertToText, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    enabled = textFromImageAvailable,
+                    onClick = {
+                        open = false
+                        onTextFromImage()
+                    },
+                    modifier = Modifier.testTag(DocumentRibbonTags.PictureTextFromImage),
                 )
             }
         }
