@@ -24,6 +24,13 @@ sealed interface TableEdit {
     data class RowMinHeight(override val tableId: String, val row: Int, val minHeight: Float,
                             val recordHistory: Boolean = true) : TableEdit
 
+    /**
+     * A drag on the scale corner: every column width and row floor as the drag has them, absolute
+     * rather than a factor on the table as it now is. Only its first step is recorded.
+     */
+    data class Grid(override val tableId: String, val columns: List<Float>, val rowFloors: List<Float>,
+                    val recordHistory: Boolean = true) : TableEdit
+
     data class BorderWidth(override val tableId: String, val width: Int) : TableEdit
     data class Fill(override val tableId: String, val argb: Int?) : TableEdit
     data class HeaderRow(override val tableId: String, val on: Boolean) : TableEdit
@@ -38,6 +45,7 @@ sealed interface TableEdit {
             is DeleteColumn -> "delete column at=$at"
             is ColumnWidth -> if (recordHistory) "resize column=$column" else null
             is RowMinHeight -> if (recordHistory) "resize row=$row" else null
+            is Grid -> if (recordHistory) "scale columns=${columns.size} rows=${rowFloors.size}" else null
             is BorderWidth -> "border width=$width"
             is Fill -> "fill ${if (argb == null) "none" else "set"}"
             is HeaderRow -> "header row=$on"

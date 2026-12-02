@@ -298,9 +298,9 @@ internal fun CanvasPrimeObjects(
                     }
                     currentMoveObject(outline.id, dx, dy, first)
                 },
-                onScale = { sx, sy, first ->
+                onScale = { grid, first ->
                     if (outline.id !in workspaceState.value.selectedObjectIds) currentSelectObject(outline.id)
-                    currentResizeObjects(outline.x, outline.y, sx, sy, first)
+                    onTableEdit(TableEdit.Grid(outline.id, grid.columns, grid.rows.map { it.minHeight }, recordHistory = first))
                 })
         }
         if (selected && outline.lockGroup == null && groupBounds == null && state.selectedTextOutlineIds.isEmpty() &&

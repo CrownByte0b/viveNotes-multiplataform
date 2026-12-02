@@ -260,6 +260,93 @@ class TableHandlesInteractionTest {
             }
         }
 
+    /** Cells with more text than their rows' floors, so the text holds every row up, as on a real page. */
+    private val wordy = table.copy(rows = table.rows.map { row ->
+        row.copy(cells = row.cells.map { it.copy(blocks = listOf(Block.of("one two three four five six seven eight nine"))) })
+    })
+
+    /**
+     * A drag whose every step lands in its own frame, as a person's does: the table is recomposed at
+     * its new size before the pointer moves on, which is when a handle that moves under the pointer
+     * or a scale taken against the resized table goes wrong.
+     */
+    private fun ComposeUiTest.dragFrameByFrame(tag: String, vararg legs: Pair<Int, Offset>) {
+        onNodeWithTag(tag).performMouseInput { moveTo(center); press() }
+        legs.forEach { (steps, step) ->
+            repeat(steps) {
+                onNodeWithTag(WorkspaceTestTags.PageCanvas).performMouseInput { moveBy(step) }
+                waitForIdle()
+            }
+        }
+        onNodeWithTag(WorkspaceTestTags.PageCanvas).performMouseInput { release() }
+        waitForIdle()
+    }
+
+    /** The regression: the corner fell ever further behind the pointer, and went nowhere downwards. */
+    @Test
+    fun theScaleCornerStaysUnderThePointerAcrossAndDownEvenWhereTextHoldsTheRowsUp() =
+        runDesktopComposeUiTest(width = 1500, height = 1000) {
+            val lines = mutableListOf<String>()
+            val state = mutableStateOf(workspace(wordy).selectObject(wordy.id))
+            setContent {
+                ViveNotesTheme(darkTheme = true) {
+                    WorkspaceScreen(state.value, { state.value = it(state.value) }, debugLog = DebugLog(true) { lines += it })
+                }
+            }
+            val before = bounds(WorkspaceTestTags.primeObject(wordy.id))
+            val corner = WorkspaceTestTags.objectCorner(wordy.id, 3)
+            close(before.right, bounds(corner).center.x, "corner x before"); close(before.bottom, bounds(corner).center.y, "corner y before")
+            assertTrue(before.height > wordy.height * before.width / wordy.width + 30f, "the text holds the rows above their floors")
+            val history = state.value.structuralUndo.size
+
+            // Out by 30 steps of (6, 4), then back by 5 of them, in one drag.
+            dragFrameByFrame(corner, 30 to Offset(6f, 4f), 5 to Offset(-6f, -4f))
+            val after = bounds(WorkspaceTestTags.primeObject(wordy.id))
+            close(before.right + 150f, after.right, "grid right follows the pointer")
+            close(before.bottom + 100f, after.bottom, "grid bottom follows the pointer")
+            close(after.right, bounds(corner).center.x, "corner x after"); close(after.bottom, bounds(corner).center.y, "corner y after")
+            close(before.left, after.left, "left edge stays"); close(before.top, after.top, "top edge stays")
+            runOnIdle {
+                assertEquals(wordy.x, state.value.grid.x); assertEquals(wordy.y, state.value.grid.y)
+                assertEquals(history + 1, state.value.structuralUndo.size, "one drag is one undo")
+                assertEquals(listOf("ViveNotes DEBUG [table] scale columns=3 rows=3"), lines.filter { "[table]" in it })
+            }
+            onNodeWithTag(WorkspaceTestTags.StructuralUndo).performClick()
+            runOnIdle { assertEquals(wordy, state.value.grid) }
+        }
+
+    /** The regression: a mouse crossed the touch slop before a bar moved, and the bar then trailed it by that much. */
+    @Test
+    fun aColumnOrRowBarFollowsTheMouseFromThePressAndADragBroughtBackLeavesTheSizeItFound() =
+        runDesktopComposeUiTest(width = 1500, height = 1000) {
+            val state = mutableStateOf(workspace(table).selectObject(table.id))
+            setContent { ViveNotesTheme(darkTheme = true) { WorkspaceScreen(state.value, { state.value = it(state.value) }) } }
+            val column = TableTags.columnHandle(table.id, 1)
+            val columnRight = bounds(column).right
+            dragFrameByFrame(column, 12 to Offset(5f, 0f))
+            close(columnRight + 60f, bounds(column).right, "column edge moved with the pointer")
+            val wider = state.value.grid.columns[1]
+            dragFrameByFrame(column, 12 to Offset(-5f, 0f))
+            close(columnRight, bounds(column).right, "column edge back")
+            runOnIdle {
+                assertTrue(abs(state.value.grid.columns[1] - table.columns[1]) < 0.01f, "width ${state.value.grid.columns[1]}")
+                assertTrue(wider > table.columns[1] + 40f, "the drag widened it to $wider")
+            }
+            onNodeWithTag(column).assertIsNotSelected()
+
+            val row = TableTags.rowHandle(table.id, 1)
+            val rowBottom = bounds(row).bottom
+            dragFrameByFrame(row, 8 to Offset(0f, 5f))
+            close(rowBottom + 40f, bounds(row).bottom, "row edge moved with the pointer")
+            dragFrameByFrame(row, 8 to Offset(0f, -5f))
+            close(rowBottom, bounds(row).bottom, "row edge back")
+            runOnIdle { assertTrue(abs(state.value.grid.rows[1].minHeight - table.rows[1].minHeight) < 0.01f) }
+
+            // A click that does not travel still holds the column, as it did before.
+            onNodeWithTag(column).performMouseInput { click(center) }
+            onNodeWithTag(column).assertIsSelected()
+        }
+
     @Test
     fun aLockedTableCanStillHoldRowsButItsHandlesNoLongerResizeOrMoveIt() =
         runDesktopComposeUiTest(width = 1500, height = 1000) {

@@ -69,6 +69,30 @@ class TableEditTest {
     }
 
     @Test
+    fun aScaleCornerDragSetsTheWholeGridAbsolutelyAsOneUndo() {
+        val state = workspace(table).selectObject(table.id)
+        val drawn = table.rows.map { it.minHeight + 20f }
+        val steps = listOf(1.2f, 1.5f, 1.4f).map { table.scaledGrid(drawn, it, it) }
+        val dragged = steps.foldIndexed(state) { index, acc, grid ->
+            acc.editTable(TableEdit.Grid(table.id, grid.columns, grid.rows.map { it.minHeight }, recordHistory = index == 0))
+        }
+        // The last step's grid, not the three multiplied together.
+        assertEquals(steps.last().columns, dragged.grid.columns)
+        assertEquals(steps.last().rows.map { it.minHeight }, dragged.grid.rows.map { it.minHeight })
+        assertEquals(dragged.grid.columns.sum(), dragged.grid.width)
+        assertEquals(table.x, dragged.grid.x); assertEquals(table.y, dragged.grid.y)
+        assertEquals(state.structuralUndo.size + 1, dragged.structuralUndo.size)
+        assertEquals(table, dragged.undoStructure().grid)
+
+        // A grid measured against another shape of table, a lock and a read-only page change nothing.
+        assertSame(state, state.editTable(TableEdit.Grid(table.id, listOf(200f), drawn)))
+        val locked = workspace(table.copy(lockGroup = "lock")).selectObject(table.id)
+        assertSame(locked, locked.editTable(TableEdit.Grid(table.id, steps[0].columns, drawn)))
+        val readOnly = state.updatePage(state.selectedPageId) { it.copy(content = PageContent.Unreadable) }
+        assertSame(readOnly, readOnly.editTable(TableEdit.Grid(table.id, steps[0].columns, drawn)))
+    }
+
+    @Test
     fun aLockedTableKeepsItsSizeButStillTakesRowsColumnsBorderAndFill() {
         val locked = table.copy(lockGroup = "lock")
         val state = workspace(locked).selectObject(locked.id)
@@ -113,6 +137,8 @@ class TableEditTest {
         assertEquals("resize column=1", TableEdit.ColumnWidth("t", 1, 90f, recordHistory = true).logLine)
         assertNull(TableEdit.ColumnWidth("t", 1, 95f, recordHistory = false).logLine)
         assertNull(TableEdit.RowMinHeight("t", 0, 95f, recordHistory = false).logLine)
+        assertEquals("scale columns=2 rows=3", TableEdit.Grid("t", listOf(90f, 90f), listOf(40f, 40f, 40f)).logLine)
+        assertNull(TableEdit.Grid("t", listOf(90f, 90f), listOf(40f, 40f, 40f), recordHistory = false).logLine)
         assertEquals("fill none", TableEdit.Fill("t", null).logLine)
         assertEquals("fill set", TableEdit.Fill("t", 0xff123456.toInt()).logLine)
     }

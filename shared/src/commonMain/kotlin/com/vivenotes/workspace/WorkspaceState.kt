@@ -8,6 +8,7 @@ import com.vivenotes.model.withColumnInserted
 import com.vivenotes.model.withCellBlocks
 import com.vivenotes.model.withColumnRemoved
 import com.vivenotes.model.withColumnWidth
+import com.vivenotes.model.withGrid
 import com.vivenotes.model.withRowMinHeight
 import com.vivenotes.model.ink.encloses
 import com.vivenotes.model.ink.inkLassoCloses
@@ -389,6 +390,7 @@ data class WorkspaceState(
         val recordHistory = when (edit) {
             is TableEdit.ColumnWidth -> edit.recordHistory
             is TableEdit.RowMinHeight -> edit.recordHistory
+            is TableEdit.Grid -> edit.recordHistory
             else -> true
         }
         val edited = applyTableEdit(edit, recordHistory)
@@ -415,6 +417,8 @@ data class WorkspaceState(
                     if (outline.lockGroup == null) outline.withColumnWidth(edit.column, edit.width) else outline
                 is TableEdit.RowMinHeight ->
                     if (outline.lockGroup == null) outline.withRowMinHeight(edit.row, edit.minHeight) else outline
+                is TableEdit.Grid ->
+                    if (outline.lockGroup == null) outline.withGrid(edit.columns, edit.rowFloors) else outline
                 is TableEdit.BorderWidth -> outline.copy(borderWidth = edit.width.coerceIn(
                     TableToolSettings.MIN_BORDER_WIDTH, TableToolSettings.MAX_BORDER_WIDTH).toFloat())
                 is TableEdit.Fill -> outline.copy(fillArgb = edit.argb)

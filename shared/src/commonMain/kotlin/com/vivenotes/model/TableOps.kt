@@ -114,6 +114,39 @@ fun Table.withRowMinHeight(at: Int, minHeight: Float): Table {
     )
 }
 
+/**
+ * Every column width and row floor set at once, each clamped to the table's limits.
+ *
+ * Lists that do not match the grid's columns and rows, or hold a value that is not finite, change
+ * nothing: they were measured against a table that has since gained or lost a row or column.
+ */
+fun Table.withGrid(columns: List<Float>, floors: List<Float>): Table {
+    if (columns.size != columnCount || floors.size != rowCount || (columns + floors).any { !it.isFinite() }) return this
+    val next = copy(
+        columns = columns.map { it.coerceIn(Table.MIN_COLUMN_WIDTH, Table.MAX_COLUMN_WIDTH) },
+        rows = rows.mapIndexed { index, row ->
+            row.copy(minHeight = floors[index].coerceIn(Table.MIN_ROW_HEIGHT, Table.MAX_ROW_HEIGHT))
+        },
+    ).withRecomputedWidth()
+    return if (next == this) this else next
+}
+
+/**
+ * The grid a drag on the bottom-right scale corner makes, its top-left corner staying put.
+ *
+ * Columns take [scaleX]. Each row takes [scaleY] of the height it is drawn at, [drawnRows], which
+ * its text may hold above its floor, and that becomes its floor. Scaling the stored floors instead
+ * leaves a row whose text stands above its floor where it is until the floor overtakes the text,
+ * and then the row jumps. This way the corner stays under the pointer wherever the text allows.
+ *
+ * Absolute: call it on the table as the drag found it, with the rows as they were drawn then, and
+ * never on a previous step's result, or each step's scale multiplies into the next.
+ */
+fun Table.scaledGrid(drawnRows: List<Float>, scaleX: Float, scaleY: Float): Table {
+    val heights = drawnRows.takeIf { it.size == rowCount } ?: rows.map { it.minHeight }
+    return withGrid(columns.map { it * scaleX }, heights.map { it * scaleY })
+}
+
 fun Table.withNewIds(newId: () -> String = ::newId): Table = copy(
     id = newId(),
     rows = rows.map { row ->

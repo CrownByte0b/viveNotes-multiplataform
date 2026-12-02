@@ -3,7 +3,6 @@ package com.vivenotes.ui.ribbon.draw
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -17,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,8 +26,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -37,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.vivenotes.localization.Strings
 import com.vivenotes.model.Outline
+import com.vivenotes.model.scaledGrid
 import com.vivenotes.ui.canvas.OBJECT_MOVE_BAR_DP
 import com.vivenotes.ui.canvas.ObjectMoveBar
 import com.vivenotes.ui.canvas.primeResizePointer
@@ -90,9 +94,9 @@ internal fun TableChrome(
     onColumnWidth: (column: Int, width: Float, first: Boolean) -> Unit,
     onRowMinHeight: (row: Int, minHeight: Float, first: Boolean) -> Unit,
     onMove: (dx: Float, dy: Float, first: Boolean) -> Unit,
-    onScale: (scaleX: Float, scaleY: Float, first: Boolean) -> Unit,
+    /** A step of a drag on the scale corner: the whole grid as that step has it (see [scaledGrid]). */
+    onScale: (grid: Outline.Table, first: Boolean) -> Unit,
 ) {
-    val density = LocalDensity.current
     val accent = MaterialTheme.colorScheme.primary
     val current by rememberUpdatedState(table)
     val currentRows by rememberUpdatedState(rows)
@@ -155,6 +159,7 @@ internal fun TableChrome(
     if (grabbable) {
         // One scale handle, at the grid's bottom right: the top and left edges carry the gutters.
         val surface = MaterialTheme.colorScheme.surface
+        val knob = remember { HandlePlacement() }
         Box(Modifier.offset((table.x + TABLE_GUTTER + table.width).dp - 7.dp, (table.y + TABLE_GUTTER + gridHeight).dp - 7.dp)
             .size(14.dp)
             .zIndex(1f)
@@ -164,33 +169,72 @@ internal fun TableChrome(
             .testTag(WorkspaceTestTags.objectCorner(table.id, 3))
             .semantics { contentDescription = Strings.resize_value(Strings.table) }
             .primeResizePointer(3)
+            .onGloballyPositioned { knob.coordinates = it }
             .pointerInput(table.id) {
-                var total = Offset.Zero
-                var previousX = 1f
-                var previousY = 1f
-                var first = true
-                detectDragGestures(onDragStart = { total = Offset.Zero; previousX = 1f; previousY = 1f; first = true }) { change, drag ->
-                    change.consume()
-                    total += drag
-                    val width = current.width.coerceAtLeast(1f)
-                    val height = currentRows.sum().coerceAtLeast(1f)
-                    val sx = ((width + with(density) { total.x.toDp().value }) / width).coerceAtLeast(MIN_SCALE)
-                    val sy = ((height + with(density) { total.y.toDp().value }) / height).coerceAtLeast(MIN_SCALE)
-                    currentScale(sx / previousX, sy / previousY, first)
-                    previousX = sx
-                    previousY = sy
-                    first = false
+                awaitEachGesture {
+                    // Already consumed: primeResizePointer claims the press first, for its cursor.
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val from = knob.onPage(down.position) ?: return@awaitEachGesture
+                    down.consume()
+                    // The grid as the drag found it, rows at the heights they were drawn: every step
+                    // scales this, so no step compounds the last and the knob moving under the pointer
+                    // is not read back as travel.
+                    val original = current
+                    val drawn = currentRows
+                    val width = original.width.coerceAtLeast(1f)
+                    val height = drawn.sum().coerceAtLeast(1f)
+                    val slop = dragSlop(down.type)
+                    var first = true
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        change.consume()
+                        if (!change.pressed) break
+                        val moved = (knob.onPage(change.position) ?: continue) - from
+                        if (first && moved.getDistance() <= slop) continue
+                        val sx = ((width + moved.x.toDp().value) / width).coerceAtLeast(MIN_SCALE)
+                        val sy = ((height + moved.y.toDp().value) / height).coerceAtLeast(MIN_SCALE)
+                        currentScale(original.scaledGrid(drawn, sx, sy), first)
+                        first = false
+                    }
                 }
             })
     }
 }
 
 /**
+ * Where a handle is laid out, so a drag on it is measured on the page rather than inside the handle.
+ *
+ * The scale corner moves with the size it sets, so a pointer read against the knob itself counts the
+ * knob's own movement as travel and the table falls behind the pointer. The layer the chrome is laid
+ * out in is the page, which no resize moves.
+ */
+private class HandlePlacement {
+    var coordinates: LayoutCoordinates? = null
+
+    /** [local], a point in the handle, in the page layer's pixels; null while the handle is detached. */
+    fun onPage(local: Offset): Offset? {
+        val handle = coordinates?.takeIf { it.isAttached } ?: return null
+        val page = handle.parentLayoutCoordinates ?: return null
+        return page.localPositionOf(handle, local)
+    }
+}
+
+/**
+ * How far a press on a handle travels before it is a drag. A mouse holds still while it clicks, so a
+ * few dp tell its click from a drag; a finger or pen needs the platform's touch slop, which with a
+ * mouse left a dead zone the pointer crossed before anything moved.
+ */
+private fun AwaitPointerEventScope.dragSlop(type: PointerType): Float =
+    if (type == PointerType.Mouse) MOUSE_SLOP.toPx() else viewConfiguration.touchSlop
+
+/**
  * One gutter bar: a click holds its row or column, a drag past the slop resizes it.
  *
  * One hand-written gesture rather than a tap detector beside a drag detector, which cannot share a
  * target — the tap arm claims the press the drag arm waits for (Android `pointerInputAxis`).
- * [onResize] receives [size] as it was when the drag began plus the travel since, in page dp.
+ * [onResize] receives [size] as it was when the drag began plus the travel since the press, in page
+ * dp: the edge keeps the distance it had from the pointer, and a drag brought back to where it began
+ * leaves the size it found.
  */
 @Composable
 private fun AxisHandle(
@@ -203,23 +247,25 @@ private fun AxisHandle(
     size: () -> Float,
     onResize: ((size: Float, first: Boolean) -> Unit)?,
 ) {
-    val density = LocalDensity.current
     val currentTap by rememberUpdatedState(onTap)
     val currentSize by rememberUpdatedState(size)
     val currentResize by rememberUpdatedState(onResize)
+    val placement = remember { HandlePlacement() }
     Box(modifier
         .semantics {
             contentDescription = label
             selected = held
             onClick { currentTap(); true }
         }
+        .onGloballyPositioned { placement.coordinates = it }
         .pointerInput(horizontal) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 down.consume()
+                val from = placement.onPage(down.position)
+                val slop = dragSlop(down.type)
                 var travelled = false
                 var first = true
-                var from = Offset.Zero
                 var startSize = 0f
                 while (true) {
                     val event = awaitPointerEvent()
@@ -229,16 +275,14 @@ private fun AxisHandle(
                         if (!travelled) currentTap()
                         break
                     }
-                    if (!travelled && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                    val moved = (placement.onPage(change.position) ?: continue) - (from ?: continue)
+                    if (!travelled && moved.getDistance() > slop) {
                         travelled = true
-                        // Measured from where the slop was spent, so deciding costs no resize.
-                        from = change.position
                         startSize = currentSize()
                     }
                     val resize = currentResize
                     if (travelled && resize != null) {
-                        val moved = change.position - from
-                        val along = with(density) { (if (horizontal) moved.x else moved.y).toDp().value }
+                        val along = (if (horizontal) moved.x else moved.y).toDp().value
                         if (along != 0f || !first) {
                             resize(startSize + along, first)
                             first = false
@@ -279,3 +323,6 @@ private val HANDLE_KNOB = Color(0xFFF2F0EF)
 
 /** Never through zero: a table flipped inside out by a fast drag cannot be dragged back. */
 private const val MIN_SCALE = 0.15f
+
+/** A mouse's drag slop on a handle; see [dragSlop]. */
+private val MOUSE_SLOP = 3.dp
