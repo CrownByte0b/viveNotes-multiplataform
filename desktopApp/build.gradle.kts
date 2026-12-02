@@ -323,6 +323,7 @@ tasks.test {
         "gradle/tests/dev-server-static.cjs", "webApp/webpack.config.d/dev-server.js"))
     inputs.file(rootProject.file("tools/lint/ResourceLint.java"))
     inputs.files(fileTree(rootProject.file("packaging/flatpak")))
+    inputs.file(rootProject.file("Makefile"))
     inputs.files(fileTree(rootProject.file("packaging/appimage")))
     inputs.files(fileTree(rootProject.file("packaging/windows")))
     inputs.file(rootProject.file(".github/workflows/windows-msi.yml"))

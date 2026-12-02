@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import os
 import re
 import shlex
 import shutil
@@ -10,6 +11,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 import xml.etree.ElementTree as ET
 
@@ -17,6 +19,9 @@ HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("flatpak_build", HERE / "build.py")
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
+spec = importlib.util.spec_from_file_location("flatpak_smoke_test", HERE / "smoke_test.py")
+smoke_test = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(smoke_test)
 
 
 class PackagingTest(unittest.TestCase):
@@ -171,6 +176,67 @@ class PackagingTest(unittest.TestCase):
             self.assertEqual("Example attribution", (notices / "example.jar/META-INF/NOTICE").read_text())
             self.assertIn("example.jar", (notices / "SHA256SUMS").read_text())
             self.assertFalse((root / "LICENSE").exists())
+
+    def test_assembly_pins_every_arch_sensitive_flatpak_step_to_x86_64(self):
+        manifest = json.loads((HERE / f"{build.APP_ID}.json").read_text())
+        calls = []
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(build, "run", lambda *args: calls.append([str(arg) for arg in args])):
+            output = Path(folder)
+            (output / "payload/bin").mkdir(parents=True)
+            bundle = build.assemble(output, "1.2.3", manifest)
+            self.assertEqual(output / "ViveNotes-1.2.3-x86_64.flatpak", bundle)
+        self.assertEqual(["build-init", "build-finish", "build-export", "build-bundle"], [call[1] for call in calls])
+        for call in calls:
+            if call[1] != "build-finish":  # build-finish has no --arch; it edits the initialised metadata
+                self.assertIn("--arch=x86_64", call, call[1])
+
+    def test_bundle_exports_x86_64_even_when_another_arch_of_the_runtime_is_installed(self):
+        manifest = json.loads((HERE / f"{build.APP_ID}.json").read_text())
+        runtime = f"{manifest['runtime']}//{manifest['runtime-version']}"
+        if not shutil.which("flatpak") or subprocess.run(
+                ["flatpak", "info", f"--arch={build.ARCH}", runtime], capture_output=True).returncode:
+            self.skipTest(f"{runtime} for {build.ARCH} is not installed")
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            launcher = output / "payload/bin/vivenotes"
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text("#!/bin/sh\n")
+            launcher.chmod(0o755)
+            bundle = build.assemble(output, "1.2.3", manifest)
+            self.assertTrue(bundle.is_file())
+            self.assertIn(f"runtime={manifest['runtime']}/{build.ARCH}/{manifest['runtime-version']}\n",
+                          (output / "app/metadata").read_text())
+            branches = subprocess.run(["flatpak", "repo", "--branches", str(output / "repo")],
+                                      capture_output=True, text=True, check=True).stdout
+            self.assertIn(f"app/{build.APP_ID}/{build.ARCH}/devel", branches)
+
+    def test_make_flatpak_install_installs_the_bundle_build_py_names(self):
+        if not shutil.which("make"):
+            self.skipTest("make is not installed")
+        planned = subprocess.run(["make", "-n", "-C", str(build.ROOT), "flatpakInstall"],
+                                 capture_output=True, text=True, check=True).stdout
+        bundle = f"desktopApp/build/flatpak/ViveNotes-{build.release_version()}-{build.ARCH}.flatpak"
+        self.assertIn(f"flatpak install --user {bundle}\n", planned)
+
+    def test_smoke_test_runs_the_bundle_on_the_runtime_of_the_bundles_arch(self):
+        self.assertEqual(build.ARCH, smoke_test.ARCH)
+        manifest = json.loads((HERE / f"{build.APP_ID}.json").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            calls = Path(folder) / "calls"
+            flatpak = Path(folder) / "flatpak"
+            # Answers like a machine with an aarch64 Platform in the user installation.
+            flatpak.write_text(f'''#!/bin/sh
+printf '%s\\n' "$*" >> {calls}
+for a in "$@"; do [ "$a" = --arch=x86_64 ] && echo /s/flatpak/runtime/org.freedesktop.Platform/x86_64/26.08/c && exit 0; done
+echo /u/flatpak/runtime/org.freedesktop.Platform/aarch64/26.08/c
+''')
+            flatpak.chmod(0o755)
+            with mock.patch.dict(os.environ, {"PATH": f"{folder}:{os.environ['PATH']}"}):
+                location = smoke_test.runtime_location(manifest)
+            asked = calls.read_text()
+        self.assertEqual(Path("/s/flatpak"), location.parents[4])
+        self.assertIn("info --show-location --arch=x86_64 org.freedesktop.Platform//26.08", asked)
 
     def test_launcher_uses_bundled_java_production_profile_and_literal_arguments(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -1,4 +1,5 @@
-VERSION=1.2.3
+# Same source as packaging/flatpak/build.py, so the bundle name always matches what it built.
+VERSION := $(shell sed -n 's/^version=//p' gradle.properties)
 
 all:
 	echo "No default" $(VERSION)

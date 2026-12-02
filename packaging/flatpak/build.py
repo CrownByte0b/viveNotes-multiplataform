@@ -17,6 +17,8 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 APP_ID = "net.vivenotes.ViveNotes"
+ARCH = "x86_64"
+BRANCH = "devel"
 JBR = ("https://cache-redirector.jetbrains.com/intellij-jbr/"
        "jbr-25.0.4.1-linux-x64-b635.75.tar.gz",
        "3f9e4cb3e4d277daaabe17405dec80428a5845f63109008e36176dcfa93f1742")
@@ -143,6 +145,29 @@ def stage(args, output):
     return version
 
 
+def assemble(output, version, manifest):
+    """Turn the staged payload into a single-file bundle and return its path."""
+    build = output / "app"
+    if build.exists():
+        shutil.rmtree(build)
+    # All compilation happened on the host. The runtime is enough for this assembly-only step;
+    # a normal flatpak-builder invocation uses the manifest's full SDK instead.
+    # Without --arch, build-init takes the first installed arch of the runtime it finds (an aarch64
+    # Platform in the user installation beat the system x86_64 one) and build-export follows it.
+    arch = f"--arch={ARCH}"
+    run("flatpak", "build-init", arch, build, APP_ID, manifest["runtime"], manifest["runtime"],
+        manifest["runtime-version"])
+    shutil.copytree(output / "payload", build / "files", symlinks=True, dirs_exist_ok=True)
+    run("flatpak", "build-finish", f"--command={manifest['command']}", *manifest["finish-args"], build)
+    repo = output / "repo"
+    run("flatpak", "build-export", arch, repo, build, BRANCH)
+    bundle = output / f"ViveNotes-{version}-{ARCH}.flatpak"
+    bundle.unlink(missing_ok=True)
+    run("flatpak", "build-bundle", arch, repo, bundle, APP_ID, BRANCH,
+        "--runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo")
+    return bundle
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "Requires Python 3.12+, JDK 27, appstreamcli, desktop-file-validate, "
@@ -153,29 +178,15 @@ def main():
     parser.add_argument("--uv-archive", help="Use a local copy of the pinned uv archive")
     parser.add_argument("--stage-only", action="store_true", help="Stage payload and builder manifest only")
     args = parser.parse_args()
-    if platform.system() != "Linux" or platform.machine() != "x86_64":
-        parser.error("The first Flatpak package supports Linux x86_64")
+    if platform.system() != "Linux" or platform.machine() != ARCH:
+        parser.error(f"The first Flatpak package supports Linux {ARCH}")
     output = ROOT / "desktopApp/build/flatpak"
     output.mkdir(parents=True, exist_ok=True)
     version = stage(args, output)
     if args.stage_only:
         return
     manifest = json.loads((HERE / f"{APP_ID}.json").read_text())
-    build = output / "app"
-    if build.exists():
-        shutil.rmtree(build)
-    # All compilation happened on the host. The runtime is enough for this assembly-only step;
-    # a normal flatpak-builder invocation uses the manifest's full SDK instead.
-    run("flatpak", "build-init", build, APP_ID, manifest["runtime"], manifest["runtime"], manifest["runtime-version"])
-    shutil.copytree(output / "payload", build / "files", symlinks=True, dirs_exist_ok=True)
-    run("flatpak", "build-finish", f"--command={manifest['command']}", *manifest["finish-args"], build)
-    repo = output / "repo"
-    run("flatpak", "build-export", repo, build, "devel")
-    bundle = output / f"ViveNotes-{version}-x86_64.flatpak"
-    bundle.unlink(missing_ok=True)
-    run("flatpak", "build-bundle", repo, bundle, APP_ID, "devel",
-        "--runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo")
-    print(f"Built {bundle}")
+    print(f"Built {assemble(output, version, manifest)}")
 
 
 if __name__ == "__main__":

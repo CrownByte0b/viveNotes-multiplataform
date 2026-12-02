@@ -9,6 +9,13 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+ARCH = "x86_64"
+
+
+def runtime_location(manifest):
+    """The installed runtime of the bundle's arch; without --arch, flatpak info may pick another arch."""
+    return Path(subprocess.check_output(["flatpak", "info", "--show-location", f"--arch={ARCH}",
+        manifest["runtime"] + "//" + manifest["runtime-version"]], text=True).strip())
 
 
 def main():
@@ -18,14 +25,12 @@ def main():
     output = ROOT / "desktopApp/build/flatpak"
     manifest = json.loads((HERE / "net.vivenotes.ViveNotes.json").read_text())
     env = os.environ.copy()
-    runtime = subprocess.check_output(["flatpak", "info", "--show-location",
-        manifest["runtime"] + "//" + manifest["runtime-version"]], text=True).strip()
     # Expose the already installed runtime read-only as a system installation to the isolated user.
-    env["FLATPAK_SYSTEM_DIR"] = str(Path(runtime).parents[4])
+    env["FLATPAK_SYSTEM_DIR"] = str(runtime_location(manifest).parents[4])
     env["FLATPAK_USER_DIR"] = str(output / "test-installation")
     env["HOME"] = str(output / "test-home")
     Path(env["HOME"]).mkdir(exist_ok=True)
-    bundles = list(output.glob("ViveNotes-*-x86_64.flatpak"))
+    bundles = list(output.glob(f"ViveNotes-*-{ARCH}.flatpak"))
     if len(bundles) != 1:
         raise SystemExit("Expected one built .flatpak bundle")
     subprocess.run(["flatpak", "install", "--user", "--noninteractive", "--no-deps", "--reinstall",
