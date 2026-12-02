@@ -1,6 +1,7 @@
 package com.vivenotes.desktop
 
 import com.vivenotes.ai.AiModelStore
+import com.vivenotes.ai.GpuAccelerator
 import com.vivenotes.data.NotebookFiles
 import com.vivenotes.math.BundledMathRuntime
 import com.vivenotes.math.MathEngineRuntime
@@ -67,6 +68,11 @@ internal class DesktopNotes(
     private val inkSource: InkSource = library.repository,
     /** The recognition models in the data directory, managed from Settings → Models. */
     val aiModels: AiModelStore? = null,
+    /**
+     * The graphics card the OCR and layout models run on, once the WebGPU runtime is installed and
+     * the card's self-test has found it faster than the processor; null runs them on the processor.
+     */
+    val graphicsCard: GpuAccelerator? = null,
     /** The math engine's Python and SymPy: the package's own, or installed by uv at launch. */
     val mathRuntime: MathEngineRuntime? = null,
     private val inkStore: InkSettingsFile? = null,
@@ -77,7 +83,9 @@ internal class DesktopNotes(
     lastPageDelay: Duration = WorkspaceSession.LAST_PAGE_DELAY_MILLIS.milliseconds,
 ) {
     /** The process's one recognition engine, for Draw's math and Convert to text alike. */
-    private val recognitionDelegate = lazy { aiModels?.let { com.vivenotes.ai.OnnxInkRecognitionEngine(it, log = log) } }
+    private val recognitionDelegate = lazy {
+        aiModels?.let { com.vivenotes.ai.OnnxInkRecognitionEngine(it, log = log, graphicsCard = graphicsCard) }
+    }
     private val drawMathDelegate = lazy {
         if (aiModels != null && mathRuntime != null) {
             com.vivenotes.ai.DesktopDrawMath(aiModels, mathRuntime.engine, log, recognitionDelegate.value)
@@ -312,6 +320,8 @@ internal class DesktopNotes(
                     if (drawMathDelegate.isInitialized()) drawMathDelegate.value?.close()
                     if (recognitionDelegate.isInitialized()) recognitionDelegate.value?.close()
                     if (pictureRuntime.isInitialized()) pictureRuntime.value?.close()
+                    // After the engine, whose sessions were the card's; a self-test under way stops.
+                    graphicsCard?.close()
                     aiModels?.close()
                     mathRuntime?.close()
                     search.close()
@@ -330,6 +340,9 @@ internal class DesktopNotes(
         fun open(profile: DesktopProfile = DesktopProfile.fromProperty(), log: DebugLog = DebugLog()): DesktopNotes {
             val directories = profile.directories()
             val library = NotesLibrary.open(directories.data, directories.cache, log)
+            // One file for the model choices and the graphics card's verdict alike.
+            val aiSettings = AiSettingsFile(File(directories.config, "ai.properties"))
+            val aiModels = AiModelStore(File(directories.data, AiModelStore.DIRECTORY), aiSettings, log = log, autoDownload = true)
             return DesktopNotes(library, MainScope(),
                 interfaceStore = InterfaceSettingsFile(File(directories.config, "interface.properties")),
                 viewStore = ViewSettingsFile(File(directories.config, "view.properties")),
@@ -341,8 +354,8 @@ internal class DesktopNotes(
                 lastPageStore = LastPageFile(File(directories.config, "last-page.properties")),
                 thumbnails = DesktopVideoThumbnails(File(directories.data, "video_thumbnails")), log = log,
                 sync = DesktopSync(library, profile, DesktopSyncIdentity.current(profile, DesktopBuildInfo.version), log),
-                aiModels = AiModelStore(File(directories.data, AiModelStore.DIRECTORY),
-                    AiSettingsFile(File(directories.config, "ai.properties")), log = log, autoDownload = true),
+                aiModels = aiModels,
+                graphicsCard = GpuAccelerator(aiModels, aiSettings, log),
                 mathRuntime = BundledMathRuntime.forThisApp(File(directories.data, UvMathRuntime.DIRECTORY), log),
                 cacheDirectory = directories.cache)
         }

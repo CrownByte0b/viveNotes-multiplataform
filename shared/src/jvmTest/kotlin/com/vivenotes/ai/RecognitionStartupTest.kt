@@ -159,21 +159,6 @@ class RecognitionStartupTest {
 object RecognitionUnusedProcess {
     @JvmStatic
     fun main(args: Array<String>) = runBlocking {
-        val models = AiModelStore(File(args.single(), "models"))
-        try {
-            val engine = OnnxInkRecognitionEngine(models)
-            engine.close()
-            engine.close()
-            imageOf(8, 8) { _, _ -> WHITE }.use { image ->
-                assertFailsWith<IllegalStateException> { engine.recognizeText(image) }
-                assertFailsWith<IllegalStateException> { engine.recognizeImageText(image) }
-            }
-            assertFailsWith<IllegalStateException> { engine.keepFormulaModelLoaded() }
-        } finally {
-            models.close()
-        }
-        println("unused recognition lifecycle passed")
-
         // The runtime installed and the card adopted for this very computer: still nothing is read,
         // registered or started until a session asks for the card.
         val adopted = GpuVerdict(MessageDigest.getInstance("SHA-256").digest(gpuVerdictFingerprint().encodeToByteArray()).hex(),
@@ -189,6 +174,21 @@ object RecognitionUnusedProcess {
             register = ::registerGpuRuntime,
             dispatcher = Dispatchers.IO,
         )
+        val models = AiModelStore(File(args.single(), "models"))
+        try {
+            val engine = OnnxInkRecognitionEngine(models, graphicsCard = accelerator)
+            engine.close()
+            engine.close()
+            imageOf(8, 8) { _, _ -> WHITE }.use { image ->
+                assertFailsWith<IllegalStateException> { engine.recognizeText(image) }
+                assertFailsWith<IllegalStateException> { engine.recognizeImageText(image) }
+            }
+            assertFailsWith<IllegalStateException> { engine.keepFormulaModelLoaded() }
+        } finally {
+            models.close()
+        }
+        println("unused recognition lifecycle passed")
+
         delay(500)
         check(accelerator.state.value == GpuAcceleration.Unknown) { "the accelerator acted by itself: ${accelerator.state.value}" }
         accelerator.close()

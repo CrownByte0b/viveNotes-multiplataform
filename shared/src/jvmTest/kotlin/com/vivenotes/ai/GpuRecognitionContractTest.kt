@@ -1,0 +1,173 @@
+package com.vivenotes.ai
+
+import com.vivenotes.diagnostics.DebugLog
+import com.vivenotes.picturereading.LayoutRegion
+import com.vivenotes.picturereading.pictureRegions
+import com.vivenotes.platform.ChildJvm
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.jetbrains.skia.Color
+import org.jetbrains.skia.Font
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.Paint
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+
+/**
+ * Convert to text's graphs on this computer's own graphics card against the processor. The pinned
+ * plugin is installed as the app installs it ([GpuRuntimeFixture]; skipped without it), and the
+ * accelerator decides as the app's does, in a JVM of its own. When it adopts a card, a printed
+ * picture reads the same text in the same places there, and the layout model, when the development
+ * profile has it, finds the same regions. The times are printed, not judged. Opening graphs on the
+ * card prints no ONNX Runtime warnings into the app's output: those it gives there are about work it
+ * keeps on the processor on purpose.
+ */
+class GpuRecognitionContractTest {
+    @get:Rule
+    val temporary = TemporaryFolder()
+
+    @Test
+    fun aPictureReadsTheSameOnTheAdoptedCardAsOnTheProcessor() {
+        GpuRuntimeFixture.installedLibrary(temporary.root)
+        val models = File(temporary.root, AiModelStore.DIRECTORY)
+        linkLayoutModel(models)
+        val output = File(temporary.root, "probe.log")
+        val process = ProcessBuilder(ChildJvm.command(GpuRecognitionProbe::class.java, "1g", listOf(models.absolutePath)))
+            .directory(temporary.root).redirectErrorStream(true).redirectOutput(output).start()
+        try {
+            assertTrue("the probe timed out", process.waitFor(240, TimeUnit.SECONDS))
+            val text = output.readText()
+            text.lines().filter { it.startsWith("probe ") || "[ai]" in it }.forEach(::println)
+            assertEquals(text.takeLast(6000), 0, process.exitValue())
+            assertTrue(text.takeLast(6000), "probe done" in text.lines())
+            val warnings = text.lines().filter { "[W:onnxruntime" in it }
+            assertTrue("ONNX Runtime warned:\n${warnings.joinToString("\n")}", warnings.isEmpty())
+        } finally {
+            process.destroyForcibly().waitFor()
+        }
+    }
+
+    /** The development profile's PP-DocLayoutV3, linked into [models], when it has the whole package. */
+    private fun linkLayoutModel(models: File) {
+        val profile = System.getProperty("vivenotes.test.formulaModels")?.let(::File) ?: return
+        val seeds = AiModelCatalog.pictureLayoutArtifacts.map { artifact ->
+            File(profile, "${AiModelStore.PICTURE_LAYOUT_SLOT}/${artifact.fileName}").takeIf { it.length() == artifact.bytes } ?: return
+        }
+        val slot = File(models, AiModelStore.PICTURE_LAYOUT_SLOT).apply { mkdirs() }
+        seeds.forEach { seed ->
+            val target = File(slot, seed.name).toPath()
+            runCatching { Files.createLink(target, seed.toPath()) }.getOrElse { Files.copy(seed.toPath(), target) }
+        }
+    }
+}
+
+/**
+ * The app's engine on the card the accelerator adopts, against one on the processor, over the
+ * models directory `args[0]`. Exits normally, so a driver that crashes on the way out fails the
+ * test as it would crash the app.
+ */
+object GpuRecognitionProbe {
+    @JvmStatic
+    fun main(args: Array<String>) = runBlocking<Unit> {
+        val log = DebugLog(enabled = true)
+        val models = AiModelStore(File(args.single()), log = log)
+        withTimeout(120_000) {
+            models.state.first { state ->
+                state.gpuRuntime !is AiModelInstallState.Verifying && state.pictureLayout !is AiModelInstallState.Verifying &&
+                    state.handwritingText !is AiModelInstallState.Verifying
+            }
+        }
+        check(models.state.value.gpuRuntime == AiModelInstallState.Installed) { "the runtime did not verify: ${models.state.value.gpuRuntime}" }
+        val accelerator = GpuAccelerator(models, InMemoryAiModelPreferences(), log)
+        check(accelerator.device() == null) { "a card before its self-test" }
+        val verdict = withTimeout(150_000) { accelerator.state.first { it is GpuAcceleration.Tested } as GpuAcceleration.Tested }.verdict
+        println("probe verdict $verdict")
+        if (verdict.outcome == GpuOutcome.Faster) {
+            val processor = OnnxInkRecognitionEngine(models)
+            val card = OnnxInkRecognitionEngine(models, log = log, graphicsCard = accelerator)
+            try {
+                picture().use { picture ->
+                    val expected = processor.recognizeImageText(picture)
+                    val read = card.recognizeImageText(picture)
+                    check(expected.lines.size == 3) { "the processor read ${expected.text}" }
+                    check(read.lines.map { it.text } == expected.lines.map { it.text }) { "the card read ${read.text}, the processor ${expected.text}" }
+                    read.lines.zip(expected.lines).forEach { (line, reference) ->
+                        val stray = line.corners.zip(reference.corners).maxOf { (a, b) -> a.distanceTo(b) }
+                        check(stray <= 1.5f) { "\"${line.text}\" is $stray px from where the processor found it" }
+                        check(abs(line.confidence - reference.confidence) <= 0.01f) { "\"${line.text}\": ${line.confidence} against ${reference.confidence}" }
+                    }
+                    println("probe picture: processor %.1f ms, card %.1f ms".format(Locale.ROOT,
+                        median { processor.recognizeImageText(picture) }, median { card.recognizeImageText(picture) }))
+                }
+                if (models.installedPictureLayoutFile() != null) {
+                    page().use { page ->
+                        val expected = regions(checkNotNull(processor.detectLayout(page)), page)
+                        val found = regions(checkNotNull(card.detectLayout(page)), page)
+                        check(expected.isNotEmpty()) { "the processor found no regions" }
+                        check(found.map { it.kind } == expected.map { it.kind }) { "the card found $found, the processor $expected" }
+                        found.zip(expected).forEach { (region, reference) ->
+                            val stray = listOf(region.box.left - reference.box.left, region.box.top - reference.box.top,
+                                region.box.right - reference.box.right, region.box.bottom - reference.box.bottom).maxOf { abs(it) }
+                            check(stray <= 2f) { "$region is $stray px from $reference" }
+                        }
+                        println("probe layout: processor %.1f ms, card %.1f ms".format(Locale.ROOT,
+                            median { processor.detectLayout(page) }, median { card.detectLayout(page) }))
+                    }
+                } else {
+                    println("probe layout: no layout model in the development profile")
+                }
+            } finally {
+                processor.close()
+                card.close()
+            }
+        }
+        accelerator.close()
+        models.close()
+        println("probe done")
+    }
+
+    /** The regions the page is read by, in reading order. */
+    private fun regions(rows: List<com.vivenotes.picturereading.LayoutDetection>, page: Image): List<LayoutRegion> =
+        pictureRegions(rows, page.width, page.height).sortedBy { it.rank }
+
+    /** The median of five warm runs of [block], in milliseconds. */
+    private suspend fun median(block: suspend () -> Unit): Double {
+        block()
+        return List(5) {
+            val start = System.nanoTime()
+            block()
+            (System.nanoTime() - start) / 1e6
+        }.sorted()[2]
+    }
+
+    private fun picture(): Image = textImage(760, 340, 48f,
+        listOf("Release notes", "Search covers pictures", "Known issue").mapIndexed { index, line -> Triple(line, 32f, 80f + index * 96f) })
+
+    /** A printed page: a title, then a paragraph of three lines. */
+    private fun page(): Image {
+        val typeface = textTypeface()
+        val paint = Paint().apply {
+            color = Color.BLACK
+            isAntiAlias = true
+        }
+        return raster(1200, 520) { canvas ->
+            canvas.clear(Color.WHITE)
+            canvas.drawString("Reading Pictures", 60f, 110f, Font(typeface, 60f), paint)
+            val body = Font(typeface, 34f)
+            listOf(
+                "The classical problem of the calculus of variations is",
+                "that of finding a function on an interval minimizing",
+                "a functional of the form shown below.",
+            ).forEachIndexed { index, text -> canvas.drawString(text, 60f, 230f + index * 56f, body, paint) }
+        }
+    }
+}
