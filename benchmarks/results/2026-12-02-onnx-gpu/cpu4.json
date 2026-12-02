@@ -1,0 +1,86 @@
+{
+ "mode": "cpu4",
+ "ort": "1.32.0",
+ "models": {
+  "det": {
+   "create_ms": 23.60820199828595,
+   "input": [
+    1,
+    3,
+    704,
+    960
+   ],
+   "first_ms": 63.45878299907781,
+   "warm_ms": 44.92494099758915,
+   "gpu_mem_mib_after": null
+  },
+  "rec": {
+   "create_ms": 30.692180000187363,
+   "lines": 40,
+   "distinct_shapes": 25,
+   "pass1_ms": 444.6120969951153,
+   "pass2_ms": 457.17690900346497,
+   "pass3_ms": 428.0358760006493,
+   "per_line_warm_ms": 10.700896900016232,
+   "fresh_widths_ms": 373.09873400226934,
+   "fresh_per_line_ms": 15.54578058342789,
+   "gpu_mem_mib_after": null
+  },
+  "layout": {
+   "create_ms": 210.59785500256112,
+   "first_ms": 461.5544359985506,
+   "warm_ms": 405.3512389982643,
+   "gpu_mem_mib_after": null
+  },
+  "uni-small-int8": {
+   "create_ms": 337.7380639940384,
+   "first_formula_ms": 200.04031700227642,
+   "tokens": 37,
+   "ids": [
+    82,
+    1327,
+    243,
+    82,
+    6113,
+    243,
+    85,
+    243,
+    113,
+    331,
+    243,
+    51,
+    243,
+    39,
+    243,
+    115,
+    243,
+    84,
+    243,
+    113,
+    243,
+    82,
+    1862,
+    243,
+    115,
+    318,
+    243,
+    84,
+    243,
+    113,
+    243,
+    35,
+    243,
+    45,
+    331,
+    243,
+    115
+   ],
+   "warm_formula_ms": 195.09287799883168,
+   "encoder_ms": 74.90995799889788,
+   "decoder_step_ms": 3.1246670041582547,
+   "decoder_steps": 38,
+   "same_tokens_as_first": true,
+   "gpu_mem_mib_after": null
+  }
+ }
+}

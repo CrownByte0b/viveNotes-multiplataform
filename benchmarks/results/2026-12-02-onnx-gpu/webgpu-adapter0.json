@@ -1,0 +1,24 @@
+{
+ "mode": "webgpu-igpu",
+ "ort": "1.32.0",
+ "models": {
+  "det": {
+   "create_ms": 189.42346699623158,
+   "input": [
+    1,
+    3,
+    704,
+    960
+   ],
+   "first_ms": 43.84759399545146,
+   "warm_ms": 5.685135496605653,
+   "gpu_mem_mib_after": 234
+  },
+  "layout": {
+   "create_ms": 271.24981499946443,
+   "first_ms": 181.14328600495355,
+   "warm_ms": 56.071657498250715,
+   "gpu_mem_mib_after": 1075
+  }
+ }
+}
