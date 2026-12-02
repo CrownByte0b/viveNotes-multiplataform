@@ -17,9 +17,10 @@ fun interface ArchiveExtractor {
 
 /**
  * A runtime archive as llama.cpp publishes it (VL6): a `.tar.gz` for Linux — files, directories, the
- * libraries' version symlinks, executable bits — or a `.zip` for Windows. An entry that would land
- * outside [ArchiveExtractor.extract]'s directory, by `..`, an absolute name or a symlink pointing
- * out, refuses the whole archive: a verified download should never hold one, and a runtime is code.
+ * libraries' version symlinks, executable bits — or a `.zip` for Windows. A Python wheel, as the
+ * WebGPU runtime comes, is a zip by another name. An entry that would land outside
+ * [ArchiveExtractor.extract]'s directory, by `..`, an absolute name or a symlink pointing out,
+ * refuses the whole archive: a verified download should never hold one, and a runtime is code.
  */
 object ModelArchives : ArchiveExtractor {
     override fun extract(archive: File, into: File) {
@@ -28,7 +29,8 @@ object ModelArchives : ArchiveExtractor {
         when {
             archive.name.endsWith(".tar.gz") || archive.name.endsWith(".tgz") ->
                 GZIPInputStream(BufferedInputStream(archive.inputStream())).use { untar(it, root) }
-            archive.name.endsWith(".zip") -> ZipInputStream(BufferedInputStream(archive.inputStream())).use { unzip(it, root) }
+            archive.name.endsWith(".zip") || archive.name.endsWith(".whl") ->
+                ZipInputStream(BufferedInputStream(archive.inputStream())).use { unzip(it, root) }
             else -> throw IOException("not an archive this app unpacks: ${archive.name}")
         }
     }

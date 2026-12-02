@@ -21,6 +21,7 @@
     <string name="largest_model">Largest model</string>
     <string name="pp_doclayoutv3">PP-DocLayoutV3</string>
     <string name="paddleocr_vl">PaddleOCR-VL</string>
+    <string name="webgpu">WebGPU</string>
     <!-- %1$s = download size -->
     <string name="reads_pictures_on_the_graphics_card_value">Reads handwriting, tables and formulas on the graphics card · %1$s</string>
     <string name="ocr_group">OCR</string>

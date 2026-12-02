@@ -86,6 +86,36 @@ class AiModelCatalogTest {
         assertEquals(31_114_837L, AiModelCatalog.bundledTextBytes)
     }
 
+    /** The `onnxruntime-ep-webgpu` 0.6.0 wheels as PyPI lists them, one for each platform the app is built for. */
+    @Test
+    fun theGpuRuntimeIsOneWebGpuWheelForEachBuiltPlatform() {
+        assertEquals(
+            listOf(
+                "onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_x86_64.whl:7244584:791d991f2779ae23cdd273d4689413e798080cfa4b736012ec53da8cd14a7c79",
+                "onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_x86_64.whl:7244584:791d991f2779ae23cdd273d4689413e798080cfa4b736012ec53da8cd14a7c79",
+                "onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_aarch64.whl:6404194:974d8d2cdc280bdb962ef19a306e5bd98ed17bfdfd40c8f540010fb48283740a",
+                "onnxruntime_ep_webgpu-0.6.0-py3-none-win_amd64.whl:18122790:00853e242f74f4b9072e1620bce9222547c2f988265eb674b5749680c8d62fb9",
+            ),
+            listOf(false to "amd64", false to "x86_64", false to "aarch64", true to "amd64")
+                .map { (windows, arch) -> AiModelCatalog.gpuRuntimeArtifacts(windows, arch).single() }
+                .map { "${it.fileName}:${it.bytes}:${it.sha256}" },
+        )
+        // No build of the app runs natively there, and no wheel exists for the rest.
+        assertEquals(emptyList(), AiModelCatalog.gpuRuntimeArtifacts(windows = true, arch = "aarch64"))
+        assertEquals(emptyList(), AiModelCatalog.gpuRuntimeArtifacts(windows = false, arch = "riscv64"))
+        assertEquals(emptyList(), AiModelCatalog.gpuRuntimeArtifacts(windows = false, arch = "x86"))
+
+        val pypiFile = Regex("^https://files\\.pythonhosted\\.org/packages/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{60}/([^/]+\\.whl)$")
+        listOf(AiModelCatalog.GPU_RUNTIME_LINUX, AiModelCatalog.GPU_RUNTIME_LINUX_ARM64, AiModelCatalog.GPU_RUNTIME_WINDOWS)
+            .forEach { wheel ->
+                assertEquals(wheel.fileName, pypiFile.matchEntire(wheel.url)?.groupValues?.get(1), wheel.url)
+                assertTrue(wheel.archive, wheel.fileName)
+            }
+        assertEquals("WebGpuExecutionProvider", AiModelCatalog.GPU_RUNTIME_PROVIDER)
+        assertEquals("7.2 MB", formatModelBytes(AiModelCatalog.GPU_RUNTIME_LINUX.bytes))
+        assertEquals("18.1 MB", formatModelBytes(AiModelCatalog.GPU_RUNTIME_WINDOWS.bytes))
+    }
+
     /** What the pane prints: decimal megabytes, as Android's short file sizes read. */
     @Test
     fun sizesReadAsAFileManagerWritesThem() {

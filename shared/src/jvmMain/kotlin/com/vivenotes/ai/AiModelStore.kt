@@ -86,6 +86,8 @@ class AiModelStore internal constructor(
     private val windows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows"),
     /** Reads this computer's hardware, only when "Give me the best" is pressed. */
     private val hardware: () -> HardwareReport = { readHardwareReport() },
+    /** The processor the JVM runs on, as `os.arch` names it: which build of a native runtime fits. */
+    arch: String = System.getProperty("os.arch").orEmpty(),
 ) : AiModels, AutoCloseable {
     constructor(
         modelsRoot: File,
@@ -129,6 +131,22 @@ class AiModelStore internal constructor(
         ready = { directory -> serverIn(File(directory, RUNTIME_DIRECTORY)) != null },
     )
 
+    /**
+     * ONNX Runtime's WebGPU execution provider: its wheel, unpacked into `runtime/` before the
+     * package installs, and installed only when the plugin's library is there to load. Null where
+     * no build of it exists for this platform.
+     */
+    private val gpuPackage: ModelPackage? = AiModelCatalog.gpuRuntimeArtifacts(windows, arch)
+        .takeIf { it.isNotEmpty() }
+        ?.let { wheel ->
+            ModelPackage(
+                directory = File(modelsRoot, GPU_RUNTIME_SLOT),
+                artifacts = wheel,
+                name = Strings.webgpu,
+                ready = { directory -> gpuLibraryIn(File(directory, RUNTIME_DIRECTORY)).isFile },
+            )
+        }
+
     private val _state = MutableStateFlow(AiModelsState())
     override val state: StateFlow<AiModelsState> = _state.asStateFlow()
 
@@ -156,6 +174,7 @@ class AiModelStore internal constructor(
             val formula = FormulaEngine.entries.associateWith { verifyInstalledPackage(packages.getValue(it)) }
             val layout = verifyInstalledPackage(layoutPackage)
             val reader = verifyInstalledPackage(readerPackage)
+            val gpu = gpuPackage?.let(::verifyInstalledPackage) ?: AiModelInstallState.NotInstalled
             val choices = runCatching { preferences.load() }
                 .onFailure { log.failure("ai", "model preferences read", it) }
                 .getOrDefault(AiModelChoices())
@@ -170,10 +189,12 @@ class AiModelStore internal constructor(
                 formulaEngine = formulaEngineInUse(choices.formulaEngine, installed),
                 pictureLayout = layout,
                 pictureReader = reader,
+                gpuRuntime = gpu,
             )
             log.event("ai") {
                 "models checked: ocr=${textState.label()}, installed=${installed.joinToString { it.name }}, " +
-                    "in use=${_state.value.formulaEngine.name}, layout=${layout.label()}, reader=${reader.label()}"
+                    "in use=${_state.value.formulaEngine.name}, layout=${layout.label()}, reader=${reader.label()}, " +
+                    "gpu=${if (gpuPackage == null) "none for this platform" else gpu.label()}"
             }
             val fetch = formulaEngineToFetch(installed, choices.deletedFormulaEngines)
             if (autoDownload && fetch != null && formula.getValue(fetch) == AiModelInstallState.NotInstalled) {
@@ -193,6 +214,13 @@ class AiModelStore internal constructor(
     /** Downloads PaddleOCR-VL and its runtime. Repeated requests share the active job. */
     override fun downloadPictureReader() = start(PackageKey.Reader)
 
+    override val gpuRuntimeBytes: Long get() = gpuPackage?.totalBytes ?: 0L
+
+    /** Downloads the WebGPU runtime. Repeated requests share the active job; a platform without one has nothing to fetch. */
+    override fun downloadGpuRuntime() {
+        if (gpuPackage != null) start(PackageKey.Gpu)
+    }
+
     private fun start(key: PackageKey) {
         synchronized(downloads) {
             if (downloads[key]?.isActive == true) return
@@ -204,6 +232,7 @@ class AiModelStore internal constructor(
         is PackageKey.Formula -> packages.getValue(key.engine)
         PackageKey.Layout -> layoutPackage
         PackageKey.Reader -> readerPackage
+        PackageKey.Gpu -> checkNotNull(gpuPackage)
     }
 
     private suspend fun fetch(key: PackageKey, formulaPackage: ModelPackage) {
@@ -290,6 +319,7 @@ class AiModelStore internal constructor(
         is PackageKey.Formula -> withFormula(key.engine, install)
         PackageKey.Layout -> copy(pictureLayout = install)
         PackageKey.Reader -> copy(pictureReader = install)
+        PackageKey.Gpu -> copy(gpuRuntime = install)
     }
 
     /**
@@ -401,6 +431,31 @@ class AiModelStore internal constructor(
         log.event("ai") { "picture reader deleted" }
         scope.launch { readerPackage.directory.deleteRecursively() }
     }
+
+    /**
+     * Removes the WebGPU runtime. The state changes first, so nothing new loads it. Never fetched
+     * unasked, so there is no deletion to remember.
+     */
+    override fun deleteGpuRuntime() {
+        val gpuPackage = gpuPackage ?: return
+        if (_state.value.gpuRuntime != AiModelInstallState.Installed) return
+        _state.update { it.copy(gpuRuntime = AiModelInstallState.NotInstalled) }
+        log.event("ai") { "WebGPU runtime deleted" }
+        scope.launch { gpuPackage.directory.deleteRecursively() }
+    }
+
+    /** The WebGPU plugin's verified library, or null until its package is installed. */
+    fun installedGpuRuntime(): GpuRuntimeFiles? {
+        val gpuPackage = gpuPackage ?: return null
+        if (_state.value.gpuRuntime != AiModelInstallState.Installed) return null
+        val library = gpuLibraryIn(File(gpuPackage.directory, RUNTIME_DIRECTORY))
+        return if (library.isFile) GpuRuntimeFiles(library) else null
+    }
+
+    /** The plugin's library under [runtime], where the wheel keeps it. */
+    private fun gpuLibraryIn(runtime: File): File =
+        File(runtime, if (windows) "onnxruntime_ep_webgpu/onnxruntime_providers_webgpu.dll"
+            else "onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so")
 
     /** PaddleOCR-VL's verified files and the runtime's server, or null until the package is installed. */
     fun installedPictureReader(): PictureReaderFiles? {
@@ -559,7 +614,7 @@ class AiModelStore internal constructor(
 
     /** A process kill cannot run the coroutine's cleanup block, so discard its private staging dir. */
     private fun cleanupStaleDownloads() {
-        val prefixes = (packages.values + layoutPackage + readerPackage).map { ".${it.directory.name}-" }
+        val prefixes = (packages.values + layoutPackage + readerPackage + listOfNotNull(gpuPackage)).map { ".${it.directory.name}-" }
         modelsRoot.listFiles()
             ?.filter { file -> prefixes.any(file.name::startsWith) && file.name.endsWith(".part") }
             ?.forEach(File::deleteRecursively)
@@ -583,17 +638,25 @@ class AiModelStore internal constructor(
         val totalBytes: Long = artifacts.sumOf(ModelArtifact::bytes)
     }
 
-    /** What one download is of: a formula model's package, the picture layout model's, or PaddleOCR-VL's. */
+    /** What one download is of: a formula model's package, the picture layout model's, PaddleOCR-VL's or the WebGPU runtime's. */
     private sealed interface PackageKey {
         data class Formula(val engine: FormulaEngine) : PackageKey
         data object Layout : PackageKey
         data object Reader : PackageKey
+        data object Gpu : PackageKey
     }
 
     data class FormulaModelFiles(val model: File, val tokenizer: File)
 
     /** PaddleOCR-VL's language model and vision projector, and the llama.cpp server that runs them. */
     data class PictureReaderFiles(val model: File, val projector: File, val server: File)
+
+    /**
+     * The WebGPU plugin's library, which ONNX Runtime registers as
+     * [AiModelCatalog.GPU_RUNTIME_PROVIDER]. On Windows the compiler and Direct3D libraries it
+     * loads sit beside it.
+     */
+    data class GpuRuntimeFiles(val library: File)
     data class UniMerNetFiles(val encoder: File, val decoder: File, val tokenizer: File)
 
     companion object {
@@ -624,6 +687,9 @@ class AiModelStore internal constructor(
         /** PaddleOCR-VL's install slot, same rule, and where its runtime is unpacked inside it. */
         internal const val PICTURE_READER_SLOT = "paddleocr-vl-v1"
         internal const val RUNTIME_DIRECTORY = "runtime"
+
+        /** The WebGPU runtime's install slot, same rule; its wheel unpacks into [RUNTIME_DIRECTORY] too. */
+        internal const val GPU_RUNTIME_SLOT = "webgpu-ep-v1"
 
         private fun InputStream.digest(): Pair<Long, String> {
             val digest = MessageDigest.getInstance("SHA-256")

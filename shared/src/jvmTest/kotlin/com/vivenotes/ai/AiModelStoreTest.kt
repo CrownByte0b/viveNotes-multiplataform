@@ -64,7 +64,8 @@ class AiModelStoreTest {
         windows: Boolean = false,
         hardware: () -> HardwareReport = { desktopPc },
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    ) = AiModelStore(root, preferences, ioDispatcher, bundled, log, autoDownload, downloader, extractor, windows, hardware)
+        arch: String = "amd64",
+    ) = AiModelStore(root, preferences, ioDispatcher, bundled, log, autoDownload, downloader, extractor, windows, hardware, arch)
 
     /** [Dispatchers.IO], except that while [holding] it keeps what is dispatched, and [release] runs that newest first. */
     private class ReversingDispatcher : CoroutineDispatcher() {
@@ -99,12 +100,21 @@ class AiModelStoreTest {
         graphics = listOf(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376L * 1024 * 1024)),
     )
 
-    /** Every archive unpacked: what llama.cpp's Linux archive holds that matters, its server one folder down. */
+    /**
+     * Every archive unpacked: what llama.cpp's Linux archive holds that matters, its server one
+     * folder down, or for a WebGPU wheel the plugin's library where the wheel keeps it.
+     */
     private val unpacked: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val unpacking = ArchiveExtractor { archive, into ->
         unpacked += archive.name
-        File(into, "llama-b12823").mkdirs()
-        File(into, "llama-b12823/llama-server").writeText("#!/bin/sh\n")
+        if (archive.name.endsWith(".whl")) {
+            File(into, "onnxruntime_ep_webgpu").mkdirs()
+            File(into, "onnxruntime_ep_webgpu/" + if ("win_" in archive.name) "onnxruntime_providers_webgpu.dll"
+                else "libonnxruntime_providers_webgpu.so").writeText("library")
+        } else {
+            File(into, "llama-b12823").mkdirs()
+            File(into, "llama-b12823/llama-server").writeText("#!/bin/sh\n")
+        }
     }
 
     private suspend fun settle(store: AiModelStore): AiModelsState {
@@ -793,6 +803,134 @@ class AiModelStoreTest {
         (listOf(true, false).flatMap { AiModelCatalog.pictureReaderArtifacts(it) }).forEach { artifact ->
             assertTrue(Regex("^[0-9a-f]{64}$").matches(artifact.sha256))
         }
+    }
+
+    /** The WebGPU runtime is asked for, never fetched as a launch's default is. */
+    @Test
+    fun theGpuRuntimeIsNeverFetchedUnasked() = runBlocking<Unit> {
+        store(downloader = writing, autoDownload = true).use { store ->
+            assertEquals(AiModelInstallState.NotInstalled, settle(store).gpuRuntime)
+            installed(store, FormulaEngine.UniMerNetSmall)
+            assertNull(store.installedGpuRuntime())
+        }
+        assertFalse("fetched $attempted", attempted.any { it.endsWith(".whl") })
+    }
+
+    @Test
+    fun theGpuRuntimeInstallsWithItsLibraryUnpackedAndIsFoundAgain() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        val lines = Collections.synchronizedList(mutableListOf<String>())
+        store(root, downloader = writing, log = DebugLog(true) { lines += it }).use { store ->
+            settle(store)
+            assertEquals(AiModelCatalog.GPU_RUNTIME_LINUX.bytes, store.gpuRuntimeBytes)
+            store.downloadGpuRuntime()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.gpuRuntime == AiModelInstallState.Installed } }
+
+            val slot = File(root, AiModelStore.GPU_RUNTIME_SLOT)
+            assertEquals(File(slot, "runtime/onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so"),
+                store.installedGpuRuntime()?.library)
+            assertEquals(AiModelCatalog.GPU_RUNTIME_LINUX.bytes, File(slot, AiModelCatalog.GPU_RUNTIME_LINUX.fileName).length())
+            // Another package: installing the runtime touched no model.
+            assertEquals(AiModelInstallState.NotInstalled, store.state.value.pictureLayout)
+            assertFalse(store.state.value.formulaReady)
+        }
+        assertEquals(listOf(AiModelCatalog.GPU_RUNTIME_LINUX.fileName), attempted.toList())
+        assertEquals(listOf(AiModelCatalog.GPU_RUNTIME_LINUX.fileName), unpacked.toList())
+        assertTrue(lines.toString(), lines.any { "gpu=notinstalled" in it })
+        assertTrue(lines.toString(), lines.any { "WebGPU installed" in it })
+
+        store(root, log = DebugLog(true) { lines += it }).use { store ->
+            assertEquals(AiModelInstallState.Installed, settle(store).gpuRuntime)
+            assertTrue(store.installedGpuRuntime()!!.library.isFile)
+        }
+        assertTrue(lines.toString(), lines.any { "gpu=installed" in it })
+    }
+
+    @Test
+    fun windowsAndArmTakeTheirOwnWheel() = runBlocking<Unit> {
+        val windowsRoot = File(temporary.root, "windows")
+        store(windowsRoot, downloader = writing, windows = true).use { store ->
+            settle(store)
+            assertEquals(AiModelCatalog.GPU_RUNTIME_WINDOWS.bytes, store.gpuRuntimeBytes)
+            store.downloadGpuRuntime()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.gpuRuntime == AiModelInstallState.Installed } }
+            assertEquals(File(windowsRoot, "${AiModelStore.GPU_RUNTIME_SLOT}/runtime/onnxruntime_ep_webgpu/onnxruntime_providers_webgpu.dll"),
+                store.installedGpuRuntime()?.library)
+        }
+        store(File(temporary.root, "arm"), downloader = writing, arch = "aarch64").use { store ->
+            settle(store)
+            assertEquals(AiModelCatalog.GPU_RUNTIME_LINUX_ARM64.bytes, store.gpuRuntimeBytes)
+            store.downloadGpuRuntime()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.gpuRuntime == AiModelInstallState.Installed } }
+        }
+        assertEquals(listOf(AiModelCatalog.GPU_RUNTIME_WINDOWS.fileName, AiModelCatalog.GPU_RUNTIME_LINUX_ARM64.fileName), attempted.toList())
+    }
+
+    /** No wheel is built for this processor: nothing to offer, fetch or find. */
+    @Test
+    fun aPlatformWithoutAWheelOffersNoGpuRuntime() = runBlocking<Unit> {
+        val lines = Collections.synchronizedList(mutableListOf<String>())
+        store(downloader = writing, arch = "riscv64", log = DebugLog(true) { lines += it }).use { store ->
+            assertEquals(AiModelInstallState.NotInstalled, settle(store).gpuRuntime)
+            assertEquals(0L, store.gpuRuntimeBytes)
+            store.downloadGpuRuntime()
+            store.deleteGpuRuntime()
+            delay(SETTLE_GRACE_MS)
+            assertEquals(AiModelInstallState.NotInstalled, store.state.value.gpuRuntime)
+            assertNull(store.installedGpuRuntime())
+        }
+        assertEquals(emptyList<String>(), attempted.toList())
+        assertTrue(lines.toString(), lines.any { "gpu=none for this platform" in it })
+    }
+
+    @Test
+    fun aWheelThatUnpacksNoLibraryFailsTheInstallAndLeavesNothing() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        store(root, downloader = writing, extractor = ArchiveExtractor { _, into -> into.mkdirs() }).use { store ->
+            settle(store)
+            store.downloadGpuRuntime()
+            val failed = withTimeout(SETTLE_TIMEOUT_MS) {
+                store.state.first { it.gpuRuntime is AiModelInstallState.Failed }
+            }.gpuRuntime as AiModelInstallState.Failed
+
+            assertEquals("WebGPU is incomplete", failed.message)
+            assertNull(store.installedGpuRuntime())
+            eventually { root.listFiles().orEmpty().none { it.name.endsWith(".part") } }
+            assertFalse(File(root, AiModelStore.GPU_RUNTIME_SLOT).exists())
+        }
+    }
+
+    @Test
+    fun aGpuRuntimeWhoseLibraryIsGoneIsNotInstalled() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        store(root, downloader = writing).use { store ->
+            settle(store)
+            store.downloadGpuRuntime()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.gpuRuntime == AiModelInstallState.Installed } }
+        }
+        File(root, "${AiModelStore.GPU_RUNTIME_SLOT}/runtime/onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so").delete()
+
+        store(root).use { store ->
+            assertEquals(AiModelInstallState.NotInstalled, settle(store).gpuRuntime)
+            assertNull(store.installedGpuRuntime())
+        }
+    }
+
+    @Test
+    fun deletingTheGpuRuntimeRemovesItsFiles() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        store(root, downloader = writing).use { store ->
+            settle(store)
+            store.downloadGpuRuntime()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.gpuRuntime == AiModelInstallState.Installed } }
+
+            store.deleteGpuRuntime()
+
+            assertEquals(AiModelInstallState.NotInstalled, store.state.value.gpuRuntime)
+            assertNull(store.installedGpuRuntime())
+            eventually { !File(root, AiModelStore.GPU_RUNTIME_SLOT).exists() }
+        }
+        store(root).use { store -> assertEquals(AiModelInstallState.NotInstalled, settle(store).gpuRuntime) }
     }
 
     /** Nothing reads the hardware at launch: only "Give me the best" does, each time it is pressed. */

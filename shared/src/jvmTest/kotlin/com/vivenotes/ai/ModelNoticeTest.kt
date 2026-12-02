@@ -17,7 +17,10 @@ class ModelNoticeTest {
         val pinned = AiModelCatalog.BUNDLED_TEXT.map { it.fileName to it.sha256 } +
             FormulaEngine.entries.flatMap { AiModelCatalog.formulaArtifacts(it) }.map { it.fileName to it.sha256 } +
             AiModelCatalog.pictureLayoutArtifacts.map { it.fileName to it.sha256 } +
-            listOf(true, false).flatMap { windows -> AiModelCatalog.pictureReaderArtifacts(windows) }.map { it.fileName to it.sha256 }
+            listOf(true, false).flatMap { windows -> AiModelCatalog.pictureReaderArtifacts(windows) }.map { it.fileName to it.sha256 } +
+            listOf(true, false).flatMap { windows ->
+                listOf("amd64", "aarch64").flatMap { arch -> AiModelCatalog.gpuRuntimeArtifacts(windows, arch) }
+            }.map { it.fileName to it.sha256 }
         pinned.distinct().forEach { (name, sha256) ->
             assertTrue("$name ($sha256) is not credited in ai/NOTICE.md", sha256 in notice)
         }

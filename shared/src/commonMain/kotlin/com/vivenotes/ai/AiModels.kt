@@ -43,6 +43,12 @@ data class AiModelsState(
      * fetched unasked; without it the layout model and the bundled OCR read as before.
      */
     val pictureReader: AiModelInstallState = AiModelInstallState.Verifying,
+    /**
+     * ONNX Runtime's WebGPU execution provider, the runtime that lets the ONNX models run on the
+     * graphics card. A download of its own, never fetched unasked; without it every ONNX model runs
+     * on the processor.
+     */
+    val gpuRuntime: AiModelInstallState = AiModelInstallState.Verifying,
 ) {
     fun formula(engine: FormulaEngine): AiModelInstallState = when (engine) {
         FormulaEngine.UniMerNetSmall -> uniMerNetSmall
@@ -123,6 +129,18 @@ interface AiModels {
 
     /** Removes the installed PaddleOCR-VL and its runtime from this device. */
     fun deletePictureReader() {}
+
+    /**
+     * The graphics card runtime's download on this platform; zero where no build of it exists for
+     * the platform, and Settings → Models shows no row for it.
+     */
+    val gpuRuntimeBytes: Long get() = 0L
+
+    /** Downloads the graphics card runtime. Repeated requests share the download under way. */
+    fun downloadGpuRuntime() {}
+
+    /** Removes the installed graphics card runtime from this device. */
+    fun deleteGpuRuntime() {}
 }
 
 /** One pinned file of a downloadable model package; an [archive] is unpacked where it is installed. */
@@ -372,6 +390,62 @@ object AiModelCatalog {
 
     /** PaddleOCR-VL's download on this platform, for its row in the Models pane. */
     fun pictureReaderBytes(windows: Boolean): Long = pictureReaderArtifacts(windows).sumOf(ModelArtifact::bytes)
+
+    /**
+     * ONNX Runtime's WebGPU execution provider, `onnxruntime-ep-webgpu` 0.6.0 (MIT), Microsoft's own
+     * build as PyPI publishes it: a plugin the app's CPU runtime loads, so the ONNX models can run on
+     * any graphics card with Vulkan (Linux) or Direct3D 12 (Windows). It needs ONNX Runtime 1.24.4
+     * or later. Each wheel is a zip, unpacked into the package; PyPI's file URLs name the file's
+     * own digest, so the bytes under one cannot change. Measured against the CPU in
+     * `benchmarks/onnx-gpu/`.
+     */
+    private const val GPU_RUNTIME_BASE = "https://files.pythonhosted.org/packages/"
+
+    /** The name the plugin's execution provider registers under, and its devices carry. */
+    const val GPU_RUNTIME_PROVIDER = "WebGpuExecutionProvider"
+
+    val GPU_RUNTIME_LINUX = ModelArtifact(
+        fileName = "onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_x86_64.whl",
+        bytes = 7_244_584L,
+        sha256 = "791d991f2779ae23cdd273d4689413e798080cfa4b736012ec53da8cd14a7c79",
+        url = GPU_RUNTIME_BASE + "98/57/656e7b4071d754674fc9f749bcd9dc0229efc685b084ca71932a34d7cad4/" +
+            "onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_x86_64.whl",
+        archive = true,
+    )
+
+    /** For the Flathub build on 64-bit ARM. */
+    val GPU_RUNTIME_LINUX_ARM64 = ModelArtifact(
+        fileName = "onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_aarch64.whl",
+        bytes = 6_404_194L,
+        sha256 = "974d8d2cdc280bdb962ef19a306e5bd98ed17bfdfd40c8f540010fb48283740a",
+        url = GPU_RUNTIME_BASE + "0b/03/9386f307447c5805774f8a870bd1eb0e853db0848a3213d419e17f6f113c/" +
+            "onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_aarch64.whl",
+        archive = true,
+    )
+
+    /**
+     * Beside the plugin it carries the DirectX Shader Compiler and a preview of the Direct3D 12
+     * Agility SDK, which the plugin turns to only when Windows' Developer Mode is on.
+     */
+    val GPU_RUNTIME_WINDOWS = ModelArtifact(
+        fileName = "onnxruntime_ep_webgpu-0.6.0-py3-none-win_amd64.whl",
+        bytes = 18_122_790L,
+        sha256 = "00853e242f74f4b9072e1620bce9222547c2f988265eb674b5749680c8d62fb9",
+        url = GPU_RUNTIME_BASE + "0e/12/25312b2220bdf969a6cdc937e0faad9d6456cadbd602e88bced36f1011af/" +
+            "onnxruntime_ep_webgpu-0.6.0-py3-none-win_amd64.whl",
+        archive = true,
+    )
+
+    /**
+     * The graphics card runtime's package for a platform, [arch] as the JVM's `os.arch` names it:
+     * the one wheel built for it, or none. Windows on ARM runs the app's x64 build, which reports
+     * `amd64` and takes the x64 wheel; no native ARM64 build of the app exists to need another.
+     */
+    fun gpuRuntimeArtifacts(windows: Boolean, arch: String): List<ModelArtifact> = when (arch.lowercase()) {
+        "amd64", "x86_64" -> listOf(if (windows) GPU_RUNTIME_WINDOWS else GPU_RUNTIME_LINUX)
+        "aarch64", "arm64" -> if (windows) emptyList() else listOf(GPU_RUNTIME_LINUX_ARM64)
+        else -> emptyList()
+    }
 
     /** The picture layout model's download, for its row in the Models pane. */
     val pictureLayoutBytes: Long get() = pictureLayoutArtifacts.sumOf(ModelArtifact::bytes)

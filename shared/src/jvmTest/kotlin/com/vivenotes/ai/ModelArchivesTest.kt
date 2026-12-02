@@ -123,6 +123,36 @@ class ModelArchivesTest {
         assertTrue(runCatching { ModelArchives.extract(hostile, File(temporary.root, "other")) }.exceptionOrNull() is IOException)
     }
 
+    /** The WebGPU runtime's wheel, laid out as `onnxruntime-ep-webgpu` 0.6.0's is: folder entries, the library, its licenses. */
+    @Test
+    fun `a wheel unpacks as the zip it is`() {
+        val wheel = temporary.newFile("onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_x86_64.whl")
+        ZipOutputStream(wheel.outputStream()).use { out ->
+            out.putNextEntry(ZipEntry("onnxruntime_ep_webgpu/"))
+            out.putNextEntry(ZipEntry("onnxruntime_ep_webgpu/__init__.py"))
+            out.write("# loader\n".toByteArray())
+            out.putNextEntry(ZipEntry("onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so"))
+            out.write("\u007fELF".toByteArray())
+            out.putNextEntry(ZipEntry("onnxruntime_ep_webgpu-0.6.0.dist-info/"))
+            out.putNextEntry(ZipEntry("onnxruntime_ep_webgpu-0.6.0.dist-info/licenses/LICENSE"))
+            out.write("MIT License".toByteArray())
+        }
+        val into = File(temporary.root, "runtime")
+
+        ModelArchives.extract(wheel, into)
+
+        assertEquals("\u007fELF", File(into, "onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so").readText())
+        assertEquals("MIT License", File(into, "onnxruntime_ep_webgpu-0.6.0.dist-info/licenses/LICENSE").readText())
+
+        val hostile = temporary.newFile("hostile-0.1-py3-none-any.whl")
+        ZipOutputStream(hostile.outputStream()).use { out ->
+            out.putNextEntry(ZipEntry("../escaped.so"))
+            out.write("x".toByteArray())
+        }
+        assertTrue(runCatching { ModelArchives.extract(hostile, File(temporary.root, "other")) }.exceptionOrNull() is IOException)
+        assertFalse(File(temporary.root, "escaped.so").exists())
+    }
+
     @Test
     fun `a file that is no archive is refused`() {
         assertTrue(runCatching { ModelArchives.extract(temporary.newFile("model.gguf"), temporary.root) }.exceptionOrNull() is IOException)

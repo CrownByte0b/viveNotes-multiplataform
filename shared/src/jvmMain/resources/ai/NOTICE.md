@@ -142,8 +142,31 @@ are not shipped in the app.
 ## ONNX Runtime
 
 - Project: <https://github.com/microsoft/onnxruntime>
-- Desktop package: `com.microsoft.onnxruntime:onnxruntime:1.27.0`
+- Desktop package: `com.microsoft.onnxruntime:onnxruntime:1.32.0`
 - License: MIT
+
+## ONNX Runtime WebGPU execution provider
+
+- The runtime that lets the ONNX models run on the graphics card, downloaded only when the user
+  asks for it and loaded by ONNX Runtime as a plugin
+- Package: `onnxruntime-ep-webgpu` 0.6.0, Microsoft's build as published on PyPI:
+  <https://pypi.org/project/onnxruntime-ep-webgpu/0.6.0/>
+- Linux x86-64 download `onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_x86_64.whl`,
+  7,244,584 bytes, SHA-256:
+  `791d991f2779ae23cdd273d4689413e798080cfa4b736012ec53da8cd14a7c79`
+- Linux ARM64 download `onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_aarch64.whl`,
+  6,404,194 bytes, SHA-256:
+  `974d8d2cdc280bdb962ef19a306e5bd98ed17bfdfd40c8f540010fb48283740a`
+- Windows x64 download `onnxruntime_ep_webgpu-0.6.0-py3-none-win_amd64.whl`, 18,122,790 bytes,
+  SHA-256: `00853e242f74f4b9072e1620bce9222547c2f988265eb674b5749680c8d62fb9`
+- License: MIT License, Copyright (c) Microsoft Corporation. The package carries the full text in
+  `onnxruntime_ep_webgpu-0.6.0.dist-info/licenses/LICENSE`, and ONNX Runtime's third-party notices,
+  Dawn's among them, in `ThirdPartyNotices.txt` beside it.
+- The Windows package also carries Microsoft's build of the DirectX Shader Compiler,
+  `dxcompiler.dll` 1.8.2502.8 (<https://github.com/microsoft/DirectXShaderCompiler>, University of
+  Illinois/NCSA Open Source License), and the Direct3D 12 Agility SDK 1.721.3 preview runtime in
+  `D3D12/` (<https://aka.ms/directx12agility>), under Microsoft's preview license terms for DirectX,
+  which are time-limited. The plugin turns to the Agility SDK only when Windows' Developer Mode is on.
 
 ## Math engine
 
