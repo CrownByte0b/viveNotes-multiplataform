@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +53,7 @@ import com.vivenotes.workspace.NavigationActions
 import com.vivenotes.workspace.NavigationItem
 import com.vivenotes.workspace.PageSummary
 import com.vivenotes.workspace.SectionSummary
+import kotlinx.coroutines.flow.first
 
 /** Android's `PAGE_LIST_WIDTH`. */
 private val PagePaneWidth = 260.dp
@@ -126,6 +128,16 @@ internal fun PageListPane(
         // Either the order was stored and the two agree, or the section changed under it — a page
         // added or deleted, another section opened — and the section is the one to believe.
         if (sort != PageSort.Manual || live == pending || live.toSet() != pending.toSet()) dragOrder = null
+    }
+
+    // A page opened from outside the list — the one the last run settled on, say, far down a long
+    // section — is scrolled to. A row clicked is already in view, so the list stays where it is.
+    val selectedIndex = shown.indexOfFirst { it.id == selectedPageId }
+    LaunchedEffect(selectedPageId, selectedIndex >= 0) {
+        if (selectedIndex < 0) return@LaunchedEffect
+        // The list as laid out with that page in it, not a frame from before its rows arrived.
+        val layout = snapshotFlow { listState.layoutInfo }.first { it.totalItemsCount > selectedIndex }
+        if (layout.visibleItemsInfo.none { it.index == selectedIndex }) listState.scrollToItem(selectedIndex)
     }
 
     Surface(

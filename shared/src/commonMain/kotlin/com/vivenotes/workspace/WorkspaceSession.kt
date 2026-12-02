@@ -74,6 +74,14 @@ class WorkspaceSession(
     private val remoteInk: StateFlow<Map<String, Long>>? = null,
     /** Moving closed notebooks to the cloud and back; null when there is no account feature. */
     private val notebookCloud: NotebookCloud? = null,
+    /** The page the last run settled on, opened in place of the first one; null opens the first. */
+    lastPage: LastPage? = null,
+    /**
+     * Told each time a page becomes the one to reopen next launch: once it has been open for
+     * [lastPageDelayMillis] or edited. Passing through pages reports nothing.
+     */
+    private val onLastPage: (LastPage) -> Unit = {},
+    private val lastPageDelayMillis: Long = LAST_PAGE_DELAY_MILLIS,
 ) : NavigationActions {
     private val current = MutableStateFlow<WorkspaceState?>(null)
 
@@ -104,6 +112,15 @@ class WorkspaceSession(
 
     /** Imports finished so far. A page edit queued before one must not be written after it. */
     private var restores = 0
+
+    /** The page last reported through [onLastPage], or the one this run was given at launch. */
+    private var settledPage: LastPage? = lastPage
+
+    /** The launch's remembered page, opened in place of the first once its section lists it. */
+    private var reopening: String? = null
+
+    /** Runs out [lastPageDelayMillis] after a page opens; null once that page has been reported. */
+    private var lastPageTimer: Job? = null
 
     /**
      * Bodies sync replaced underneath an open page, per page. A save queued before the replacement
@@ -846,7 +863,48 @@ class WorkspaceSession(
         }
     }
 
+    /**
+     * Reports the open page through [onLastPage] once it has stayed open [lastPageDelayMillis] or
+     * been edited, whichever comes first. A page clicked past before then writes nothing.
+     *
+     * Only changes made through [update] count as edits: a body or ink read from storage is set
+     * directly, so opening a page is not mistaken for working on it.
+     */
+    private fun trackLastPage(before: WorkspaceState, after: WorkspaceState) {
+        val pageId = after.selectedPageId
+        if (pageId != before.selectedPageId) {
+            lastPageTimer?.cancel()
+            lastPageTimer = null
+            if (pageId.isEmpty()) return
+            val page = LastPage(after.selectedSectionId, pageId)
+            if (page == settledPage) return
+            lastPageTimer = scope.launch {
+                delay(lastPageDelayMillis)
+                lastPageTimer = null
+                settle(page)
+            }
+            return
+        }
+        if (lastPageTimer == null || pageId.isEmpty()) return
+        val open = after.selectedPage ?: return
+        val previous = before.selectedPage ?: return
+        val edited = open.document !== previous.document || open.title != previous.title ||
+            (after.pendingInkEdits != before.pendingInkEdits && after.pendingInkEdits.any { it.pageId == pageId })
+        if (!edited) return
+        lastPageTimer?.cancel()
+        lastPageTimer = null
+        settle(LastPage(after.selectedSectionId, pageId))
+    }
+
+    private fun settle(page: LastPage) {
+        if (page == settledPage) return
+        settledPage = page
+        log.event("session") { "last page remembered" }
+        onLastPage(page)
+    }
+
     private fun react(before: WorkspaceState, after: WorkspaceState) {
+        trackLastPage(before, after)
         if (after.pendingInkEdits != before.pendingInkEdits || after.selectedPageId != before.selectedPageId) saveInk()
         if (deferredInkAbsorption && after.selectedInk == null &&
             after.pendingInkEdits.none { it.pageId == after.selectedPageId }) {
@@ -1065,10 +1123,18 @@ class WorkspaceSession(
         }
         if (current.value == null) {
             log.event("session") { "workspace ready: ${notebooks.size} notebooks" }
-            // Where Android lands on a first launch: the first notebook's first section, whose first
-            // page opens once its pages arrive.
-            val notebook = notebooks.firstOrNull()
-            val section = notebook?.sections?.firstOrNull()
+            // The section of the page the last run settled on, whose page opens once its pages
+            // arrive. Without one — never set, or its section since deleted or closed — where
+            // Android lands: the first notebook's first section and, in turn, its first page.
+            val remembered = settledPage?.let { last ->
+                notebooks.firstNotNullOfOrNull { notebook ->
+                    notebook.sections.firstOrNull { it.id == last.sectionId }?.let { notebook to it }
+                }
+            }
+            if (remembered != null) log.event("session") { "reopening the last page's section" }
+            reopening = settledPage?.pageId?.takeIf { remembered != null }
+            val notebook = remembered?.first ?: notebooks.firstOrNull()
+            val section = remembered?.second ?: notebook?.sections?.firstOrNull()
             current.value = WorkspaceState(notebooks, notebook?.id.orEmpty(), section?.id.orEmpty(), "",
                 editorDefaults = editorDefaults, shapeSettings = shapeSettings, inkSettings = inkSettings.normalized(), eraserMode = inkSettings.eraser.mode)
             openSection.value = section?.id
@@ -1127,8 +1193,11 @@ class WorkspaceSession(
         }
         if (!openPendingPage()) return
         val state = current.value ?: return
+        // Only the launch's first list can hold the remembered page; one deleted since opens the first.
+        val remembered = reopening
+        reopening = null
         if (state.selectedSectionId == sectionId && state.selectedPage == null) {
-            rows.firstOrNull()?.let { first -> update { it.selectPage(first.id) } }
+            (rows.firstOrNull { it.id == remembered } ?: rows.firstOrNull())?.let { page -> update { it.selectPage(page.id) } }
         }
     }
 
@@ -1184,6 +1253,12 @@ class WorkspaceSession(
     companion object {
         /** Android's `NotesViewModel.AUTOSAVE_DELAY_MS`: a burst of typing is one write. */
         const val AUTOSAVE_DELAY_MILLIS = 400L
+
+        /**
+         * How long a page stays open before it is the one to reopen next launch, unless edited
+         * sooner: long enough that clicking through pages to find one does not count.
+         */
+        const val LAST_PAGE_DELAY_MILLIS = 5_000L
 
         /** How many of a page's own written bodies are recognised when storage reports them back. */
         private const val OWN_BODIES_KEPT = 8

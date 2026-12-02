@@ -3,6 +3,9 @@ package com.vivenotes.ui.navigation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ComposeUiTest
@@ -164,6 +167,38 @@ class PageListPaneTest {
         onNodeWithTag(WorkspaceTestTags.page("u")).performClick()
         assertEquals("u", opened)
     }
+
+    /**
+     * The page a launch reopens can sit far down a long section: the list scrolls to it. A row
+     * clicked is already in view, so clicking one leaves the list where it is.
+     */
+    @Test
+    fun aPageOpenedBelowTheVisibleRowsIsScrolledIntoViewButAClickedOneIsNot() =
+        runDesktopComposeUiTest(width = 400, height = 700) {
+            val long = section.copy(pages = (0 until 60).map { page("p$it", "Page $it", updatedAt = it.toLong()) })
+            var selected by mutableStateOf("p0")
+            setContent {
+                ViveNotesTheme(darkTheme = true) {
+                    Box(Modifier.width(260.dp).height(600.dp)) {
+                        PageListPane(long, selectedPageId = selected, requests = NavigationRequests(),
+                            navigation = navigation, onSelectPage = { selected = it })
+                    }
+                }
+            }
+            onNodeWithTag(WorkspaceTestTags.page("p0")).assertIsDisplayed()
+            onNodeWithTag(WorkspaceTestTags.page("p50")).assertDoesNotExist()
+
+            selected = "p50"
+            waitForIdle()
+            onNodeWithTag(WorkspaceTestTags.page("p50")).assertIsDisplayed()
+
+            val before = rowTop("p50")
+            val neighbour = onNodeWithTag(WorkspaceTestTags.page("p51")).apply { assertIsDisplayed() }
+            neighbour.performClick()
+            waitForIdle()
+            assertEquals("p51", selected)
+            assertEquals(before, rowTop("p50"), "clicking a row in view scrolled the list")
+        }
 
     private fun ComposeUiTest.dragPage(pageId: String, rows: Float) {
         val pitch = rowTop("b") - rowTop("a")

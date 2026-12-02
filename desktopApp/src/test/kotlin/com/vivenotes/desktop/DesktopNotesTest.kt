@@ -314,6 +314,35 @@ class DesktopNotesTest {
         ui.cancel()
     }
 
+    /** The page stayed on is written once and is where the next launch opens, not the first page. */
+    @Test
+    fun theNextLaunchOpensOnThePageStayedOn() = runBlocking<Unit> {
+        val file = File(directory, "config/last-page.properties")
+        val ui = CoroutineScope(coroutineContext + SupervisorJob())
+        val notes = DesktopNotes(NotesLibrary.open(directory), ui, lastPageStore = LastPageFile(file),
+            lastPageDelay = 300.milliseconds)
+        notes.start()
+        val first = openPage(notes).selectedPageId
+        notes.session.addPage()
+        val added = withTimeout(10_000) {
+            notes.session.state.first { it?.selectedPageId != first && it?.selectedPage?.content == PageContent.Loaded }!!
+        }
+        assertTrue(added.selectedSection!!.pages.first().id == first, "the new page is not the section's first")
+        withTimeout(10_000) {
+            while (LastPageFile(file).load()?.pageId != added.selectedPageId) delay(50)
+        }
+        assertEquals(added.selectedSectionId, LastPageFile(file).load()!!.sectionId)
+        close(notes)
+        ui.cancel()
+
+        val again = CoroutineScope(coroutineContext + SupervisorJob())
+        val reopened = DesktopNotes(NotesLibrary.open(directory), again, lastPageStore = LastPageFile(file))
+        reopened.start()
+        assertEquals(added.selectedPageId, openPage(reopened).selectedPageId)
+        close(reopened)
+        again.cancel()
+    }
+
     @Test
     fun closingWritesViewSettingsStillWaitingToBeSaved() = runBlocking<Unit> {
         val ui = CoroutineScope(coroutineContext + SupervisorJob())

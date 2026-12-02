@@ -72,6 +72,9 @@ internal class DesktopNotes(
     private val inkStore: InkSettingsFile? = null,
     /** Scratch space for this profile: where Import ▸ File stages the document it reads. */
     private val cacheDirectory: File = File(System.getProperty("java.io.tmpdir"), "vivenotes-cache"),
+    /** The page to open on at launch, and where the one settled on is written for the next. */
+    private val lastPageStore: LastPageFile? = null,
+    lastPageDelay: Duration = WorkspaceSession.LAST_PAGE_DELAY_MILLIS.milliseconds,
 ) {
     /** The process's one recognition engine, for Draw's math and Convert to text alike. */
     private val recognitionDelegate = lazy { aiModels?.let { com.vivenotes.ai.OnnxInkRecognitionEngine(it, log = log) } }
@@ -120,7 +123,20 @@ internal class DesktopNotes(
         updatedLabel = { formatUpdated(it) }, editorDefaults = editorDefaults,
         shapeSettings = shapeSettings, inkSettings = inkSettings, log = log, inkSource = inkSource,
         maySeedStarter = sync?.accounts?.let { accounts -> { accounts.maySeedStarter() } },
-        remoteInk = sync?.accounts?.remoteInk, notebookCloud = sync?.notebookCloud)
+        remoteInk = sync?.accounts?.remoteInk, notebookCloud = sync?.notebookCloud,
+        lastPage = lastPageStore?.load(), onLastPage = ::rememberLastPage,
+        lastPageDelayMillis = lastPageDelay.inWholeMilliseconds)
+
+    /** Once per page settled on, never per click; a failed write leaves the earlier page for next launch. */
+    private fun rememberLastPage(page: com.vivenotes.workspace.LastPage) {
+        val store = lastPageStore ?: return
+        try {
+            store.save(page)
+        } catch (error: Exception) {
+            log.failure("settings", "save last page", error)
+        }
+    }
+
     init {
         // What undo, redo and the clipboard can still put back on a page; the picture sweep asks.
         library.attachments.hold(session) { session.heldPictures() }
@@ -322,6 +338,7 @@ internal class DesktopNotes(
                 inkStore = InkSettingsFile(File(directories.config, "ink.properties")),
                 keyStore = KeyBindingsFile(File(directories.config, "keyboard.properties")),
                 inputStore = InputSettingsFile(File(directories.config, "input.properties")),
+                lastPageStore = LastPageFile(File(directories.config, "last-page.properties")),
                 thumbnails = DesktopVideoThumbnails(File(directories.data, "video_thumbnails")), log = log,
                 sync = DesktopSync(library, profile, DesktopSyncIdentity.current(profile, DesktopBuildInfo.version), log),
                 aiModels = AiModelStore(File(directories.data, AiModelStore.DIRECTORY),
