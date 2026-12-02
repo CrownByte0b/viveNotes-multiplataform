@@ -1,0 +1,380 @@
+package com.vivenotes.ai
+
+import com.vivenotes.diagnostics.DebugLog
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.security.MessageDigest
+import kotlin.test.assertNotNull
+
+/**
+ * The graphics card's rules, with the self-test, the drivers and ONNX Runtime replaced by fakes:
+ * nothing before a session asks, the self-test in the background and the processor meanwhile, a
+ * verdict kept for this computer as it is, registration only for a card that won, and a card
+ * that fails turned off for the run.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class GpuAcceleratorTest {
+    @get:Rule
+    val temporary = TemporaryFolder()
+
+    private val rtx = GpuCandidate(0x10de, 0x2702, discrete = true, pciSlot = "0000:01:00.0")
+    private val radeon = GpuCandidate(0x1002, 0x164e, discrete = false, pciSlot = "0000:10:00.0")
+    private val names = mapOf(rtx to "NVIDIA GeForce RTX 4080 SUPER", radeon to "AMD Raphael")
+
+    /** This machine's numbers from `benchmarks/onnx-gpu/`: the RTX eight times faster, the Radeon three times slower. */
+    private fun measured(adapter: Int, processor: Double, graphics: Double, difference: Double = 2.1e-5) =
+        GpuSelfTestReport(adapter, listOf(rtx, radeon), processor, graphics, firstRunMillis = graphics * 8, difference = difference)
+
+    private val thisMachine = mapOf(0 to measured(0, 44.9, 5.6), 1 to measured(1, 44.9, 129.0))
+
+    /** A self-test that answers from [reports], counting the adapters it was asked for, and waits for [gate] if set. */
+    private class FakeSelfTest(private val reports: Map<Int, GpuSelfTestReport>) : GpuSelfTestRunner {
+        val adapters = mutableListOf<Int>()
+        var gate: CompletableDeferred<Unit>? = null
+        override suspend fun test(library: File, adapter: Int): GpuSelfTestReport {
+            adapters += adapter
+            gate?.await()
+            return reports[adapter] ?: GpuSelfTestReport(adapter, error = "no such adapter")
+        }
+    }
+
+    /** Preferences that count their reads and can refuse to save. */
+    private class Preferences(verdict: GpuVerdict? = null, val refuseSaves: Boolean = false) : AiModelPreferences {
+        private val inner = InMemoryAiModelPreferences(gpuVerdict = verdict)
+        var reads = 0
+        override fun load() = inner.load()
+        override fun save(choices: AiModelChoices) = inner.save(choices)
+        override fun loadGpuVerdict(): GpuVerdict? = inner.loadGpuVerdict().also { reads++ }
+        override fun saveGpuVerdict(verdict: GpuVerdict?) {
+            if (refuseSaves) throw java.io.IOException("read-only")
+            inner.saveGpuVerdict(verdict)
+        }
+    }
+
+    private inner class Harness(
+        scope: TestScope,
+        val installs: MutableStateFlow<AiModelInstallState> = MutableStateFlow(AiModelInstallState.Installed),
+        var library: File? = temporary.newFile(),
+        val preferences: Preferences = Preferences(),
+        val selfTest: FakeSelfTest = FakeSelfTest(thisMachine),
+        var fingerprint: String = "this computer",
+        val registerFailure: Throwable? = null,
+    ) {
+        val events = mutableListOf<String>()
+        var fingerprints = 0
+        var registrations = 0
+        val accelerator = GpuAccelerator(
+            installs = installs,
+            installedLibrary = { library },
+            preferences = preferences,
+            log = DebugLog(enabled = true) { events += it },
+            fingerprint = { fingerprints++; fingerprint },
+            selfTest = selfTest,
+            nameOf = { names[it] },
+            register = { registrations++; registerFailure?.let { throw it }; GpuProviders { _, _ -> } },
+            dispatcher = StandardTestDispatcher(scope.testScheduler),
+        )
+    }
+
+    private fun key(fingerprint: String) = MessageDigest.getInstance("SHA-256").digest(fingerprint.encodeToByteArray()).hex()
+
+    private fun faster(fingerprint: String = "this computer") =
+        GpuVerdict(key(fingerprint), GpuOutcome.Faster, adapter = 0, device = "NVIDIA GeForce RTX 4080 SUPER",
+            processorMillis = 44.9, graphicsMillis = 5.6)
+
+    @Test
+    fun nothingIsReadRegisteredOrTestedBeforeASessionAsks() = runTest {
+        val harness = Harness(this, preferences = Preferences(faster()))
+        advanceUntilIdle()
+        assertEquals(0, harness.fingerprints)
+        assertEquals(0, harness.preferences.reads)
+        assertEquals(0, harness.registrations)
+        assertTrue(harness.selfTest.adapters.isEmpty())
+        assertEquals(GpuAcceleration.Unknown, harness.accelerator.state.value)
+        assertTrue(harness.events.toString(), harness.events.isEmpty())
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun withoutTheRuntimeTheProcessorRunsEverything() = runTest {
+        val harness = Harness(this, installs = MutableStateFlow(AiModelInstallState.NotInstalled), library = null)
+        assertNull(harness.accelerator.device())
+        advanceUntilIdle()
+        assertEquals(GpuAcceleration.NotInstalled, harness.accelerator.state.value)
+        assertTrue(harness.selfTest.adapters.isEmpty())
+        assertEquals(0, harness.registrations)
+        assertEquals(0, harness.fingerprints)
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun aComputerWithoutAVerdictIsTestedInTheBackgroundWhileTheProcessorRuns() = runTest {
+        val harness = Harness(this)
+        assertNull("the processor runs while the card is tested", harness.accelerator.device())
+        assertNull(harness.accelerator.device())
+        advanceUntilIdle()
+
+        assertEquals("one test, every adapter once", listOf(0, 1), harness.selfTest.adapters)
+        val verdict = faster()
+        assertEquals(verdict, harness.preferences.loadGpuVerdict())
+        assertEquals(GpuAcceleration.Tested(verdict), harness.accelerator.state.value)
+        assertEquals(0, harness.registrations)
+
+        val device = assertNotNull(harness.accelerator.device())
+        assertEquals(0, device.adapter)
+        assertEquals("NVIDIA GeForce RTX 4080 SUPER", device.name)
+        assertNotNull(harness.accelerator.device())
+        assertEquals("registered once", 1, harness.registrations)
+        assertEquals("the drivers are read once a run", 1, harness.fingerprints)
+        assertTrue(harness.events.toString(), "ViveNotes DEBUG [ai] graphics card self-test started: no verdict yet" in harness.events)
+        assertTrue(harness.events.toString(), harness.events.any {
+            it.startsWith("ViveNotes DEBUG [ai] graphics card self-test: adapter 1: processor 44.9 ms, graphics card 129.0 ms")
+        })
+        assertTrue(harness.events.toString(), "ViveNotes DEBUG [ai] graphics card verdict: Faster on NVIDIA GeForce RTX 4080 SUPER " +
+            "(adapter 0): 5.6 ms against the processor's 44.9" in harness.events)
+        assertTrue("ViveNotes DEBUG [ai] WebGPU runtime registered" in harness.events)
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun aVerdictForThisComputerIsUsedWithoutATest() = runTest {
+        val harness = Harness(this, preferences = Preferences(faster()))
+        val device = assertNotNull(harness.accelerator.device())
+        assertEquals(0, device.adapter)
+        advanceUntilIdle()
+        assertTrue(harness.selfTest.adapters.isEmpty())
+        assertEquals(GpuAcceleration.Tested(faster()), harness.accelerator.state.value)
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun aChangedCardOrDriverMeansANewTest() = runTest {
+        val harness = Harness(this, preferences = Preferences(faster("the driver before the update")))
+        assertNull(harness.accelerator.device())
+        advanceUntilIdle()
+        assertEquals(listOf(0, 1), harness.selfTest.adapters)
+        assertTrue(harness.events.toString(),
+            "ViveNotes DEBUG [ai] graphics card self-test started: the graphics devices or their drivers changed" in harness.events)
+        assertEquals(faster(), harness.preferences.loadGpuVerdict())
+        assertNotNull(harness.accelerator.device())
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun aCardSlowerThanTheProcessorIsNeverRegisteredOrTestedAgain() = runTest {
+        val harness = Harness(this, selfTest = FakeSelfTest(mapOf(0 to GpuSelfTestReport(0, listOf(radeon), 44.9, 129.0, 900.0, 1e-5))))
+        assertNull(harness.accelerator.device())
+        advanceUntilIdle()
+        val verdict = GpuVerdict(key("this computer"), GpuOutcome.Slower, adapter = null, device = "AMD Raphael",
+            processorMillis = 44.9, graphicsMillis = 129.0)
+        assertEquals(verdict, harness.preferences.loadGpuVerdict())
+        repeat(3) { assertNull(harness.accelerator.device()) }
+        advanceUntilIdle()
+        assertEquals(listOf(0), harness.selfTest.adapters)
+        assertEquals(0, harness.registrations)
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun aRegistrationThatFailsTurnsTheCardOffForTheRunAndKeepsTheVerdict() = runTest {
+        val harness = Harness(this, preferences = Preferences(faster()),
+            registerFailure = IllegalStateException("the WebGPU runtime lists no graphics device"))
+        assertNull(harness.accelerator.device())
+        assertNull(harness.accelerator.device())
+        assertEquals("tried once", 1, harness.registrations)
+        assertEquals(GpuAcceleration.Off("registration"), harness.accelerator.state.value)
+        assertEquals("the next run tries again", faster(), harness.preferences.loadGpuVerdict())
+        assertTrue(harness.events.toString(), "ViveNotes DEBUG [ai] graphics card registration failed: IllegalStateException: " +
+            "the WebGPU runtime lists no graphics device" in harness.events)
+        assertTrue("ViveNotes DEBUG [ai] graphics card off until the app restarts" in harness.events)
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun aFailureOnTheCardTurnsItOffForTheRunOnce() = runTest {
+        val harness = Harness(this, preferences = Preferences(faster()))
+        assertNotNull(harness.accelerator.device())
+        harness.accelerator.fail("Layout run", IllegalStateException("device lost"))
+        harness.accelerator.fail("Text run", IllegalStateException("device lost"))
+        assertNull(harness.accelerator.device())
+        harness.accelerator.test()
+        advanceUntilIdle()
+        assertTrue("no test while off", harness.selfTest.adapters.isEmpty())
+        assertEquals(GpuAcceleration.Off("Layout run"), harness.accelerator.state.value)
+        assertEquals(faster(), harness.preferences.loadGpuVerdict())
+        assertEquals(1, harness.events.count { "failed" in it })
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun aDownloadTestsTheCardRightAwayAndALaunchDoesNot() = runTest {
+        val launch = Harness(this, installs = MutableStateFlow(AiModelInstallState.Verifying))
+        advanceUntilIdle()
+        launch.installs.value = AiModelInstallState.Installed
+        advanceUntilIdle()
+        assertTrue("a launch's verification is no download", launch.selfTest.adapters.isEmpty())
+        launch.accelerator.close()
+
+        val download = Harness(this, installs = MutableStateFlow(AiModelInstallState.NotInstalled))
+        advanceUntilIdle()
+        assertEquals(GpuAcceleration.NotInstalled, download.accelerator.state.value)
+        for (step in listOf(AiModelInstallState.Downloading(0, 7_244_584), AiModelInstallState.Downloading(7_244_584, 7_244_584),
+            AiModelInstallState.Verifying, AiModelInstallState.Installed)) {
+            download.installs.value = step
+            advanceUntilIdle()
+        }
+        assertEquals(listOf(0, 1), download.selfTest.adapters)
+        assertEquals(GpuAcceleration.Tested(faster()), download.accelerator.state.value)
+        download.accelerator.close()
+    }
+
+    @Test
+    fun deletingTheRuntimeStopsTheCard() = runTest {
+        val harness = Harness(this, preferences = Preferences(faster()))
+        assertNotNull(harness.accelerator.device())
+        harness.library = null
+        harness.installs.value = AiModelInstallState.NotInstalled
+        advanceUntilIdle()
+        assertNull(harness.accelerator.device())
+        assertEquals(GpuAcceleration.NotInstalled, harness.accelerator.state.value)
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun closingStopsARunningTestAndKeepsNoVerdict() = runTest {
+        val harness = Harness(this)
+        val gate = CompletableDeferred<Unit>()
+        harness.selfTest.gate = gate
+        assertNull(harness.accelerator.device())
+        advanceUntilIdle()
+        assertEquals(GpuAcceleration.Testing, harness.accelerator.state.value)
+        harness.accelerator.close()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(0), harness.selfTest.adapters)
+        assertNull(harness.preferences.loadGpuVerdict())
+        assertNull(harness.accelerator.device())
+    }
+
+    /** A self-test that cannot run at all is a verdict too: the processor, and no new attempt on every session. */
+    @Test
+    fun aSelfTestThatCannotRunIsAFailedVerdictAndNotRetried() = runTest {
+        var attempts = 0
+        val harness = Harness(this)
+        val accelerator = GpuAccelerator(harness.installs, { harness.library }, harness.preferences, DebugLog(enabled = true) { harness.events += it },
+            { "this computer" },
+            object : GpuSelfTestRunner {
+                override suspend fun test(library: File, adapter: Int): GpuSelfTestReport {
+                    attempts++
+                    throw java.io.IOException("Cannot run program \"java\"")
+                }
+            },
+            { null },
+            { GpuProviders { _, _ -> } }, StandardTestDispatcher(testScheduler))
+        assertNull(accelerator.device())
+        advanceUntilIdle()
+        assertEquals(GpuVerdict(key("this computer"), GpuOutcome.Failed), harness.preferences.loadGpuVerdict())
+        assertEquals(GpuAcceleration.Tested(GpuVerdict(key("this computer"), GpuOutcome.Failed)), accelerator.state.value)
+        repeat(3) { assertNull(accelerator.device()) }
+        advanceUntilIdle()
+        assertEquals(1, attempts)
+        assertTrue(harness.events.toString(), "ViveNotes DEBUG [ai] graphics card self-test failed: IOException: Cannot run program \"java\"" in harness.events)
+        accelerator.close()
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun aVerdictThatCannotBeSavedStillHoldsForTheRun() = runTest {
+        val harness = Harness(this, preferences = Preferences(refuseSaves = true))
+        assertNull(harness.accelerator.device())
+        advanceUntilIdle()
+        assertNotNull(harness.accelerator.device())
+        assertTrue(harness.events.toString(), harness.events.any { it.startsWith("ViveNotes DEBUG [ai] graphics card verdict save failed: IOException") })
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun theCardHasToBeOneAndAHalfTimesAsFast() {
+        assertEquals(GpuOutcome.Slower, gpuVerdict("k", listOf(measured(0, 14.0, 10.0)), names::get).outcome)
+        val adopted = gpuVerdict("k", listOf(measured(0, 15.0, 10.0)), names::get)
+        assertEquals(GpuVerdict("k", GpuOutcome.Faster, 0, "NVIDIA GeForce RTX 4080 SUPER", 15.0, 10.0), adopted)
+    }
+
+    /** Each adapter is weighed against the processor's time in its own process, so a busy moment counts for both. */
+    @Test
+    fun theAdapterFastestAgainstItsOwnProcessorWinsAmongThoseThatAgree() {
+        val reports = listOf(
+            measured(0, 30.0, 10.0),
+            measured(1, 60.0, 10.0),
+            measured(2, 90.0, 9.0, difference = 0.5),
+        )
+        val verdict = gpuVerdict("k", reports, names::get)
+        assertEquals(GpuOutcome.Faster, verdict.outcome)
+        assertEquals(1, verdict.adapter)
+        assertEquals("AMD Raphael", verdict.device)
+    }
+
+    @Test
+    fun aCardThatComputesSomethingElseOrCannotRunFails() {
+        assertEquals(GpuVerdict("k", GpuOutcome.Failed),
+            gpuVerdict("k", listOf(measured(0, 44.9, 5.6, difference = 0.3)), names::get))
+        assertEquals(GpuVerdict("k", GpuOutcome.Failed),
+            gpuVerdict("k", listOf(GpuSelfTestReport(0, listOf(rtx), error = "OrtException: Failed to get a WebGPU device")), names::get))
+        assertEquals(GpuVerdict("k", GpuOutcome.Failed),
+            gpuVerdict("k", listOf(GpuSelfTestReport(0, error = "OrtException: cannot load the plugin")), names::get))
+        assertEquals(GpuVerdict("k", GpuOutcome.NoGraphicsCard), gpuVerdict("k", listOf(GpuSelfTestReport(0)), names::get))
+        assertEquals("a NaN is no agreement", GpuOutcome.Failed,
+            gpuVerdict("k", listOf(measured(0, 44.9, 5.6, difference = Double.POSITIVE_INFINITY)), names::get).outcome)
+    }
+
+    @Test
+    fun dawnNumbersDiscreteCardsFirstAndSoftwareAndVirtualAdaptersNotAtAll() {
+        val virtio = GpuCandidate(0x1af4, 0x1050, discrete = false, pciSlot = "0000:00:02.0")
+        val warp = GpuCandidate(0x1414, 0x008c, discrete = false)
+        val secondRtx = GpuCandidate(0x10de, 0x2704, discrete = true, pciSlot = "0000:02:00.0")
+        // ONNX Runtime listed the Radeon after the RTX here, by card number; the order Dawn uses is by type.
+        assertEquals(listOf(rtx, secondRtx, radeon), inDawnOrder(listOf(radeon, virtio, secondRtx, warp, rtx)) { it })
+        val windows = listOf(GpuCandidate(0x8086, 0x56a0, discrete = false), GpuCandidate(0x10de, 0x2702, discrete = false))
+        assertEquals("without slots or a discrete mark the listed order stands", windows, inDawnOrder(windows) { it })
+    }
+
+    @Test
+    fun onlyTheSelfTestsOwnLineIsItsReport() {
+        val report = measured(0, 44.9, 5.6)
+        val line = GpuSelfTest.REPORT + kotlinx.serialization.json.Json.encodeToString(report)
+        assertEquals(report, selfTestReport(line))
+        assertNull(selfTestReport("Warning: maxDynamicUniformBuffersPerPipelineLayout artificially reduced from 507904 to 16"))
+        assertNull(selfTestReport(GpuSelfTest.REPORT + "{\"adapter\":"))
+        assertNull(selfTestReport(" " + line))
+        assertTrue(report.agrees)
+        assertEquals(44.9 / 5.6, report.speedup!!, 1e-9)
+        assertFalse(GpuSelfTestReport(0, listOf(rtx), error = "x").measured)
+    }
+
+    @Test
+    fun theDeviceItHandsOutAddsItsAdapterToASession() = runTest {
+        val added = mutableListOf<Int>()
+        val accelerator = GpuAccelerator(MutableStateFlow(AiModelInstallState.Installed), { temporary.newFile() },
+            InMemoryAiModelPreferences(gpuVerdict = faster().copy(adapter = 2)), DebugLog(), { "this computer" },
+            FakeSelfTest(emptyMap()), { null }, { GpuProviders { _, adapter -> added += adapter } },
+            StandardTestDispatcher(testScheduler))
+        val device = assertNotNull(accelerator.device())
+        ai.onnxruntime.OrtSession.SessionOptions().use { options -> device.addTo(options) }
+        assertEquals(listOf(2), added)
+        assertEquals("NVIDIA GeForce RTX 4080 SUPER", device.name)
+        accelerator.close()
+    }
+}

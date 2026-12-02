@@ -404,6 +404,12 @@ object AiModelCatalog {
     /** The name the plugin's execution provider registers under, and its devices carry. */
     const val GPU_RUNTIME_PROVIDER = "WebGpuExecutionProvider"
 
+    /**
+     * The plugin's version, as its wheels name it and its devices report it. Part of what the
+     * graphics card self-test's verdict holds for, so a new plugin is tested again.
+     */
+    const val GPU_RUNTIME_VERSION = "0.6.0"
+
     val GPU_RUNTIME_LINUX = ModelArtifact(
         fileName = "onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_x86_64.whl",
         bytes = 7_244_584L,

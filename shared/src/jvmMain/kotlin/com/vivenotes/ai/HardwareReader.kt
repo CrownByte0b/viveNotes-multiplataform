@@ -30,9 +30,61 @@ internal fun readHardwareReport(sources: HardwareSources = HardwareSources()): H
     val threads = sources.threads()
     return if (sources.windows) {
         HardwareReport(sources.memoryBytes(), ProcessorInfo(windowsProcessorName(sources), cores = null, threads),
-            windowsGraphics(sources))
+            windowsGraphics(sources).map(GraphicsCard::device))
     } else {
-        HardwareReport(sources.memoryBytes(), linuxProcessor(sources.root, threads), linuxGraphics(sources))
+        HardwareReport(sources.memoryBytes(), linuxProcessor(sources.root, threads), linuxGraphics(sources).map(GraphicsCard::device))
+    }
+}
+
+/**
+ * One graphics device with what tells it apart from another: its PCI vendor and device numbers and
+ * its PCI slot where the system gives them, and its [driver] — the kernel module and that module's
+ * version where it has one (NVIDIA's) on Linux, the driver's version on Windows when asked for.
+ */
+internal data class GraphicsCard(
+    val device: GraphicsDevice,
+    val vendorId: Int?,
+    val deviceId: Int?,
+    val pciSlot: String?,
+    val driver: String?,
+)
+
+/**
+ * The name the system gives the graphics device the WebGPU plugin listed as [candidate]: matched by
+ * PCI slot where both have one, else by vendor and device numbers. Null when no device matches.
+ */
+internal fun graphicsCardName(candidate: GpuCandidate, sources: HardwareSources = HardwareSources()): String? {
+    val cards = if (sources.windows) windowsGraphics(sources) else linuxGraphics(sources)
+    val card = cards.firstOrNull { candidate.pciSlot != null && it.pciSlot == candidate.pciSlot }
+        ?: cards.firstOrNull { it.vendorId == candidate.vendorId && it.deviceId == candidate.deviceId }
+    return card?.device?.name
+}
+
+/**
+ * Every graphics device and its driver, as text that changes when either does: what the graphics
+ * card self-test's verdict holds for, besides the plugin and ONNX Runtime. On Linux the kernel's
+ * release counts, since amdgpu, i915 and xe are the kernel's own, and so do the Vulkan drivers'
+ * manifests, which an update of Mesa or of NVIDIA's driver rewrites. Reads files and, on Windows,
+ * the registry; runs no `nvidia-smi` and loads no driver.
+ */
+internal fun graphicsFingerprint(sources: HardwareSources = HardwareSources()): String = buildString {
+    fun GraphicsCard.ids() = if (vendorId == null || deviceId == null) "?" else "%04x:%04x".format(vendorId, deviceId)
+    if (sources.windows) {
+        windowsGraphics(sources, drivers = true).forEach { card -> appendLine("card ${card.ids()} ${card.driver.orEmpty()}") }
+    } else {
+        appendLine("kernel ${read(File(sources.root, "proc/sys/kernel/osrelease"))?.trim().orEmpty()}")
+        linuxGraphics(sources, named = false).forEach { card ->
+            appendLine("card ${card.ids()} ${card.pciSlot.orEmpty()} ${card.driver.orEmpty()}")
+        }
+        VULKAN_DRIVER_MANIFESTS.forEach { directory ->
+            File(sources.root, directory).listFiles { file -> file.name.endsWith(".json") }.orEmpty()
+                .sortedBy { it.name }
+                .forEach { manifest ->
+                    val content = runCatching { manifest.readBytes() }.getOrNull()
+                    val crc = content?.let { bytes -> java.util.zip.CRC32().apply { update(bytes) }.value }
+                    appendLine("vulkan $directory/${manifest.name} ${manifest.length()} ${manifest.lastModified()} $crc")
+                }
+        }
     }
 }
 
@@ -49,7 +101,8 @@ private fun linuxProcessor(root: File, threads: Int): ProcessorInfo {
     return ProcessorInfo(name, cores, threads)
 }
 
-private fun linuxGraphics(sources: HardwareSources): List<GraphicsDevice> {
+/** The kernel's DRM cards; [named] false skips the names, and with them `nvidia-smi` and the ID list. */
+private fun linuxGraphics(sources: HardwareSources, named: Boolean = true): List<GraphicsCard> {
     val root = sources.root
     val cards = File(root, "sys/class/drm").listFiles { file -> DRM_CARD.matches(file.name) }.orEmpty()
         .sortedBy { it.name.removePrefix("card").toInt() }
@@ -63,15 +116,24 @@ private fun linuxGraphics(sources: HardwareSources): List<GraphicsDevice> {
         val driver = runCatching { Files.readSymbolicLink(File(device, "driver").toPath()).fileName.toString() }.getOrNull()
         val slot = read(File(device, "uevent"))?.lineSequence()
             ?.firstOrNull { it.startsWith("PCI_SLOT_NAME=") }?.substringAfter('=')?.let(::pciSlot)
-        val smi = if (vendor == NVIDIA && slot != null) nvidia[slot] else null
-        val name = smi?.first
-            ?: slot?.let { read(File(root, "proc/driver/nvidia/gpus/$it/information")) }?.lineSequence()
-                ?.firstOrNull { it.startsWith("Model:") }?.substringAfter(':')?.trim()
-            ?: if (vendor != null && product != null) pciIds.name(vendor, product) else null
-        GraphicsDevice(
-            name = name ?: driver ?: card.name,
-            memoryBytes = smi?.second ?: read(File(device, "mem_info_vram_total"))?.trim()?.toLongOrNull(),
-            virtual = driver in VIRTUAL_DRIVERS,
+        val smi = if (named && vendor == NVIDIA && slot != null) nvidia[slot] else null
+        val name = if (!named) null else {
+            smi?.first
+                ?: slot?.let { read(File(root, "proc/driver/nvidia/gpus/$it/information")) }?.lineSequence()
+                    ?.firstOrNull { it.startsWith("Model:") }?.substringAfter(':')?.trim()
+                ?: if (vendor != null && product != null) pciIds.name(vendor, product) else null
+        }
+        GraphicsCard(
+            device = GraphicsDevice(
+                name = name ?: driver ?: card.name,
+                memoryBytes = smi?.second ?: read(File(device, "mem_info_vram_total"))?.trim()?.toLongOrNull(),
+                virtual = driver in VIRTUAL_DRIVERS,
+            ),
+            vendorId = vendor,
+            deviceId = product,
+            pciSlot = slot,
+            // An out-of-tree module, NVIDIA's, gives its version; the kernel's own go by its release.
+            driver = driver?.let { listOfNotNull(it, read(File(root, "sys/module/$it/version"))?.trim()).joinToString(" ") },
         )
     }
 }
@@ -136,19 +198,28 @@ private fun windowsProcessorName(sources: HardwareSources): String? =
  * it has of its own. One that is not a PCI device, or is Microsoft's basic driver or a virtual
  * machine's, is virtual.
  */
-private fun windowsGraphics(sources: HardwareSources): List<GraphicsDevice> {
+/** The display adapters' registry keys; [drivers] reads their driver versions instead of their memory. */
+private fun windowsGraphics(sources: HardwareSources, drivers: Boolean = false): List<GraphicsCard> {
     fun query(value: String) = sources.run(listOf("reg", "query", DISPLAY_CLASS, "/s", "/v", value))
         ?.let { registryValues(it, value) }.orEmpty()
     val names = query("DriverDesc")
-    val memory = query("HardwareInformation.qwMemorySize")
-    val olderMemory = query("HardwareInformation.MemorySize")
+    val memory = if (drivers) emptyMap() else query("HardwareInformation.qwMemorySize")
+    val olderMemory = if (drivers) emptyMap() else query("HardwareInformation.MemorySize")
     val ids = query("MatchingDeviceId")
+    val versions = if (drivers) query("DriverVersion") else emptyMap()
     return names.map { (key, name) ->
         val id = ids[key].orEmpty().lowercase()
-        GraphicsDevice(
-            name = name,
-            memoryBytes = (memory[key] ?: olderMemory[key])?.let(::registryNumber),
-            virtual = (id.isNotEmpty() && !id.startsWith("pci\\")) || VIRTUAL_ADAPTER.containsMatchIn(name),
+        val pci = PCI_DEVICE_ID.find(id)
+        GraphicsCard(
+            device = GraphicsDevice(
+                name = name,
+                memoryBytes = (memory[key] ?: olderMemory[key])?.let(::registryNumber),
+                virtual = (id.isNotEmpty() && !id.startsWith("pci\\")) || VIRTUAL_ADAPTER.containsMatchIn(name),
+            ),
+            vendorId = pci?.groupValues?.get(1)?.toInt(16),
+            deviceId = pci?.groupValues?.get(2)?.toInt(16),
+            pciSlot = null,
+            driver = versions[key]?.trim(),
         )
     }
 }
@@ -203,6 +274,18 @@ private val CPU_DIRECTORY = Regex("cpu\\d+")
 private val VIRTUAL_DRIVERS = setOf(
     "virtio_gpu", "virtio-gpu", "bochs-drm", "bochs", "vmwgfx", "qxl", "cirrus", "cirrus-qemu",
     "simpledrm", "vboxvideo", "hyperv_drm", "vkms",
+)
+
+/** `pci\ven_10de&dev_2702&…`, as Windows names a PCI display adapter: its vendor and device numbers. */
+private val PCI_DEVICE_ID = Regex("^pci\\\\ven_([0-9a-f]{4})&dev_([0-9a-f]{4})")
+
+/**
+ * Where the Vulkan loader finds drivers' manifests: the system's, and the Flatpak runtime's
+ * graphics extension's.
+ */
+private val VULKAN_DRIVER_MANIFESTS = listOf(
+    "etc/vulkan/icd.d", "usr/share/vulkan/icd.d", "usr/local/share/vulkan/icd.d",
+    "usr/lib/x86_64-linux-gnu/GL/vulkan/icd.d", "usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d",
 )
 
 private const val DISPLAY_CLASS = "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}"

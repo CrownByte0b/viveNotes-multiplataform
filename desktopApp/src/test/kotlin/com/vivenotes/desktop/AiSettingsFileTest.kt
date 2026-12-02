@@ -2,10 +2,14 @@ package com.vivenotes.desktop
 
 import com.vivenotes.ai.AiModelChoices
 import com.vivenotes.ai.FormulaEngine
+import com.vivenotes.ai.GpuOutcome
+import com.vivenotes.ai.GpuVerdict
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 
 class AiSettingsFileTest {
     @Test
@@ -81,6 +85,57 @@ class AiSettingsFileTest {
                 ),
                 AiSettingsFile(file).load(),
             )
+        } finally {
+            file.delete()
+        }
+    }
+
+    /** The model choices and the graphics card's verdict share the file, and neither save drops the other. */
+    @Test
+    fun theGraphicsCardVerdictIsKeptBesideTheChoices() {
+        val directory = Files.createTempDirectory("ai-settings-gpu").toFile()
+        try {
+            val file = File(directory, "ai.properties")
+            val store = AiSettingsFile(file)
+            assertNull(store.loadGpuVerdict())
+            val choices = AiModelChoices(FormulaEngine.UniMerNetSmall, setOf(FormulaEngine.FormulaNetS))
+            val verdict = GpuVerdict("5d41402abc4b2a76b9719d911017c592", GpuOutcome.Faster, adapter = 0,
+                device = "NVIDIA GeForce RTX 4080 SUPER", processorMillis = 44.9, graphicsMillis = 5.6)
+
+            store.save(choices)
+            store.saveGpuVerdict(verdict)
+            assertEquals(choices, AiSettingsFile(file).load())
+            assertEquals(verdict, AiSettingsFile(file).loadGpuVerdict())
+
+            store.save(AiModelChoices(deletedFormulaEngines = setOf(FormulaEngine.UniMerNetTiny)))
+            assertEquals(verdict, store.loadGpuVerdict(), "saving the choices keeps the verdict")
+            val slower = GpuVerdict("7d793037a0760186574b0282f2f435e7", GpuOutcome.Slower, device = "AMD Raphael",
+                processorMillis = 44.9, graphicsMillis = 129.0)
+            store.saveGpuVerdict(slower)
+            assertEquals(slower, store.loadGpuVerdict())
+            assertEquals(AiModelChoices(deletedFormulaEngines = setOf(FormulaEngine.UniMerNetTiny)), store.load(),
+                "saving the verdict keeps the choices")
+
+            store.saveGpuVerdict(null)
+            assertNull(store.loadGpuVerdict())
+            assertFalse(file.readText().contains("gpu"), file.readText())
+            assertEquals(AiModelChoices(deletedFormulaEngines = setOf(FormulaEngine.UniMerNetTiny)), store.load())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    /** A verdict this build cannot read is no verdict: the card is tested again rather than guessed at. */
+    @Test
+    fun anUnreadableVerdictIsNone() {
+        val file = Files.createTempFile("ai-settings-gpu-unknown", ".properties").toFile()
+        try {
+            file.writeText("gpuTestKey=abc\ngpuTestOutcome=Sideways\n")
+            assertNull(AiSettingsFile(file).loadGpuVerdict())
+            file.writeText("gpuTestOutcome=Faster\ngpuAdapter=0\n")
+            assertNull(AiSettingsFile(file).loadGpuVerdict())
+            file.writeText("gpuTestKey=abc\ngpuTestOutcome=NoGraphicsCard\ngpuAdapter=first\ngpuProcessorMillis=fast\n")
+            assertEquals(GpuVerdict("abc", GpuOutcome.NoGraphicsCard), AiSettingsFile(file).loadGpuVerdict())
         } finally {
             file.delete()
         }

@@ -112,6 +112,9 @@ class AiModelCatalogTest {
                 assertTrue(wheel.archive, wheel.fileName)
             }
         assertEquals("WebGpuExecutionProvider", AiModelCatalog.GPU_RUNTIME_PROVIDER)
+        // The self-test's verdict is kept per plugin version: the version has to be the wheels'.
+        listOf(AiModelCatalog.GPU_RUNTIME_LINUX, AiModelCatalog.GPU_RUNTIME_LINUX_ARM64, AiModelCatalog.GPU_RUNTIME_WINDOWS)
+            .forEach { wheel -> assertTrue("-${AiModelCatalog.GPU_RUNTIME_VERSION}-" in wheel.fileName, wheel.fileName) }
         assertEquals("7.2 MB", formatModelBytes(AiModelCatalog.GPU_RUNTIME_LINUX.bytes))
         assertEquals("18.1 MB", formatModelBytes(AiModelCatalog.GPU_RUNTIME_WINDOWS.bytes))
     }

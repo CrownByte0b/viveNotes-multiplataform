@@ -3,6 +3,8 @@ package com.vivenotes.desktop
 import com.vivenotes.ai.AiModelChoices
 import com.vivenotes.ai.AiModelPreferences
 import com.vivenotes.ai.FormulaEngine
+import com.vivenotes.ai.GpuOutcome
+import com.vivenotes.ai.GpuVerdict
 import java.io.File
 import java.util.Properties
 
@@ -10,6 +12,9 @@ import java.util.Properties
  * Which formula model the user picked with Use, and which ones they deleted: Android's `ai`
  * DataStore, as a properties file beside the other device preferences. What is installed is never
  * stored here; the model store reads that from the model files themselves.
+ *
+ * The graphics card self-test's verdict is kept here too. Each save rewrites only its own keys, so
+ * the choices and the verdict never overwrite each other.
  */
 internal class AiSettingsFile(private val file: File) : AiModelPreferences {
     override fun load(): AiModelChoices {
@@ -21,18 +26,62 @@ internal class AiSettingsFile(private val file: File) : AiModelPreferences {
         )
     }
 
-    override fun save(choices: AiModelChoices) {
-        file.writePropertiesAtomically(Properties().apply {
-            choices.formulaEngine?.let { setProperty(FORMULA_ENGINE, it.name) }
-            setProperty(DELETED_FORMULA_MODELS,
-                choices.deletedFormulaEngines.sortedBy(FormulaEngine::ordinal).joinToString(",") { it.name })
-        }, "ViveNotes model preferences")
+    override fun save(choices: AiModelChoices) = update { values ->
+        values.remove(FORMULA_ENGINE)
+        choices.formulaEngine?.let { values.setProperty(FORMULA_ENGINE, it.name) }
+        values.setProperty(DELETED_FORMULA_MODELS,
+            choices.deletedFormulaEngines.sortedBy(FormulaEngine::ordinal).joinToString(",") { it.name })
+    }
+
+    /** Null without a verdict, or with one this build cannot read: the card is then tested again. */
+    override fun loadGpuVerdict(): GpuVerdict? {
+        val values = file.readProperties() ?: return null
+        val key = values.getProperty(GPU_KEY)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val outcome = GpuOutcome.entries.firstOrNull { it.name == values.getProperty(GPU_OUTCOME)?.trim() } ?: return null
+        return GpuVerdict(
+            key = key,
+            outcome = outcome,
+            adapter = values.getProperty(GPU_ADAPTER)?.trim()?.toIntOrNull(),
+            device = values.getProperty(GPU_DEVICE)?.takeIf { it.isNotBlank() },
+            processorMillis = values.getProperty(GPU_PROCESSOR_MILLIS)?.trim()?.toDoubleOrNull(),
+            graphicsMillis = values.getProperty(GPU_GRAPHICS_MILLIS)?.trim()?.toDoubleOrNull(),
+        )
+    }
+
+    override fun saveGpuVerdict(verdict: GpuVerdict?) = update { values ->
+        GPU_KEYS.forEach(values::remove)
+        if (verdict != null) {
+            values.setProperty(GPU_KEY, verdict.key)
+            values.setProperty(GPU_OUTCOME, verdict.outcome.name)
+            verdict.adapter?.let { values.setProperty(GPU_ADAPTER, it.toString()) }
+            verdict.device?.let { values.setProperty(GPU_DEVICE, it) }
+            verdict.processorMillis?.let { values.setProperty(GPU_PROCESSOR_MILLIS, it.toString()) }
+            verdict.graphicsMillis?.let { values.setProperty(GPU_GRAPHICS_MILLIS, it.toString()) }
+        }
+    }
+
+    /** Rewrites the file with [change] made to what it holds now. */
+    private fun update(change: (Properties) -> Unit) = synchronized(WRITES) {
+        val values = file.readProperties() ?: Properties()
+        change(values)
+        file.writePropertiesAtomically(values, "ViveNotes model preferences")
     }
 
     private fun engineNamed(name: String): FormulaEngine? = FormulaEngine.entries.firstOrNull { it.name == name.trim() }
 
     private companion object {
+        /** One write at a time across the app: the store and the graphics card write from their own threads. */
+        val WRITES = Any()
+
         const val FORMULA_ENGINE = "formulaEngine"
         const val DELETED_FORMULA_MODELS = "deletedFormulaModels"
+
+        const val GPU_KEY = "gpuTestKey"
+        const val GPU_OUTCOME = "gpuTestOutcome"
+        const val GPU_ADAPTER = "gpuAdapter"
+        const val GPU_DEVICE = "gpuDevice"
+        const val GPU_PROCESSOR_MILLIS = "gpuProcessorMillis"
+        const val GPU_GRAPHICS_MILLIS = "gpuGraphicsMillis"
+        val GPU_KEYS = listOf(GPU_KEY, GPU_OUTCOME, GPU_ADAPTER, GPU_DEVICE, GPU_PROCESSOR_MILLIS, GPU_GRAPHICS_MILLIS)
     }
 }

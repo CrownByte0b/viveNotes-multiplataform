@@ -619,7 +619,8 @@ class OnnxInkRecognitionEngine(
     companion object {
         private const val TEXT_HEIGHT = 48
         private const val FORMULA_SIZE = 384
-        private const val INFERENCE_THREADS = 4
+        /** Threads one `run` spreads over on the processor; the graphics card's self-test times the processor at this. */
+        internal const val INFERENCE_THREADS = 4
         private const val MAX_INFERENCE_LANES = 2
 
         /** The names the Android repository's `export_unimernet.py` gives the graphs' tensors. */

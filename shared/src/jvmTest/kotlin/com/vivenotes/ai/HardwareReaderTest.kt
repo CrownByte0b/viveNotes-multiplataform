@@ -195,6 +195,76 @@ class HardwareReaderTest {
         assertNull(report.processor.name)
     }
 
+    /**
+     * The graphics card self-test names the card it adopts as the system does: by the PCI slot
+     * ONNX Runtime gives, else by the card's vendor and device numbers.
+     */
+    @Test
+    fun theWebGpuPluginsCardsAreNamedByTheirSlotOrNumbers() {
+        val sources = sources(linux(), outputs = mapOf(
+            "--query-gpu=pci.bus_id,name,memory.total" to "00000000:01:00.0, NVIDIA GeForce RTX 4080 SUPER, 16376\n",
+        ))
+        assertEquals("NVIDIA GeForce RTX 4080 SUPER",
+            graphicsCardName(GpuCandidate(0x10de, 0x2702, discrete = true, pciSlot = "0000:01:00.0"), sources))
+        assertEquals("AMD Raphael", graphicsCardName(GpuCandidate(0x1002, 0x164e, discrete = false), sources))
+        assertEquals("AMD Raphael",
+            graphicsCardName(GpuCandidate(0x10de, 0x2702, discrete = true, pciSlot = "0000:10:00.0"), sources),
+            "the slot decides over the numbers")
+        assertNull(graphicsCardName(GpuCandidate(0x8086, 0x56a0, discrete = true, pciSlot = "0000:03:00.0"), sources))
+    }
+
+    /** A new card, an update of NVIDIA's driver, of the kernel (amdgpu's) or of Mesa's Vulkan drivers each change it. */
+    @Test
+    fun theFingerprintChangesWithACardADriverTheKernelOrAVulkanDriver() {
+        val root = linux()
+        File(root, "proc/sys/kernel").mkdirs()
+        File(root, "proc/sys/kernel/osrelease").writeText("7.3.6-200.fc44.x86_64\n")
+        File(root, "sys/module/nvidia").mkdirs()
+        File(root, "sys/module/nvidia/version").writeText("620.73.04\n")
+        val vulkan = File(root, "usr/share/vulkan/icd.d").apply { mkdirs() }
+        File(vulkan, "radeon_icd.x86_64.json").writeText("""{"ICD": {"api_version": "1.4.318", "library_path": "libvulkan_radeon.so"}}""")
+        val commands = mutableListOf<List<String>>()
+        val sources = sources(root, commands = commands)
+
+        val first = graphicsFingerprint(sources)
+        assertEquals(first, graphicsFingerprint(sources))
+        assertTrue(commands.isEmpty(), "no nvidia-smi for a fingerprint: $commands")
+        assertTrue("card 10de:2702 0000:01:00.0 nvidia 620.73.04" in first, first)
+        assertTrue("card 1002:164e 0000:10:00.0 amdgpu\n" in first, first)
+        assertTrue("kernel 7.3.6-200.fc44.x86_64" in first, first)
+
+        File(root, "sys/module/nvidia/version").writeText("625.10.01\n")
+        val driver = graphicsFingerprint(sources)
+        File(root, "proc/sys/kernel/osrelease").writeText("7.4.1-100.fc44.x86_64\n")
+        val kernel = graphicsFingerprint(sources)
+        File(vulkan, "radeon_icd.x86_64.json").writeText("""{"ICD": {"api_version": "1.4.321", "library_path": "libvulkan_radeon.so"}}""")
+        val mesa = graphicsFingerprint(sources)
+        card(root, "card3", vendor = "0x8086", device = "0xe20b", driver = "xe", slot = "0000:03:00.0")
+        val card = graphicsFingerprint(sources)
+        val all = listOf(first, driver, kernel, mesa, card)
+        assertEquals(all.size, all.toSet().size, all.joinToString("\n---\n"))
+    }
+
+    /** Windows: the adapters' numbers from `MatchingDeviceId`, their driver versions, and no memory query for it. */
+    @Test
+    fun windowsCardsGiveTheirNumbersAndDriverVersions() {
+        val key = "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        val commands = mutableListOf<List<String>>()
+        val sources = sources(temporary.newFolder(), windows = true, commands = commands, outputs = mapOf(
+            "DriverDesc" to "\r\n$key\\0000\r\n    DriverDesc    REG_SZ    NVIDIA GeForce RTX 4080 SUPER\r\n\r\n" +
+                "$key\\0001\r\n    DriverDesc    REG_SZ    AMD Radeon(TM) Graphics\r\n",
+            "MatchingDeviceId" to "\r\n$key\\0000\r\n    MatchingDeviceId    REG_SZ    PCI\\VEN_10DE&DEV_2702\r\n\r\n" +
+                "$key\\0001\r\n    MatchingDeviceId    REG_SZ    PCI\\VEN_1002&DEV_164E&REV_C9\r\n",
+            "DriverVersion" to "\r\n$key\\0000\r\n    DriverVersion    REG_SZ    32.0.15.8180\r\n\r\n" +
+                "$key\\0001\r\n    DriverVersion    REG_SZ    32.0.21025.10016\r\n",
+        ))
+        val fingerprint = graphicsFingerprint(sources)
+        assertTrue("card 10de:2702 32.0.15.8180\n" in fingerprint, fingerprint)
+        assertTrue("card 1002:164e 32.0.21025.10016\n" in fingerprint, fingerprint)
+        assertTrue(commands.none { command -> command.any { it.startsWith("HardwareInformation.") } }, commands.toString())
+        assertEquals("NVIDIA GeForce RTX 4080 SUPER", graphicsCardName(GpuCandidate(0x10de, 0x2702, discrete = true), sources))
+    }
+
     /** This machine's own reading: its memory, every thread the JVM sees, and on Linux its cores. */
     @Test
     fun thisMachineReadsItsMemoryAndProcessor() {

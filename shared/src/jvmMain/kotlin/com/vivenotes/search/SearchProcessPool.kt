@@ -2,12 +2,11 @@ package com.vivenotes.search
 
 import com.vivenotes.localization.Strings
 import com.vivenotes.diagnostics.DebugLog
+import com.vivenotes.platform.ChildJvm
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.Json
-import java.io.File
 import java.io.IOException
-import java.net.URLClassLoader
 import kotlin.concurrent.thread
 
 /** Bounded, persistent JVM processes shared by projection, matching and whole-image OCR. */
@@ -120,22 +119,8 @@ class SearchProcessPool internal constructor(
         fun defaultParallelism(cores: Int = Runtime.getRuntime().availableProcessors()): Int =
             (cores / 2).coerceIn(2, 4)
 
-        internal fun workerClasspath(): String {
-            val inherited = System.getProperty("java.class.path").split(File.pathSeparator)
-            // Gradle tests load the application through a child URLClassLoader; installed apps use
-            // the regular application classpath. Include both without relying on Gradle paths.
-            val loaded = generateSequence(SearchWorker::class.java.classLoader) { it.parent }
-                .filterIsInstance<URLClassLoader>().flatMap { it.urLs.asSequence() }
-                .filter { it.protocol == "file" }.map { File(it.toURI()).absolutePath }.toList()
-            return (inherited + loaded).distinct().joinToString(File.pathSeparator)
-        }
+        internal fun workerClasspath(): String = ChildJvm.classpath()
 
-        private fun startWorker(): Process {
-            val windows = System.getProperty("os.name").startsWith("Windows", true)
-            val java = File(System.getProperty("java.home"), "bin/${if (windows) "java.exe" else "java"}")
-            return ProcessBuilder(java.absolutePath, "-Xmx384m", "--enable-native-access=ALL-UNNAMED",
-                "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-cp", workerClasspath(),
-                SearchWorker::class.java.name).start()
-        }
+        private fun startWorker(): Process = ProcessBuilder(ChildJvm.command(SearchWorker::class.java, "384m")).start()
     }
 }

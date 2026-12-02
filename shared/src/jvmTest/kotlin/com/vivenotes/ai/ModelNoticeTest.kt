@@ -25,4 +25,17 @@ class ModelNoticeTest {
             assertTrue("$name ($sha256) is not credited in ai/NOTICE.md", sha256 in notice)
         }
     }
+
+    /**
+     * The ONNX Runtime the app runs is the one credited. Its version comes from the jar's manifest,
+     * which is also where the graphics card's verdict reads it without loading the native runtime.
+     */
+    @Test
+    fun theOnnxRuntimeCreditedIsTheOneShipped() {
+        val version = ai.onnxruntime.OrtEnvironment::class.java.`package`?.implementationVersion
+        assertTrue("the ONNX Runtime jar names no version", !version.isNullOrBlank())
+        assertTrue("ai/NOTICE.md credits another ONNX Runtime than $version",
+            "`com.microsoft.onnxruntime:onnxruntime:$version`" in notice)
+        assertTrue(gpuVerdictFingerprint().startsWith("plugin ${AiModelCatalog.GPU_RUNTIME_VERSION}\nonnxruntime $version\n"))
+    }
 }

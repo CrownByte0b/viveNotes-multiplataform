@@ -41,12 +41,25 @@ data class AiModelChoices(
 interface AiModelPreferences {
     fun load(): AiModelChoices
     fun save(choices: AiModelChoices)
+
+    /**
+     * The graphics card self-test's last verdict ([GpuAccelerator]), or null before there is one.
+     * Kept beside the choices, and neither may overwrite the other. Without an override, nothing is
+     * kept, and the card is tested again on each run.
+     */
+    fun loadGpuVerdict(): GpuVerdict? = null
+    fun saveGpuVerdict(verdict: GpuVerdict?) {}
 }
 
 /** Choices held for the life of the process only: tests, and a store with nowhere to write. */
-class InMemoryAiModelPreferences(private var choices: AiModelChoices = AiModelChoices()) : AiModelPreferences {
+class InMemoryAiModelPreferences(
+    private var choices: AiModelChoices = AiModelChoices(),
+    private var gpuVerdict: GpuVerdict? = null,
+) : AiModelPreferences {
     override fun load(): AiModelChoices = synchronized(this) { choices }
     override fun save(choices: AiModelChoices) = synchronized(this) { this.choices = choices }
+    override fun loadGpuVerdict(): GpuVerdict? = synchronized(this) { gpuVerdict }
+    override fun saveGpuVerdict(verdict: GpuVerdict?) = synchronized(this) { gpuVerdict = verdict }
 }
 
 /** Opens one of the model files the app carries, or null when it does not carry it. */
