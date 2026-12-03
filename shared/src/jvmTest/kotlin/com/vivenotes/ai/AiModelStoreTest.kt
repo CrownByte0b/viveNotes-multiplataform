@@ -103,15 +103,23 @@ class AiModelStoreTest {
 
     /**
      * Every archive unpacked: what llama.cpp's Linux archive holds that matters, its server one
-     * folder down, or for a WebGPU wheel the plugin's library where the wheel keeps it.
+     * folder down, or for a WebGPU wheel the plugin's library where the wheel keeps it — on Windows
+     * beside the shader compiler and the Agility SDK preview, as the real wheel has them.
      */
     private val unpacked: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val unpacking = ArchiveExtractor { archive, into ->
         unpacked += archive.name
         if (archive.name.endsWith(".whl")) {
             File(into, "onnxruntime_ep_webgpu").mkdirs()
-            File(into, "onnxruntime_ep_webgpu/" + if ("win_" in archive.name) "onnxruntime_providers_webgpu.dll"
-                else "libonnxruntime_providers_webgpu.so").writeText("library")
+            if ("win_" in archive.name) {
+                File(into, "onnxruntime_ep_webgpu/onnxruntime_providers_webgpu.dll").writeText("library")
+                File(into, "onnxruntime_ep_webgpu/dxcompiler.dll").writeText("compiler")
+                File(into, "onnxruntime_ep_webgpu/D3D12").mkdirs()
+                File(into, "onnxruntime_ep_webgpu/D3D12/D3D12Core.dll").writeText("preview")
+                File(into, "onnxruntime_ep_webgpu/D3D12/d3d12SDKLayers.dll").writeText("preview")
+            } else {
+                File(into, "onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so").writeText("library")
+            }
         } else {
             File(into, "llama-b12823").mkdirs()
             File(into, "llama-b12823/llama-server").writeText("#!/bin/sh\n")
@@ -857,6 +865,9 @@ class AiModelStoreTest {
             withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.gpuRuntime == AiModelInstallState.Installed } }
             assertEquals(File(windowsRoot, "${AiModelStore.GPU_RUNTIME_SLOT}/runtime/onnxruntime_ep_webgpu/onnxruntime_providers_webgpu.dll"),
                 store.installedGpuRuntime()?.library)
+            val plugin = store.installedGpuRuntime()!!.library.parentFile
+            assertTrue("the shader compiler stays", File(plugin, "dxcompiler.dll").isFile)
+            assertFalse("the Agility SDK preview is never installed", File(plugin, "D3D12").exists())
         }
         store(File(temporary.root, "arm"), downloader = writing, arch = "aarch64").use { store ->
             settle(store)
@@ -884,6 +895,39 @@ class AiModelStoreTest {
         }
         assertEquals(emptyList<String>(), attempted.toList())
         assertTrue(lines.toString(), lines.any { "gpu=none for this platform" in it })
+    }
+
+    /** An install made while the Agility SDK preview was kept loses it at the next launch, and stays installed. */
+    @Test
+    fun anAgilitySdkLeftByAnEarlierWindowsInstallIsRemovedAtLaunch() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        store(root, downloader = writing, windows = true).use { store ->
+            settle(store)
+            store.downloadGpuRuntime()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.gpuRuntime == AiModelInstallState.Installed } }
+        }
+        val agility = File(root, "${AiModelStore.GPU_RUNTIME_SLOT}/${AiModelStore.GPU_RUNTIME_AGILITY_SDK}")
+        assertEquals(File(root, "${AiModelStore.GPU_RUNTIME_SLOT}/runtime/onnxruntime_ep_webgpu/D3D12"), agility)
+        File(agility, "D3D12Core.dll").apply { parentFile.mkdirs() }.writeText("preview")
+
+        val lines = Collections.synchronizedList(mutableListOf<String>())
+        store(root, windows = true, log = DebugLog(true) { lines += it }).use { store ->
+            assertEquals(AiModelInstallState.Installed, settle(store).gpuRuntime)
+            assertFalse(agility.exists())
+            assertTrue(store.installedGpuRuntime()!!.library.isFile)
+        }
+        assertTrue(lines.toString(), lines.any { "removed runtime/onnxruntime_ep_webgpu/D3D12 from WebGPU's slot" in it })
+
+        // Linux keeps whatever its own wheel unpacked: nothing is dropped there.
+        val linuxRoot = File(temporary.root, "linux")
+        store(linuxRoot, downloader = writing).use { store ->
+            settle(store)
+            store.downloadGpuRuntime()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.gpuRuntime == AiModelInstallState.Installed } }
+        }
+        val linuxFolder = File(linuxRoot, "${AiModelStore.GPU_RUNTIME_SLOT}/${AiModelStore.GPU_RUNTIME_AGILITY_SDK}").apply { mkdirs() }
+        store(linuxRoot).use { store -> assertEquals(AiModelInstallState.Installed, settle(store).gpuRuntime) }
+        assertTrue(linuxFolder.isDirectory)
     }
 
     @Test

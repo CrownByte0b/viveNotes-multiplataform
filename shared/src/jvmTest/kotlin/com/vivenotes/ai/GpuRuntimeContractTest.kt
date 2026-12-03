@@ -2,6 +2,7 @@ package com.vivenotes.ai
 
 import ai.onnxruntime.OrtEnvironment
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -41,6 +42,25 @@ class GpuRuntimeContractTest {
         } finally {
             process.destroyForcibly().waitFor()
         }
+    }
+
+    /**
+     * The real Windows wheel, unpacked as the Windows app unpacks it: the plugin, its shader
+     * compiler and the licenses stay, and nothing of the Agility SDK preview it carries does.
+     */
+    @Test
+    fun theWindowsRuntimeInstallsWithoutTheAgilitySdkPreview() {
+        val library = GpuRuntimeFixture.installedWindowsLibrary(temporary.root)
+        val plugin = library.parentFile
+        val slot = File(temporary.root, "${AiModelStore.DIRECTORY}/${AiModelStore.GPU_RUNTIME_SLOT}")
+        assertEquals(File(slot, "runtime/onnxruntime_ep_webgpu/onnxruntime_providers_webgpu.dll"), library)
+        assertEquals(14_026_040L, library.length())
+        assertEquals(17_986_360L, File(plugin, "dxcompiler.dll").length())
+        assertTrue(File(slot, "runtime/onnxruntime_ep_webgpu-0.6.0.dist-info/licenses/LICENSE").isFile)
+        assertTrue(File(slot, "runtime/onnxruntime_ep_webgpu-0.6.0.dist-info/licenses/ThirdPartyNotices.txt").isFile)
+        assertFalse(File(slot, AiModelStore.GPU_RUNTIME_AGILITY_SDK).exists())
+        val left = slot.walk().filter { it.name.contains("d3d12", ignoreCase = true) }.toList()
+        assertTrue("left behind: $left", left.isEmpty())
     }
 }
 

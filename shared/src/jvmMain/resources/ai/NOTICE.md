@@ -164,9 +164,8 @@ are not shipped in the app.
   Dawn's among them, in `ThirdPartyNotices.txt` beside it.
 - The Windows package also carries Microsoft's build of the DirectX Shader Compiler,
   `dxcompiler.dll` 1.8.2502.8 (<https://github.com/microsoft/DirectXShaderCompiler>, University of
-  Illinois/NCSA Open Source License), and the Direct3D 12 Agility SDK 1.721.3 preview runtime in
-  `D3D12/` (<https://aka.ms/directx12agility>), under Microsoft's preview license terms for DirectX,
-  which are time-limited. The plugin turns to the Agility SDK only when Windows' Developer Mode is on.
+  Illinois/NCSA Open Source License). It carries a preview of the Direct3D 12 Agility SDK in
+  `D3D12/` as well, which the app deletes as it unpacks the package, so it is never installed.
 
 ## Math engine
 

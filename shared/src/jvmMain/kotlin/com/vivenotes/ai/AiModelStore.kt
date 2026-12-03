@@ -152,6 +152,9 @@ class AiModelStore internal constructor(
      * ONNX Runtime's WebGPU execution provider: its wheel, unpacked into `runtime/` before the
      * package installs, and installed only when the plugin's library is there to load. Null where
      * no build of it exists for this platform.
+     *
+     * The Windows wheel's preview Direct3D 12 Agility SDK is deleted as it unpacks
+     * ([GPU_RUNTIME_AGILITY_SDK]).
      */
     private val gpuPackage: ModelPackage? = AiModelCatalog.gpuRuntimeArtifacts(windows, arch)
         .takeIf { it.isNotEmpty() }
@@ -161,6 +164,7 @@ class AiModelStore internal constructor(
                 artifacts = wheel,
                 name = Strings.webgpu,
                 ready = { directory -> gpuLibraryIn(File(directory, RUNTIME_DIRECTORY)).isFile },
+                dropped = if (windows) listOf(GPU_RUNTIME_AGILITY_SDK) else emptyList(),
             )
         }
 
@@ -312,6 +316,7 @@ class AiModelStore internal constructor(
             formulaPackage.artifacts.filter { it.archive }.forEach { archive ->
                 extractor.extract(File(staging, archive.fileName), File(staging, RUNTIME_DIRECTORY))
             }
+            formulaPackage.dropped.forEach { path -> check(File(staging, path).deleteRecursively()) }
             check(formulaPackage.ready(staging)) { Strings.value_is_incomplete(formulaPackage.name) }
             File(staging, VERIFIED_MARKER).writeText(formulaPackage.marker)
             installStagedDirectory(staging, formulaPackage.directory)
@@ -624,6 +629,12 @@ class AiModelStore internal constructor(
             val file = File(directory, name)
             if (file.isFile && file.delete()) log.event("ai") { "removed $name from ${formulaPackage.name}'s slot" }
         }
+        // Left by an install made before the package dropped it. Nothing has loaded it yet: the
+        // launch checks the packages before any model or runtime is opened.
+        formulaPackage.dropped.forEach { path ->
+            val unwanted = File(directory, path)
+            if (unwanted.exists() && unwanted.deleteRecursively()) log.event("ai") { "removed $path from ${formulaPackage.name}'s slot" }
+        }
         return try {
             val marker = File(directory, VERIFIED_MARKER)
             val written = if (marker.isFile) marker.readText() else null
@@ -684,6 +695,11 @@ class AiModelStore internal constructor(
         val ready: (File) -> Boolean = { true },
         /** Files an earlier version of the package held and this one does not: removed when found. */
         val retired: List<String> = emptyList(),
+        /**
+         * What the package's archive unpacks that the app does not keep, relative to the package:
+         * deleted before the package installs, and from an install made before.
+         */
+        val dropped: List<String> = emptyList(),
     ) {
         val marker: String = artifacts.joinToString("\n") { "${it.fileName}:${it.bytes}:${it.sha256}" }
         val totalBytes: Long = artifacts.sumOf(ModelArtifact::bytes)
@@ -704,8 +720,7 @@ class AiModelStore internal constructor(
 
     /**
      * The WebGPU plugin's library, which ONNX Runtime registers as
-     * [AiModelCatalog.GPU_RUNTIME_PROVIDER]. On Windows the compiler and Direct3D libraries it
-     * loads sit beside it.
+     * [AiModelCatalog.GPU_RUNTIME_PROVIDER]. On Windows the shader compiler it loads sits beside it.
      */
     data class GpuRuntimeFiles(val library: File)
     data class UniMerNetFiles(val encoder: File, val decoder: File, val tokenizer: File)
@@ -741,6 +756,15 @@ class AiModelStore internal constructor(
 
         /** The WebGPU runtime's install slot, same rule; its wheel unpacks into [RUNTIME_DIRECTORY] too. */
         internal const val GPU_RUNTIME_SLOT = "webgpu-ep-v1"
+
+        /**
+         * The Windows wheel's Direct3D 12 Agility SDK, relative to the slot: a preview whose
+         * license is time-limited and grants no right to distribute, so it is never installed.
+         * The plugin turns to it only when Windows' Developer Mode is on, and otherwise runs on
+         * Windows' own Direct3D 12. Should a card fail without it, the self-test keeps the models
+         * on the processor.
+         */
+        internal const val GPU_RUNTIME_AGILITY_SDK = "$RUNTIME_DIRECTORY/onnxruntime_ep_webgpu/D3D12"
 
         private fun InputStream.digest(): Pair<Long, String> {
             val digest = MessageDigest.getInstance("SHA-256")
