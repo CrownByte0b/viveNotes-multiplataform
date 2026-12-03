@@ -31,10 +31,14 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 
-/** What a person decided about the formula models: the one they picked, and the ones they deleted. */
+/**
+ * What a person decided about the models: the formula model they picked, the ones they deleted, and
+ * whether the ONNX models may use the graphics card ([AiModelsState.graphicsCardEnabled]).
+ */
 data class AiModelChoices(
     val formulaEngine: FormulaEngine? = null,
     val deletedFormulaEngines: Set<FormulaEngine> = emptySet(),
+    val useGraphicsCard: Boolean = true,
 )
 
 /** Where [AiModelStore] keeps [AiModelChoices] — Android's `ai` DataStore. */
@@ -79,8 +83,8 @@ fun interface BundledModelFiles {
  * 100 MB into [modelsRoot] (`ai_models` in the data directory, as on Android), installed as one
  * package — graphs plus tokenizer — only after every staged file verifies. Which packages are
  * installed is derived from those files and their verification markers, never from a preference.
- * The preferences hold only which model the user picked, if they ever did, and which ones they have
- * deleted.
+ * The preferences hold only which model the user picked, if they ever did, which ones they have
+ * deleted, and whether they turned the graphics card off.
  */
 class AiModelStore internal constructor(
     private val modelsRoot: File,
@@ -179,6 +183,13 @@ class AiModelStore internal constructor(
     @Volatile
     private var chosenFormulaEngine: FormulaEngine? = null
 
+    /**
+     * The graphics card switch as the user set it in this run, or null if they have not: a press
+     * made while the launch still reads the preferences wins over what they held.
+     */
+    @Volatile
+    private var graphicsCardChoice: Boolean? = null
+
     init {
         scope.launch { for (edit in choiceEdits) editPreferences(edit) }
         scope.launch {
@@ -193,22 +204,29 @@ class AiModelStore internal constructor(
                 .getOrDefault(AiModelChoices())
             val installed = formula.filterValues { it == AiModelInstallState.Installed }.keys
             chosenFormulaEngine = choices.formulaEngine
-            _state.value = AiModelsState(
-                handwritingText = textState,
-                formulaLatex = formula.getValue(FormulaEngine.FormulaNetS),
-                uniMerNet = formula.getValue(FormulaEngine.UniMerNetTiny),
-                uniMerNetSmall = formula.getValue(FormulaEngine.UniMerNetSmall),
-                uniMerNetBase = formula.getValue(FormulaEngine.UniMerNetBase),
-                formulaEngine = formulaEngineInUse(choices.formulaEngine, installed),
-                pictureLayout = layout,
-                pictureReader = reader,
-                gpuRuntime = gpu,
-            )
+            // An update, not a set: a switch pressed meanwhile retries this with its choice.
+            _state.update {
+                AiModelsState(
+                    handwritingText = textState,
+                    formulaLatex = formula.getValue(FormulaEngine.FormulaNetS),
+                    uniMerNet = formula.getValue(FormulaEngine.UniMerNetTiny),
+                    uniMerNetSmall = formula.getValue(FormulaEngine.UniMerNetSmall),
+                    uniMerNetBase = formula.getValue(FormulaEngine.UniMerNetBase),
+                    formulaEngine = formulaEngineInUse(choices.formulaEngine, installed),
+                    pictureLayout = layout,
+                    pictureReader = reader,
+                    gpuRuntime = gpu,
+                    graphicsCardEnabled = graphicsCardChoice ?: choices.useGraphicsCard,
+                )
+            }
             log.event("ai") {
                 "models checked: ocr=${textState.label()}, installed=${installed.joinToString { it.name }}, " +
                     "in use=${_state.value.formulaEngine.name}, layout=${layout.label()}, reader=${reader.label()}, " +
-                    "gpu=${if (gpuPackage == null) "none for this platform" else gpu.label()}"
+                    "gpu=${if (gpuPackage == null) "none for this platform" else gpu.label()}" +
+                    if (_state.value.graphicsCardEnabled) "" else " (turned off)"
             }
+            // Turned on before the launch knew whether the runtime was there.
+            if (graphicsCardChoice == true) fetchGpuRuntimeIfMissing()
             val fetch = formulaEngineToFetch(installed, choices.deletedFormulaEngines)
             if (autoDownload && fetch != null && formula.getValue(fetch) == AiModelInstallState.NotInstalled) {
                 download(fetch)
@@ -455,6 +473,26 @@ class AiModelStore internal constructor(
         _state.update { it.copy(gpuRuntime = AiModelInstallState.NotInstalled) }
         log.event("ai") { "WebGPU runtime deleted" }
         scope.launch { gpuPackage.directory.deleteRecursively() }
+    }
+
+    /**
+     * The graphics card switch. On downloads the runtime unless it is installed or on its way (a
+     * press during the launch's check waits for the check); off keeps it, so turning the card on
+     * again costs nothing. Either way the choice is remembered. [GpuAccelerator] reads it on every
+     * session, so graphs move at their next use.
+     */
+    override fun useGraphicsCard(enabled: Boolean) {
+        if (gpuPackage == null) return
+        graphicsCardChoice = enabled
+        _state.update { it.copy(graphicsCardEnabled = enabled) }
+        log.event("ai") { "graphics card turned ${if (enabled) "on" else "off"}" }
+        choiceEdits.trySend { it.copy(useGraphicsCard = enabled) }
+        if (enabled) fetchGpuRuntimeIfMissing()
+    }
+
+    private fun fetchGpuRuntimeIfMissing() {
+        val runtime = _state.value.gpuRuntime
+        if (runtime == AiModelInstallState.NotInstalled || runtime is AiModelInstallState.Failed) downloadGpuRuntime()
     }
 
     /** The WebGPU plugin's verified library, or null until its package is installed. */

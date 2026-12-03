@@ -10,6 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class AiSettingsFileTest {
     @Test
@@ -120,6 +121,36 @@ class AiSettingsFileTest {
             assertNull(store.loadGpuVerdict())
             assertFalse(file.readText().contains("gpu"), file.readText())
             assertEquals(AiModelChoices(deletedFormulaEngines = setOf(FormulaEngine.UniMerNetTiny)), store.load())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    /** The graphics card switch is on unless the file says "false", and the verdict's saves keep it. */
+    @Test
+    fun theGraphicsCardSwitchIsOnUnlessTurnedOffAndKeptBesideTheVerdict() {
+        val directory = Files.createTempDirectory("ai-settings-switch").toFile()
+        try {
+            val file = File(directory, "ai.properties")
+            val store = AiSettingsFile(file)
+            assertTrue(store.load().useGraphicsCard, "on before any choice")
+            val verdict = GpuVerdict("5d41402abc4b2a76b9719d911017c592", GpuOutcome.Faster, adapter = 0)
+            store.saveGpuVerdict(verdict)
+
+            val off = AiModelChoices(FormulaEngine.UniMerNetSmall, useGraphicsCard = false)
+            store.save(off)
+            assertEquals(off, AiSettingsFile(file).load())
+            assertEquals(verdict, AiSettingsFile(file).loadGpuVerdict(), "saving the switch keeps the verdict")
+            assertTrue("useGraphicsCard=false" in file.readText(), file.readText())
+            store.saveGpuVerdict(null)
+            assertEquals(off, store.load(), "saving the verdict keeps the switch")
+
+            store.save(off.copy(useGraphicsCard = true))
+            assertTrue(AiSettingsFile(file).load().useGraphicsCard)
+            file.writeText("useGraphicsCard= false \n")
+            assertFalse(store.load().useGraphicsCard)
+            file.writeText("useGraphicsCard=sometimes\n")
+            assertTrue(store.load().useGraphicsCard, "only false turns it off")
         } finally {
             directory.deleteRecursively()
         }

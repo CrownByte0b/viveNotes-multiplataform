@@ -49,7 +49,22 @@ data class AiModelsState(
      * on the processor.
      */
     val gpuRuntime: AiModelInstallState = AiModelInstallState.Verifying,
+    /**
+     * Whether the user lets the ONNX models run on the graphics card: on unless they turned it off.
+     * The card is used only when this holds, [gpuRuntime] is installed, and the card's self-test
+     * found it faster than the processor.
+     */
+    val graphicsCardEnabled: Boolean = true,
 ) {
+    /**
+     * Whether the graphics card switch shows on: the user wants the card, and its runtime is
+     * installed or being downloaded.
+     */
+    val graphicsCardOn: Boolean
+        get() = graphicsCardEnabled &&
+            (gpuRuntime == AiModelInstallState.Installed || gpuRuntime is AiModelInstallState.Downloading)
+
+
     fun formula(engine: FormulaEngine): AiModelInstallState = when (engine) {
         FormulaEngine.UniMerNetSmall -> uniMerNetSmall
         FormulaEngine.UniMerNetTiny -> uniMerNet
@@ -141,6 +156,13 @@ interface AiModels {
 
     /** Removes the installed graphics card runtime from this device. */
     fun deleteGpuRuntime() {}
+
+    /**
+     * Lets the ONNX models use the graphics card, or keeps them on the processor, and remembers the
+     * choice. Turning it on downloads the graphics card runtime unless it is installed or on its
+     * way; turning it off keeps the runtime. Does nothing where [gpuRuntimeBytes] is zero.
+     */
+    fun useGraphicsCard(enabled: Boolean) {}
 }
 
 /** One pinned file of a downloadable model package; an [archive] is unpacked where it is installed. */

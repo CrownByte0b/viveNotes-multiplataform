@@ -506,6 +506,8 @@
         <item quantity="other">%1$d pictures read</item>
     </plurals>
     <string name="link_previews">Link previews</string>
+    <!-- Settings switch: lets text and layout recognition run on the graphics card (downloads its runtime when turned on). -->
+    <string name="graphics_card">Graphics card</string>
     <string name="about">About</string>
     <string name="set_shortcut">Set Shortcut</string>
     <!-- %1$s = action.label -->

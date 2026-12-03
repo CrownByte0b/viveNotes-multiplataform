@@ -2,6 +2,10 @@ package com.vivenotes.ai
 
 import com.vivenotes.diagnostics.DebugLog
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -16,6 +20,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import kotlin.test.assertNotNull
 
@@ -76,6 +81,9 @@ class GpuAcceleratorTest {
         val events = mutableListOf<String>()
         var fingerprints = 0
         var registrations = 0
+
+        /** The user's switch. */
+        var enabled = true
         val accelerator = GpuAccelerator(
             installs = installs,
             installedLibrary = { library },
@@ -86,6 +94,7 @@ class GpuAcceleratorTest {
             nameOf = { names[it] },
             register = { registrations++; registerFailure?.let { throw it }; GpuProviders { _, _ -> } },
             dispatcher = StandardTestDispatcher(scope.testScheduler),
+            enabled = { enabled },
         )
     }
 
@@ -239,6 +248,94 @@ class GpuAcceleratorTest {
         assertEquals(listOf(0, 1), download.selfTest.adapters)
         assertEquals(GpuAcceleration.Tested(faster()), download.accelerator.state.value)
         download.accelerator.close()
+    }
+
+    /** Turned off, the card is not even looked at; turned on again, the next session has it. */
+    @Test
+    fun aCardTurnedOffIsLeftAloneUntilItIsTurnedOnAgain() = runTest {
+        val harness = Harness(this, preferences = Preferences(faster()))
+        harness.enabled = false
+        repeat(2) { assertNull(harness.accelerator.device()) }
+        harness.accelerator.test()
+        advanceUntilIdle()
+        assertEquals(0, harness.fingerprints)
+        assertEquals(0, harness.preferences.reads)
+        assertEquals(0, harness.registrations)
+        assertTrue(harness.selfTest.adapters.isEmpty())
+        assertEquals(GpuAcceleration.Unknown, harness.accelerator.state.value)
+
+        harness.enabled = true
+        assertEquals(0, assertNotNull(harness.accelerator.device()).adapter)
+        assertEquals(1, harness.registrations)
+        harness.enabled = false
+        assertNull("off again: the processor", harness.accelerator.device())
+        harness.enabled = true
+        assertNotNull(harness.accelerator.device())
+        assertEquals("registered once", 1, harness.registrations)
+        harness.accelerator.close()
+    }
+
+    /** A runtime that arrives while the card is off is tested only once it is on and a session asks. */
+    @Test
+    fun aRuntimeDownloadedWhileTheCardIsOffIsTestedOnlyOnceItIsOn() = runTest {
+        val harness = Harness(this, installs = MutableStateFlow(AiModelInstallState.NotInstalled))
+        harness.enabled = false
+        advanceUntilIdle()
+        for (step in listOf(AiModelInstallState.Downloading(0, 7_244_584), AiModelInstallState.Verifying, AiModelInstallState.Installed)) {
+            harness.installs.value = step
+            advanceUntilIdle()
+        }
+        assertTrue(harness.selfTest.adapters.isEmpty())
+        assertNull(harness.accelerator.device())
+        advanceUntilIdle()
+        assertTrue(harness.selfTest.adapters.isEmpty())
+        assertEquals(0, harness.fingerprints)
+
+        harness.enabled = true
+        assertNull("the processor runs while the card is tested", harness.accelerator.device())
+        advanceUntilIdle()
+        assertEquals(listOf(0, 1), harness.selfTest.adapters)
+        assertNotNull(harness.accelerator.device())
+        harness.accelerator.close()
+    }
+
+    /**
+     * The app's accelerator reads the switch from the store: off there, it reads no driver and
+     * hands out nothing; on, it acts on the verdict. A "slower" verdict for this very computer keeps
+     * the real plugin from loading and the self-test from starting.
+     */
+    @Test
+    fun theAppsAcceleratorFollowsTheStoresSwitch() = runBlocking<Unit> {
+        val store = AiModelStore(temporary.newFolder(AiModelStore.DIRECTORY), InMemoryAiModelPreferences(), Dispatchers.IO,
+            BundledModelFiles.Classpath, DebugLog(), false,
+            { artifact, destination, onBytes ->
+                RandomAccessFile(destination, "rw").use { it.setLength(artifact.bytes) }
+                onBytes(artifact.bytes)
+            },
+            { _, into ->
+                File(into, "onnxruntime_ep_webgpu").mkdirs()
+                File(into, "onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so").writeText("library")
+            },
+            windows = false, hardware = { error("not read") }, arch = "amd64")
+        val slower = GpuVerdict(key(gpuVerdictFingerprint()), GpuOutcome.Slower, processorMillis = 44.9, graphicsMillis = 129.0)
+        try {
+            store.useGraphicsCard(true)
+            withTimeout(30_000) { store.state.first { it.gpuRuntime == AiModelInstallState.Installed } }
+            val accelerator = GpuAccelerator(store, InMemoryAiModelPreferences(gpuVerdict = slower))
+            try {
+                store.useGraphicsCard(false)
+                assertNull(accelerator.device())
+                assertEquals(GpuAcceleration.Unknown, accelerator.state.value)
+
+                store.useGraphicsCard(true)
+                assertNull(accelerator.device())
+                assertEquals(GpuAcceleration.Tested(slower), accelerator.state.value)
+            } finally {
+                accelerator.close()
+            }
+        } finally {
+            store.close()
+        }
     }
 
     @Test

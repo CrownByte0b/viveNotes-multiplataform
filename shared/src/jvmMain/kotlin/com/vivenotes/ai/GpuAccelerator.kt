@@ -115,6 +115,10 @@ internal fun interface GpuProviders {
  * **The card never fails a user's request.** Whatever fails on it — registering, opening a session,
  * a run — is reported to [fail], which turns the card off for the rest of the run; the caller then
  * runs the request on the processor. The saved verdict stays, so the next run tries again.
+ *
+ * **The user's switch comes first** ([AiModelsState.graphicsCardEnabled]). While it is off,
+ * [device] answers null and nothing is read, registered or tested; it is asked on every call, so
+ * turning it back on takes effect at the next session.
  */
 class GpuAccelerator internal constructor(
     /** The WebGPU runtime's install state, as the store reports it. */
@@ -131,6 +135,8 @@ class GpuAccelerator internal constructor(
     /** Registers the plugin into this process's ONNX environment. */
     private val register: (File) -> GpuProviders,
     dispatcher: CoroutineDispatcher,
+    /** Whether the user lets the models use the card; asked on every [device] call. */
+    private val enabled: () -> Boolean = { true },
 ) : AutoCloseable {
     constructor(models: AiModelStore, preferences: AiModelPreferences, log: DebugLog = DebugLog()) : this(
         installs = models.state.map { it.gpuRuntime }.distinctUntilChanged(),
@@ -142,6 +148,7 @@ class GpuAccelerator internal constructor(
         nameOf = { candidate -> graphicsCardName(candidate) },
         register = ::registerGpuRuntime,
         dispatcher = Dispatchers.IO,
+        enabled = { models.state.value.graphicsCardEnabled },
     )
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -183,13 +190,14 @@ class GpuAccelerator internal constructor(
     }
 
     /**
-     * The graphics card to open a session on, or null to open it on the processor: when the
-     * runtime is not installed, the verdict is against the card or not in yet, or the card was
-     * turned off. Not for the UI thread: the first call that finds the card adopted registers the
-     * plugin.
+     * The graphics card to open a session on, or null to open it on the processor: when the user
+     * turned the card off, the runtime is not installed, the verdict is against the card or not in
+     * yet, or the card failed. Not for the UI thread: the first call that finds the card adopted
+     * registers the plugin.
      */
     fun device(): GpuDevice? {
         synchronized(lock) { if (closed || off != null) return null }
+        if (!enabled()) return null
         val library = installedLibrary() ?: return null
         synchronized(lock) {
             if (closed || off != null) return null
@@ -214,10 +222,12 @@ class GpuAccelerator internal constructor(
 
     /**
      * Tests the graphics card now, in the background, unless this computer as it is now has a
-     * verdict already or a test is running. Called when the runtime has just been downloaded.
+     * verdict already, a test is running, or the user turned the card off. Called when the runtime
+     * has just been downloaded.
      */
     fun test() {
         scope.launch {
+            if (!enabled()) return@launch
             val library = installedLibrary() ?: return@launch
             synchronized(lock) {
                 if (!closed && off == null && currentVerdict() == null) startTest(library)

@@ -55,6 +55,10 @@ class GpuRecognitionTest {
         @Volatile
         var library: File? = temporary.newFile()
 
+        /** The user's switch. */
+        @Volatile
+        var enabled = true
+
         /** The adapter each session put on the card was given. */
         val sessions: MutableList<Int> = Collections.synchronizedList(ArrayList())
         val accelerator = GpuAccelerator(
@@ -74,6 +78,7 @@ class GpuRecognitionTest {
                 }
             },
             dispatcher = Dispatchers.Default,
+            enabled = { enabled },
         )
     }
 
@@ -297,6 +302,30 @@ class GpuRecognitionTest {
         }
         assertEquals(listOf("opened Text session on Test card", "opened Text session", "closed Text session"),
             sessionEvents().filter { "Text session" in it }.dropLast(1), events.toString())
+    }
+
+    /** The user's switch: off, the card's graphs move to the processor at their next use; on, back again. */
+    @Test
+    fun turningTheCardOffAndOnMovesTheGraphsAtTheirNextUse() = runBlocking {
+        val models = settledStore()
+        val card = Card()
+        val engine = engine(models, card)
+        try {
+            read(engine)
+            card.enabled = false
+            read(engine)
+            card.enabled = true
+            read(engine)
+        } finally {
+            engine.close()
+            card.accelerator.close()
+            models.close()
+        }
+        assertEquals(listOf("opened Text session on Test card", "opened Text session", "closed Text session",
+            "opened Text session on Test card", "closed Text session"),
+            sessionEvents().filter { "Text session" in it }.dropLast(1), events.toString())
+        assertEquals(listOf(0, 0), card.sessions)
+        assertEquals(1, count("WebGPU runtime registered"), "registered once")
     }
 
     /**

@@ -22,6 +22,7 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 
@@ -875,8 +876,10 @@ class AiModelStoreTest {
             assertEquals(0L, store.gpuRuntimeBytes)
             store.downloadGpuRuntime()
             store.deleteGpuRuntime()
+            store.useGraphicsCard(true)
             delay(SETTLE_GRACE_MS)
             assertEquals(AiModelInstallState.NotInstalled, store.state.value.gpuRuntime)
+            assertFalse(store.state.value.graphicsCardOn)
             assertNull(store.installedGpuRuntime())
         }
         assertEquals(emptyList<String>(), attempted.toList())
@@ -931,6 +934,98 @@ class AiModelStoreTest {
             eventually { !File(root, AiModelStore.GPU_RUNTIME_SLOT).exists() }
         }
         store(root).use { store -> assertEquals(AiModelInstallState.NotInstalled, settle(store).gpuRuntime) }
+    }
+
+    /** The graphics card switch: on fetches the runtime once, off keeps it, and the choice outlives the run. */
+    @Test
+    fun theGraphicsCardSwitchFetchesTheRuntimeOnceAndIsRemembered() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        val preferences = InMemoryAiModelPreferences()
+        val lines = Collections.synchronizedList(mutableListOf<String>())
+        store(root, downloader = writing, preferences = preferences, log = DebugLog(true) { lines += it }).use { store ->
+            val launched = settle(store)
+            assertTrue("on unless turned off", launched.graphicsCardEnabled)
+            assertFalse("no runtime to run on yet", launched.graphicsCardOn)
+
+            store.useGraphicsCard(true)
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.gpuRuntime == AiModelInstallState.Installed } }
+            assertTrue(store.state.value.graphicsCardOn)
+
+            store.useGraphicsCard(false)
+            assertFalse(store.state.value.graphicsCardEnabled)
+            assertFalse(store.state.value.graphicsCardOn)
+            assertEquals("off keeps the runtime", AiModelInstallState.Installed, store.state.value.gpuRuntime)
+            assertTrue(store.installedGpuRuntime()!!.library.isFile)
+            eventually { !preferences.load().useGraphicsCard }
+
+            store.useGraphicsCard(true)
+            assertTrue(store.state.value.graphicsCardOn)
+            eventually { preferences.load().useGraphicsCard }
+            store.useGraphicsCard(false)
+            eventually { !preferences.load().useGraphicsCard }
+            delay(SETTLE_GRACE_MS)
+        }
+        assertEquals("one download", listOf(AiModelCatalog.GPU_RUNTIME_LINUX.fileName), attempted.toList())
+        assertTrue(lines.toString(), lines.any { "graphics card turned on" in it })
+        assertTrue(lines.toString(), lines.any { "graphics card turned off" in it })
+
+        store(root, preferences = preferences, log = DebugLog(true) { lines += it }).use { store ->
+            val relaunched = settle(store)
+            assertFalse(relaunched.graphicsCardEnabled)
+            assertEquals(AiModelInstallState.Installed, relaunched.gpuRuntime)
+            assertFalse(relaunched.graphicsCardOn)
+        }
+        assertTrue(lines.toString(), lines.any { "gpu=installed (turned off)" in it })
+    }
+
+    /** A download that failed shows the switch off, and pressing it again tries again. */
+    @Test
+    fun turningTheGraphicsCardOnAfterAFailedDownloadTriesAgain() = runBlocking<Unit> {
+        val failures = AtomicInteger(1)
+        val failingOnce = ArtifactDownloader { artifact, destination, onBytes ->
+            if (failures.getAndDecrement() > 0) {
+                attempted += artifact.fileName
+                throw IOException("the network is not available to this attempt")
+            }
+            writing.download(artifact, destination, onBytes)
+        }
+        store(downloader = failingOnce).use { store ->
+            settle(store)
+            store.useGraphicsCard(true)
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.gpuRuntime is AiModelInstallState.Failed } }
+            assertFalse(store.state.value.graphicsCardOn)
+            assertTrue(store.state.value.graphicsCardEnabled)
+
+            store.useGraphicsCard(true)
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.gpuRuntime == AiModelInstallState.Installed } }
+            assertTrue(store.state.value.graphicsCardOn)
+        }
+        assertEquals(List(2) { AiModelCatalog.GPU_RUNTIME_LINUX.fileName }, attempted.toList())
+    }
+
+    /**
+     * Pressed while the launch still reads the preferences, the switch wins over what they held,
+     * and the runtime is fetched once the launch has found it missing.
+     */
+    @Test
+    fun theGraphicsCardSwitchPressedDuringTheLaunchCheckIsKept() = runBlocking<Unit> {
+        val reading = CountDownLatch(1)
+        val saved = InMemoryAiModelPreferences(AiModelChoices(useGraphicsCard = false))
+        val preferences = object : AiModelPreferences by saved {
+            override fun load(): AiModelChoices {
+                reading.await()
+                return saved.load()
+            }
+        }
+        store(downloader = writing, preferences = preferences).use { store ->
+            assertEquals(AiModelInstallState.Verifying, store.state.value.gpuRuntime)
+            store.useGraphicsCard(true)
+            reading.countDown()
+            withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.gpuRuntime == AiModelInstallState.Installed } }
+            assertTrue(store.state.value.graphicsCardEnabled)
+            eventually { saved.load().useGraphicsCard }
+        }
+        assertEquals(listOf(AiModelCatalog.GPU_RUNTIME_LINUX.fileName), attempted.toList())
     }
 
     /** Nothing reads the hardware at launch: only "Give me the best" does, each time it is pressed. */
