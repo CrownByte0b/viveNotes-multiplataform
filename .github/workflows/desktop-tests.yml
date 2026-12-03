@@ -75,3 +75,52 @@ jobs:
             shared/build/test-results/
             desktopApp/build/reports/tests/
             desktopApp/build/test-results/
+  webgpu:
+    name: WebGPU runtime on lavapipe (ubuntu-latest)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ORG_GRADLE_PROJECT_byteinkVersion: 0.2.1
+      # The graphics card tests fetch the pinned WebGPU plugin from PyPI (digest checked) instead
+      # of skipping, as they do without a development profile that has it.
+      VIVE_GPU_RUNTIME_DOWNLOAD: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: 27
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+      - uses: ./.github/actions/one-note-converter
+      # A hosted runner has no graphics card. Mesa's lavapipe, Vulkan on the processor, is the
+      # device the plugin's Dawn finds: the plugin has to register and the self-test has to find
+      # no card in it, so the app keeps the processor and reads the same there.
+      - name: Install the Vulkan loader and lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan1 mesa-vulkan-drivers vulkan-tools
+      # The lavapipe tests skip without its manifest; here they have to run.
+      - name: Check that lavapipe is the Vulkan device
+        run: |
+          ls /usr/share/vulkan/icd.d/lvp_icd.*.json
+          vulkaninfo --summary
+          vulkaninfo --summary | grep -Eq 'deviceName += llvmpipe'
+      - name: Run the graphics card tests
+        timeout-minutes: 20
+        run: ./gradlew :shared:jvmTest --tests 'com.vivenotes.ai.Gpu*' --tests 'com.vivenotes.ai.VulkanDevicesTest' --continue --console=plain --init-script .github/scripts/ci-tests.init.gradle
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: webgpu-test-reports
+          path: |
+            shared/build/reports/tests/
+            shared/build/test-results/

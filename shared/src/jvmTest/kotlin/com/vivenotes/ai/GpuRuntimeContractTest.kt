@@ -12,8 +12,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The pinned WebGPU runtime against the ONNX Runtime the app ships: installed as the app installs
- * it ([GpuRuntimeFixture]), the library registers and lists the graphics cards. An ONNX Runtime
- * upgrade the plugin does not accept fails here. Skips where the development profile has not
+ * it ([GpuRuntimeFixture]), the library registers and lists a device for each graphics card the
+ * computer has — none on a CI runner without one. An ONNX Runtime upgrade the plugin does not
+ * accept fails here. Skips where the development profile has not
  * downloaded it, unless `VIVE_GPU_RUNTIME_DOWNLOAD=1` has it fetched from PyPI.
  *
  * A child JVM does the registering, so a graphics driver that crashes or hangs fails this test
@@ -24,7 +25,7 @@ class GpuRuntimeContractTest {
     val temporary = TemporaryFolder()
 
     @Test
-    fun thePinnedPluginRegistersIntoTheShippedRuntimeAndListsAGraphicsCard() {
+    fun thePinnedPluginRegistersIntoTheShippedRuntimeAndListsEveryGraphicsCardHere() {
         val library = GpuRuntimeFixture.installedLibrary(temporary.root)
         val output = File(temporary.root, "registration.log")
         val process = ProcessBuilder(
@@ -35,10 +36,14 @@ class GpuRuntimeContractTest {
         try {
             assertTrue("the registration process timed out", process.waitFor(60, TimeUnit.SECONDS))
             val text = output.readText()
-            println(text.lines().filter { it.startsWith("device ") }.joinToString("\n"))
+            val listed = text.lines().filter { it.startsWith("device ") }
+            println(listed.joinToString("\n"))
             assertEquals(text.takeLast(6000), 0, process.exitValue())
-            assertTrue(text.takeLast(6000), text.lines().any { it.startsWith("device GPU ") })
             assertTrue(text.takeLast(6000), "unregistered" in text.lines())
+            assertTrue(text.takeLast(6000), listed.all { it.startsWith("device GPU ") })
+            val cards = readHardwareReport().graphics.filterNot { it.virtual }
+            assertTrue("the plugin lists ${listed.size} devices for ${cards.map { it.name }}:\n${text.takeLast(6000)}",
+                listed.size >= cards.size)
         } finally {
             process.destroyForcibly().waitFor()
         }

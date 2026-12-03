@@ -61,7 +61,7 @@ class GpuSelfTestContractTest {
     fun everyDawnNumberOpensTheDeviceTheLoaderListPutsThereEvenWithEveryDriverListedTwice() {
         assumeTrue("Linux's Vulkan loader", System.getProperty("os.name").startsWith("Linux"))
         val library = GpuRuntimeFixture.installedLibrary(temporary.root)
-        val manifests = listOf("/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/local/share/vulkan/icd.d")
+        val manifests = Lavapipe.driverFolders
             .flatMap { folder -> File(folder).listFiles { file -> file.extension == "json" }.orEmpty().sorted() }
         assumeTrue("no Vulkan driver manifest here", manifests.isNotEmpty())
         val copies = temporary.newFolder("second-manifests")
@@ -78,6 +78,11 @@ class GpuSelfTestContractTest {
                 assertEquals("$name is tested under its first number", doubled.adapters.indexOf(name), adapter)
             }
         }
+        if (doubled.devices == 0) {
+            // A CI runner without a graphics card: ONNX Runtime finds none, so no session can name an adapter.
+            println("ONNX Runtime lists no graphics card here; Dawn's adapters are not opened")
+            return
+        }
         for (adapter in doubled.adapters.indices) {
             val run = DawnProbeRun.of(library, twice, adapter)
             println("Dawn adapter $adapter: ${run.opened}")
@@ -88,6 +93,7 @@ class GpuSelfTestContractTest {
     /** One [DawnAdapterProbe] process with the loader reading [manifests], and what it printed. */
     private class DawnProbeRun(val output: String) {
         val adapters: List<String> = output.lines().filter { it.startsWith("probe adapter ") }.map { it.substringAfter(": ") }
+        val devices: Int = output.lines().first { it.startsWith("probe devices ") }.removePrefix("probe devices ").toInt()
         val candidates: Map<Int, GpuCandidate> = output.lines().first { it.startsWith("probe candidates ") }
             .removePrefix("probe candidates ").let { Json.decodeFromString(it) }
 
@@ -121,19 +127,43 @@ class GpuSelfTestContractTest {
     @Test
     fun theAcceleratorDecidesForThisComputerAndRunsTheDetectorOnTheCardItAdopts() {
         val library = GpuRuntimeFixture.installedLibrary(temporary.root)
+        val text = runAccelerator(library)
+        val verdict = text.lines().first { it.startsWith("probe verdict ") }
+        if ("outcome=Faster" in verdict) {
+            assertTrue(text.takeLast(6000), text.lines().any { it.startsWith("probe detector on the card ") })
+        }
+    }
+
+    /**
+     * A CI runner's Vulkan, lavapipe alone — on this computer too, whatever cards ONNX Runtime finds:
+     * the processor's own Vulkan device is no card, so the verdict is that there is none (not that
+     * the self-test failed), and the app keeps the processor.
+     */
+    @Test
+    fun withLavapipeAloneTheAcceleratorFindsNoCardAndKeepsTheProcessor() {
+        assumeTrue("lavapipe's manifest is not installed here", Lavapipe.manifests.isNotEmpty())
+        val library = GpuRuntimeFixture.installedLibrary(temporary.root)
+        val text = runAccelerator(library, Lavapipe::only)
+        val verdict = text.lines().first { it.startsWith("probe verdict ") }
+        assertTrue(verdict, "outcome=${GpuOutcome.NoGraphicsCard}," in verdict)
+        assertTrue(text.takeLast(6000), text.lines().none { it.startsWith("probe detector on the card ") })
+    }
+
+    /** [GpuAcceleratorProbe] in a JVM of its own, set up by [configure]: what it printed, once it ended well. */
+    private fun runAccelerator(library: File, configure: (ProcessBuilder) -> Unit = {}): String {
         val output = File(temporary.root, "accelerator.log")
-        val process = ProcessBuilder(ChildJvm.command(GpuAcceleratorProbe::class.java, "512m", listOf(library.absolutePath)))
-            .directory(temporary.root).redirectErrorStream(true).redirectOutput(output).start()
+        val builder = ProcessBuilder(ChildJvm.command(GpuAcceleratorProbe::class.java, "512m", listOf(library.absolutePath)))
+            .directory(temporary.root).redirectErrorStream(true).redirectOutput(output)
+        configure(builder)
+        val process = builder.start()
         try {
             assertTrue("the accelerator's process timed out", process.waitFor(180, TimeUnit.SECONDS))
             val text = output.readText()
             text.lines().filter { it.startsWith("probe ") || "[ai]" in it }.forEach(::println)
             assertEquals(text.takeLast(6000), 0, process.exitValue())
-            val verdict = text.lines().firstOrNull { it.startsWith("probe verdict ") }
-            assertTrue(text.takeLast(6000), verdict != null)
-            if ("outcome=Faster" in verdict!!) {
-                assertTrue(text.takeLast(6000), text.lines().any { it.startsWith("probe detector on the card ") })
-            }
+            assertTrue(text.takeLast(6000), text.lines().any { it.startsWith("probe verdict ") })
+            assertTrue(text.takeLast(6000), "probe done" in text.lines())
+            return text
         } finally {
             process.destroyForcibly().waitFor()
         }
@@ -142,8 +172,9 @@ class GpuSelfTestContractTest {
 
 /**
  * Dawn's adapters as the self-test numbers them, in a JVM of its own: the loader's devices in
- * Dawn's order and the cards to test, then — when the argument names one — a session on that
- * adapter, which makes the loader name the device it creates when `VK_LOADER_DEBUG` asks it to.
+ * Dawn's order, how many devices the plugin lists, and the cards to test, then — when the argument
+ * names an adapter and the plugin has a device to name it with — a session on that adapter, which
+ * makes the loader name the device it creates when `VK_LOADER_DEBUG` asks it to.
  */
 object DawnAdapterProbe {
     @JvmStatic
@@ -156,8 +187,9 @@ object DawnAdapterProbe {
         }
         val vulkan = vulkanInDawnOrder(checkNotNull(VulkanDevices.list()) { "the Vulkan loader lists nothing" })
         vulkan.forEachIndexed { index, device -> println("probe adapter $index: ${device.name}") }
+        println("probe devices ${devices.size}")
         println("probe candidates " + Json.encodeToString(dawnCandidates(devices, OrtEpDevice::candidate)))
-        if (adapter in vulkan.indices) {
+        if (adapter in vulkan.indices && devices.isNotEmpty()) {
             val model = checkNotNull(BundledModelFiles.Classpath.open(AiModelCatalog.DETECTION_MODEL.fileName)).use { it.readBytes() }
             OrtSession.SessionOptions().use { options ->
                 options.addExecutionProvider(listOf(devices.first()), mapOf(ADAPTER_OPTION to adapter.toString()))

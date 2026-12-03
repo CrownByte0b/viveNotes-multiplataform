@@ -43,6 +43,36 @@ class CiTestDiagnosticsTest {
         }
     }
 
+    /**
+     * The graphics card tests skip without the WebGPU plugin or without lavapipe, so the job that
+     * runs them on a hosted runner has the plugin downloaded, installs lavapipe and checks that it
+     * is the Vulkan device before running them, with the same progress, timeout and reports as the
+     * desktop tests.
+     */
+    @Test
+    fun theWebGpuJobRunsTheGraphicsCardTestsOnLavapipeWithThePluginDownloaded() {
+        val root = File(System.getProperty("vivenotes.test.projectRoot"))
+        val workflow = File(root, ".github/workflows/desktop-tests.yml").readText()
+        val job = workflow.substringAfter("\n  webgpu:\n", "").let { rest ->
+            Regex("\n  [a-z][a-z0-9-]*:\n").find(rest)?.let { rest.substring(0, it.range.first) } ?: rest
+        }
+        assertTrue(job.isNotEmpty(), "desktop-tests.yml has a webgpu job")
+        assertTrue(job.contains("runs-on: ubuntu-latest"), job)
+        assertTrue(job.contains("VIVE_GPU_RUNTIME_DOWNLOAD: \"1\""), "the plugin is downloaded, not skipped")
+        assertTrue(job.contains("libvulkan1") && job.contains("mesa-vulkan-drivers"), "the loader and lavapipe are installed")
+        assertTrue(job.contains("vulkaninfo --summary") && job.contains("llvmpipe"), "lavapipe is checked to be the device")
+        assertTrue(job.contains("./.github/actions/one-note-converter"), "shared's resources build the OneNote converter")
+        val steps = job.split("      - ")
+        val run = steps.single { it.contains(":shared:jvmTest") }
+        val command = run.lineSequence().single { it.contains(":shared:jvmTest") }.trim().split(Regex("\\s+"))
+        assertTrue(command.containsAll(listOf("'com.vivenotes.ai.Gpu*'", "'com.vivenotes.ai.VulkanDevicesTest'")), run)
+        assertTrue(command.containsAll(listOf("--console=plain", "--continue")), run)
+        assertEquals(".github/scripts/ci-tests.init.gradle", command.getOrNull(command.indexOf("--init-script") + 1), run)
+        assertTrue(Regex("timeout-minutes: (?:[12][0-9]|30)\\b").containsMatchIn(run), "bound the test step to 10–30 minutes")
+        assertTrue(steps.indexOf(run) > steps.indexOfFirst { it.contains("vulkaninfo --summary") }, "lavapipe is checked first")
+        assertTrue(job.contains("shared/build/test-results/"), "the reports are uploaded")
+    }
+
     @Test
     fun ciInitScriptReportsTestProgressAndStopsAStalledTestWorker() {
         assumeTrue(!System.getProperty("os.name").startsWith("Windows"))

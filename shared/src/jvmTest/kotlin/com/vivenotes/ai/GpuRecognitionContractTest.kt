@@ -25,11 +25,13 @@ import kotlin.math.abs
 /**
  * Convert to text's graphs on this computer's own graphics card against the processor. The pinned
  * plugin is installed as the app installs it ([GpuRuntimeFixture]; skipped without it), and the
- * accelerator decides as the app's does, in a JVM of its own. When it adopts a card, a printed
- * picture reads the same text in the same places there, and the layout model, when the development
- * profile has it, finds the same regions. The times are printed, not judged. Opening graphs on the
- * card prints no ONNX Runtime warnings into the app's output: those it gives there are about work it
- * keeps on the processor on purpose.
+ * accelerator decides as the app's does, in a JVM of its own. The engine it serves reads a printed
+ * picture with the same text in the same places as an engine on the processor, and the layout
+ * model, when the development profile has it, finds the same regions: on the card when it adopts
+ * one, and on the processor — the app's fallback, as on a CI runner — when it does not, with no
+ * graph opened on a card then. The times are printed, not judged. Opening graphs on the card prints
+ * no ONNX Runtime warnings into the app's output: those it gives there are about work it keeps on
+ * the processor on purpose.
  */
 class GpuRecognitionContractTest {
     @get:Rule
@@ -49,6 +51,9 @@ class GpuRecognitionContractTest {
             text.lines().filter { it.startsWith("probe ") || "[ai]" in it }.forEach(::println)
             assertEquals(text.takeLast(6000), 0, process.exitValue())
             assertTrue(text.takeLast(6000), "probe done" in text.lines())
+            val adopted = "outcome=${GpuOutcome.Faster}," in text.lines().first { it.startsWith("probe verdict ") }
+            val onCard = text.lines().filter { "[ai] opened" in it && " session on " in it }
+            assertTrue(text.takeLast(6000), if (adopted) onCard.any { "opened Text session on " in it } else onCard.isEmpty())
             val warnings = text.lines().filter { "[W:onnxruntime" in it }
             assertTrue("ONNX Runtime warned:\n${warnings.joinToString("\n")}", warnings.isEmpty())
         } finally {
@@ -71,9 +76,9 @@ class GpuRecognitionContractTest {
 }
 
 /**
- * The app's engine on the card the accelerator adopts, against one on the processor, over the
- * models directory `args[0]`. Exits normally, so a driver that crashes on the way out fails the
- * test as it would crash the app.
+ * The app's engine as the accelerator serves it — on the card it adopts, else on the processor —
+ * against one on the processor, over the models directory `args[0]`. Exits normally, so a driver
+ * that crashes on the way out fails the test as it would crash the app.
  */
 object GpuRecognitionProbe {
     @JvmStatic
@@ -91,44 +96,43 @@ object GpuRecognitionProbe {
         check(accelerator.device() == null) { "a card before its self-test" }
         val verdict = withTimeout(150_000) { accelerator.state.first { it is GpuAcceleration.Tested } as GpuAcceleration.Tested }.verdict
         println("probe verdict $verdict")
-        if (verdict.outcome == GpuOutcome.Faster) {
-            val processor = OnnxInkRecognitionEngine(models)
-            val card = OnnxInkRecognitionEngine(models, log = log, graphicsCard = accelerator)
-            try {
-                picture().use { picture ->
-                    val expected = processor.recognizeImageText(picture)
-                    val read = card.recognizeImageText(picture)
-                    check(expected.lines.size == 3) { "the processor read ${expected.text}" }
-                    check(read.lines.map { it.text } == expected.lines.map { it.text }) { "the card read ${read.text}, the processor ${expected.text}" }
-                    read.lines.zip(expected.lines).forEach { (line, reference) ->
-                        val stray = line.corners.zip(reference.corners).maxOf { (a, b) -> a.distanceTo(b) }
-                        check(stray <= 1.5f) { "\"${line.text}\" is $stray px from where the processor found it" }
-                        check(abs(line.confidence - reference.confidence) <= 0.01f) { "\"${line.text}\": ${line.confidence} against ${reference.confidence}" }
-                    }
-                    println("probe picture: processor %.1f ms, card %.1f ms".format(Locale.ROOT,
-                        median { processor.recognizeImageText(picture) }, median { card.recognizeImageText(picture) }))
+        val processor = OnnxInkRecognitionEngine(models)
+        // On the card it adopted, or — with none — on the processor, as the app falls back.
+        val accelerated = OnnxInkRecognitionEngine(models, log = log, graphicsCard = accelerator)
+        try {
+            picture().use { picture ->
+                val expected = processor.recognizeImageText(picture)
+                val read = accelerated.recognizeImageText(picture)
+                check(expected.lines.size == 3) { "the processor read ${expected.text}" }
+                check(read.lines.map { it.text } == expected.lines.map { it.text }) { "the accelerated engine read ${read.text}, the processor ${expected.text}" }
+                read.lines.zip(expected.lines).forEach { (line, reference) ->
+                    val stray = line.corners.zip(reference.corners).maxOf { (a, b) -> a.distanceTo(b) }
+                    check(stray <= 1.5f) { "\"${line.text}\" is $stray px from where the processor found it" }
+                    check(abs(line.confidence - reference.confidence) <= 0.01f) { "\"${line.text}\": ${line.confidence} against ${reference.confidence}" }
                 }
-                if (models.installedPictureLayoutFile() != null) {
-                    page().use { page ->
-                        val expected = regions(checkNotNull(processor.detectLayout(page)), page)
-                        val found = regions(checkNotNull(card.detectLayout(page)), page)
-                        check(expected.isNotEmpty()) { "the processor found no regions" }
-                        check(found.map { it.kind } == expected.map { it.kind }) { "the card found $found, the processor $expected" }
-                        found.zip(expected).forEach { (region, reference) ->
-                            val stray = listOf(region.box.left - reference.box.left, region.box.top - reference.box.top,
-                                region.box.right - reference.box.right, region.box.bottom - reference.box.bottom).maxOf { abs(it) }
-                            check(stray <= 2f) { "$region is $stray px from $reference" }
-                        }
-                        println("probe layout: processor %.1f ms, card %.1f ms".format(Locale.ROOT,
-                            median { processor.detectLayout(page) }, median { card.detectLayout(page) }))
-                    }
-                } else {
-                    println("probe layout: no layout model in the development profile")
-                }
-            } finally {
-                processor.close()
-                card.close()
+                println("probe picture: processor %.1f ms, accelerated %.1f ms".format(Locale.ROOT,
+                    median { processor.recognizeImageText(picture) }, median { accelerated.recognizeImageText(picture) }))
             }
+            if (models.installedPictureLayoutFile() != null) {
+                page().use { page ->
+                    val expected = regions(checkNotNull(processor.detectLayout(page)), page)
+                    val found = regions(checkNotNull(accelerated.detectLayout(page)), page)
+                    check(expected.isNotEmpty()) { "the processor found no regions" }
+                    check(found.map { it.kind } == expected.map { it.kind }) { "the accelerated engine found $found, the processor $expected" }
+                    found.zip(expected).forEach { (region, reference) ->
+                        val stray = listOf(region.box.left - reference.box.left, region.box.top - reference.box.top,
+                            region.box.right - reference.box.right, region.box.bottom - reference.box.bottom).maxOf { abs(it) }
+                        check(stray <= 2f) { "$region is $stray px from $reference" }
+                    }
+                    println("probe layout: processor %.1f ms, accelerated %.1f ms".format(Locale.ROOT,
+                        median { processor.detectLayout(page) }, median { accelerated.detectLayout(page) }))
+                }
+            } else {
+                println("probe layout: no layout model in the development profile")
+            }
+        } finally {
+            processor.close()
+            accelerated.close()
         }
         accelerator.close()
         models.close()
