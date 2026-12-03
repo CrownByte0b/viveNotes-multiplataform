@@ -73,7 +73,7 @@ object CrashingSelfTest {
 object ChattySelfTest {
     internal val REPORT = GpuSelfTestReport(
         adapter = 0,
-        candidates = listOf(GpuCandidate(0x10de, 0x2702, discrete = true, pciSlot = "0000:01:00.0")),
+        candidates = mapOf(0 to GpuCandidate(0x10de, 0x2702, discrete = true, pciSlot = "0000:01:00.0")),
         processorMillis = 44.9, graphicsMillis = 5.6, firstRunMillis = 46.0, difference = 2.1e-5,
     )
 

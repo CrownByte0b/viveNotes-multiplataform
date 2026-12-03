@@ -41,7 +41,7 @@ class GpuAcceleratorTest {
 
     /** This machine's numbers from `benchmarks/onnx-gpu/`: the RTX eight times faster, the Radeon three times slower. */
     private fun measured(adapter: Int, processor: Double, graphics: Double, difference: Double = 2.1e-5) =
-        GpuSelfTestReport(adapter, listOf(rtx, radeon), processor, graphics, firstRunMillis = graphics * 8, difference = difference)
+        GpuSelfTestReport(adapter, mapOf(0 to rtx, 1 to radeon), processor, graphics, firstRunMillis = graphics * 8, difference = difference)
 
     private val thisMachine = mapOf(0 to measured(0, 44.9, 5.6), 1 to measured(1, 44.9, 129.0))
 
@@ -176,7 +176,8 @@ class GpuAcceleratorTest {
         advanceUntilIdle()
         assertEquals(listOf(0, 1), harness.selfTest.adapters)
         assertTrue(harness.events.toString(),
-            "ViveNotes DEBUG [ai] graphics card self-test started: the graphics devices or their drivers changed" in harness.events)
+            "ViveNotes DEBUG [ai] graphics card self-test started: " +
+                "the saved verdict is for other cards, drivers or runtimes, or an older self-test" in harness.events)
         assertEquals(faster(), harness.preferences.loadGpuVerdict())
         assertNotNull(harness.accelerator.device())
         harness.accelerator.close()
@@ -184,7 +185,7 @@ class GpuAcceleratorTest {
 
     @Test
     fun aCardSlowerThanTheProcessorIsNeverRegisteredOrTestedAgain() = runTest {
-        val harness = Harness(this, selfTest = FakeSelfTest(mapOf(0 to GpuSelfTestReport(0, listOf(radeon), 44.9, 129.0, 900.0, 1e-5))))
+        val harness = Harness(this, selfTest = FakeSelfTest(mapOf(0 to GpuSelfTestReport(0, mapOf(0 to radeon), 44.9, 129.0, 900.0, 1e-5))))
         assertNull(harness.accelerator.device())
         advanceUntilIdle()
         val verdict = GpuVerdict(key("this computer"), GpuOutcome.Slower, adapter = null, device = "AMD Raphael",
@@ -429,7 +430,7 @@ class GpuAcceleratorTest {
         assertEquals(GpuVerdict("k", GpuOutcome.Failed),
             gpuVerdict("k", listOf(measured(0, 44.9, 5.6, difference = 0.3)), names::get))
         assertEquals(GpuVerdict("k", GpuOutcome.Failed),
-            gpuVerdict("k", listOf(GpuSelfTestReport(0, listOf(rtx), error = "OrtException: Failed to get a WebGPU device")), names::get))
+            gpuVerdict("k", listOf(GpuSelfTestReport(0, mapOf(0 to rtx), error = "OrtException: Failed to get a WebGPU device")), names::get))
         assertEquals(GpuVerdict("k", GpuOutcome.Failed),
             gpuVerdict("k", listOf(GpuSelfTestReport(0, error = "OrtException: cannot load the plugin")), names::get))
         assertEquals(GpuVerdict("k", GpuOutcome.NoGraphicsCard), gpuVerdict("k", listOf(GpuSelfTestReport(0)), names::get))
@@ -448,6 +449,67 @@ class GpuAcceleratorTest {
         assertEquals("without slots or a discrete mark the listed order stands", windows, inDawnOrder(windows) { it })
     }
 
+    /** This machine as its Vulkan loader lists it. */
+    private val rtxVulkan = VulkanDevice(0x10de, 0x2702, VulkanDevice.DISCRETE, "0000:01:00.0", "NVIDIA GeForce RTX 4080 SUPER")
+    private val radeonVulkan = VulkanDevice(0x1002, 0x164e, VulkanDevice.INTEGRATED, "0000:10:00.0",
+        "AMD Ryzen 9 7900X 12-Core Processor (RADV RAPHAEL_MENDOCINO)")
+    private val llvmpipe = VulkanDevice(0x10005, 0, VulkanDevice.CPU, null, "llvmpipe (LLVM 22.1.8, 256 bits)")
+
+    @Test
+    fun eachCardIsTestedOnceUnderTheNumberDawnGivesItEvenWhenTheLoaderListsItTwice() {
+        assertEquals("the host", mapOf(0 to rtx, 1 to radeon), vulkanCandidates(listOf(rtxVulkan, radeonVulkan, llvmpipe)))
+        // Flatpak's runtime: each driver's manifest is found under two paths, so every card is listed twice.
+        val sandbox = listOf(rtxVulkan, rtxVulkan, radeonVulkan, radeonVulkan, llvmpipe, llvmpipe)
+        assertEquals("the sandbox", mapOf(0 to rtx, 2 to radeon), vulkanCandidates(sandbox))
+        assertEquals(listOf(rtxVulkan, rtxVulkan, radeonVulkan, radeonVulkan, llvmpipe, llvmpipe), vulkanInDawnOrder(sandbox))
+        // Mesa's device-select layer may list the integrated card first; Dawn still numbers the discrete one first.
+        assertEquals(mapOf(0 to rtx, 1 to radeon), vulkanCandidates(listOf(llvmpipe, radeonVulkan, rtxVulkan)))
+        assertEquals("a processor is no card", emptyMap<Int, GpuCandidate>(), vulkanCandidates(listOf(llvmpipe)))
+        val venus = VulkanDevice(0x1af4, 0x1050, VulkanDevice.VIRTUAL, "0000:00:02.0", "Virtio-GPU Venus")
+        assertEquals("a virtual card is numbered, not tested", mapOf(0 to rtx), vulkanCandidates(listOf(venus, rtxVulkan)))
+        val twin = rtxVulkan.copy(pciSlot = "0000:02:00.0")
+        assertEquals("two cards of one model in two slots", mapOf(0 to rtx, 1 to rtx.copy(pciSlot = "0000:02:00.0")),
+            vulkanCandidates(listOf(rtxVulkan, twin)))
+        val unslotted = rtxVulkan.copy(pciSlot = null)
+        assertEquals("without slots two of one model are one", mapOf(0 to rtx.copy(pciSlot = null)),
+            vulkanCandidates(listOf(unslotted, unslotted)))
+    }
+
+    @Test
+    fun theLoadersListComesFirstAndOnnxRuntimesIsNumberedWhereThereIsNone() {
+        assertEquals(mapOf(0 to rtx, 2 to radeon),
+            dawnCandidates(listOf(radeon, rtx), { it }, vulkan = { listOf(rtxVulkan, rtxVulkan, radeonVulkan, radeonVulkan) }))
+        assertEquals(mapOf(0 to rtx, 1 to radeon), dawnCandidates(listOf(radeon, rtx), { it }, vulkan = { null }))
+        assertEquals("nothing where the plugin lists no card", emptyMap<Int, GpuCandidate>(),
+            dawnCandidates(emptyList<GpuCandidate>(), { it }, vulkan = { listOf(rtxVulkan) }))
+    }
+
+    /** Regression: in the Flatpak, adapter 1 is the RTX again, and the verdict named the Radeon after its place in a list. */
+    @Test
+    fun theVerdictNamesTheCardDawnsNumberIsNotTheOneAtThatPlace() {
+        val sandbox = mapOf(0 to rtx, 2 to radeon)
+        val verdict = gpuVerdict("k", listOf(
+            GpuSelfTestReport(0, sandbox, 45.0, 30.0, 240.0, 2.1e-5),
+            GpuSelfTestReport(2, sandbox, 45.0, 5.5, 44.0, 2.1e-5),
+        ), names::get)
+        assertEquals(2, verdict.adapter)
+        assertEquals("AMD Raphael", verdict.device)
+    }
+
+    @Test
+    fun theSelfTestAsksForEachCardTheFirstProcessListsAndForNoOtherNumber() = runTest {
+        val sandbox = mapOf(0 to rtx, 2 to radeon)
+        val harness = Harness(this, selfTest = FakeSelfTest(mapOf(
+            0 to GpuSelfTestReport(0, sandbox, 44.9, 5.6, 45.0, 2.1e-5),
+            2 to GpuSelfTestReport(2, sandbox, 44.9, 129.0, 900.0, 2.1e-5),
+        )))
+        assertNull(harness.accelerator.device())
+        advanceUntilIdle()
+        assertEquals(listOf(0, 2), harness.selfTest.adapters)
+        assertEquals(faster(), harness.preferences.loadGpuVerdict())
+        harness.accelerator.close()
+    }
+
     @Test
     fun onlyTheSelfTestsOwnLineIsItsReport() {
         val report = measured(0, 44.9, 5.6)
@@ -458,7 +520,7 @@ class GpuAcceleratorTest {
         assertNull(selfTestReport(" " + line))
         assertTrue(report.agrees)
         assertEquals(44.9 / 5.6, report.speedup!!, 1e-9)
-        assertFalse(GpuSelfTestReport(0, listOf(rtx), error = "x").measured)
+        assertFalse(GpuSelfTestReport(0, mapOf(0 to rtx), error = "x").measured)
     }
 
     @Test

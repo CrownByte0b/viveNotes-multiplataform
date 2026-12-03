@@ -37,5 +37,6 @@ class ModelNoticeTest {
         assertTrue("ai/NOTICE.md credits another ONNX Runtime than $version",
             "`com.microsoft.onnxruntime:onnxruntime:$version`" in notice)
         assertTrue(gpuVerdictFingerprint().startsWith("plugin ${AiModelCatalog.GPU_RUNTIME_VERSION}\nonnxruntime $version\n"))
+        assertTrue(gpuVerdictFingerprint().endsWith("self-test $GPU_SELF_TEST_VERSION\n"))
     }
 }

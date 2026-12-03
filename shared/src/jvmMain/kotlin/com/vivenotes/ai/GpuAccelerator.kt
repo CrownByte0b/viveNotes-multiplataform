@@ -1,7 +1,6 @@
 package com.vivenotes.ai
 
 import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtEpDevice
 import ai.onnxruntime.OrtHardwareDevice
 import ai.onnxruntime.OrtSession
 import com.vivenotes.diagnostics.DebugLog
@@ -276,7 +275,8 @@ class GpuAccelerator internal constructor(
     private fun startTest(library: File) {
         if (closed || testing?.isActive == true) return
         val key = key ?: return
-        val reason = if (verdict == null) "no verdict yet" else "the graphics devices or their drivers changed"
+        val reason = if (verdict == null) "no verdict yet"
+            else "the saved verdict is for other cards, drivers or runtimes, or an older self-test"
         testing = scope.launch { runSelfTest(library, key, reason) }
     }
 
@@ -284,9 +284,10 @@ class GpuAccelerator internal constructor(
         publish(GpuAcceleration.Testing)
         log.event("ai") { "graphics card self-test started: $reason" }
         val verdict = try {
+            // Adapter 0 is the first card wherever there is one; its process lists the rest.
             val first = selfTest.test(library, 0)
-            val adapters = first.candidates.size.coerceAtMost(MAX_ADAPTERS)
-            val reports = listOf(first) + (1 until adapters).map { adapter -> selfTest.test(library, adapter) }
+            val others = first.candidates.keys.take(MAX_ADAPTERS).filter { it != 0 }
+            val reports = listOf(first) + others.map { adapter -> selfTest.test(library, adapter) }
             reports.forEach { report -> log.event("ai") { "graphics card self-test: ${report.describe()}" } }
             gpuVerdict(key, reports, nameOf)
         } catch (cancelled: CancellationException) {
@@ -311,20 +312,20 @@ class GpuAccelerator internal constructor(
     }
 
     private companion object {
-        /** More adapters than this are tested no further: no desktop has five graphics cards worth it. */
+        /** More cards than this are tested no further: no desktop has five graphics cards worth it. */
         const val MAX_ADAPTERS = 4
     }
 }
 
 /**
- * The verdict [reports] add up to, one per Dawn adapter, the first listing the candidates. The
- * adapter that ran fastest against its own process's processor wins, if it ran at least
+ * The verdict [reports] add up to, one per Dawn adapter tested, the first listing the candidates.
+ * The adapter that ran fastest against its own process's processor wins, if it ran at least
  * [GPU_MIN_SPEEDUP] times as fast and computed the same; [name] names the card a verdict mentions.
  */
 internal fun gpuVerdict(key: String, reports: List<GpuSelfTestReport>, name: (GpuCandidate) -> String?): GpuVerdict {
     val candidates = reports.firstOrNull()?.candidates.orEmpty()
     val best = reports.filter { it.agrees }.maxByOrNull { it.speedup ?: 0.0 }
-    fun named(report: GpuSelfTestReport) = candidates.getOrNull(report.adapter)?.let(name)
+    fun named(report: GpuSelfTestReport) = candidates[report.adapter]?.let(name)
     return when {
         best != null && (best.speedup ?: 0.0) >= GPU_MIN_SPEEDUP ->
             GpuVerdict(key, GpuOutcome.Faster, best.adapter, named(best), best.processorMillis, best.graphicsMillis)
@@ -393,27 +394,37 @@ internal fun selfTestReport(line: String): GpuSelfTestReport? =
     if (!line.startsWith(GpuSelfTest.REPORT)) null
     else runCatching { reportJson.decodeFromString<GpuSelfTestReport>(line.removePrefix(GpuSelfTest.REPORT)) }.getOrNull()
 
-/** What a verdict holds for: the plugin and ONNX Runtime, then the graphics devices and drivers. */
+/**
+ * What a verdict holds for: the plugin and ONNX Runtime, then the graphics devices and drivers, and
+ * the self-test that reached it ([GPU_SELF_TEST_VERSION]).
+ */
 internal fun gpuVerdictFingerprint(): String =
     "plugin ${AiModelCatalog.GPU_RUNTIME_VERSION}\n" +
         // The jar's manifest gives its version without loading the native runtime.
         "onnxruntime ${OrtEnvironment::class.java.`package`?.implementationVersion ?: "unknown"}\n" +
-        graphicsFingerprint()
+        graphicsFingerprint() +
+        "self-test $GPU_SELF_TEST_VERSION\n"
 
-/** Registers the plugin into this process's ONNX environment; its devices in Dawn's order. */
+/**
+ * Raised when the self-test changes what it measures or how it numbers the cards, so a verdict it
+ * reached before is reached again. 2: Dawn's numbers from the Vulkan loader on Linux, where a card
+ * listed twice had made the verdict name the wrong card.
+ */
+internal const val GPU_SELF_TEST_VERSION = 2
+
+/**
+ * Registers the plugin into this process's ONNX environment. Sessions name Dawn's adapter with
+ * [ADAPTER_OPTION], which is what picks it, and get the plugin's first device: Dawn's numbers do
+ * not follow ONNX Runtime's list, which has no number for a card listed twice.
+ */
 internal fun registerGpuRuntime(library: File): GpuProviders {
     val environment = OrtEnvironment.getEnvironment()
     environment.registerExecutionProviderLibrary(AiModelCatalog.GPU_RUNTIME_PROVIDER, library.absolutePath)
-    val devices = inDawnOrder(
-        environment.epDevices.filter {
-            it.epName == AiModelCatalog.GPU_RUNTIME_PROVIDER && it.device.type == OrtHardwareDevice.OrtHardwareDeviceType.GPU
-        },
-        OrtEpDevice::candidate,
-    )
-    check(devices.isNotEmpty()) { "the WebGPU runtime lists no graphics device" }
+    val device = checkNotNull(environment.epDevices.firstOrNull {
+        it.epName == AiModelCatalog.GPU_RUNTIME_PROVIDER && it.device.type == OrtHardwareDevice.OrtHardwareDeviceType.GPU
+    }) { "the WebGPU runtime lists no graphics device" }
     return GpuProviders { options, adapter ->
-        options.addExecutionProvider(listOf(devices.getOrElse(adapter) { devices.first() }),
-            mapOf(ADAPTER_OPTION to adapter.toString()))
+        options.addExecutionProvider(listOf(device), mapOf(ADAPTER_OPTION to adapter.toString()))
     }
 }
 
@@ -424,7 +435,7 @@ private fun GpuSelfTestReport.describe(): String = when {
         .format(Locale.ROOT, processorMillis, graphicsMillis, firstRunMillis ?: 0.0, difference)
     error != null -> "adapter $adapter failed: $error"
     candidates.isEmpty() -> "no graphics device listed"
-    else -> "no adapter $adapter"
+    else -> "adapter $adapter is no card to test; cards at ${candidates.keys.joinToString()}"
 }
 
 private fun GpuVerdict.describe(): String = buildString {

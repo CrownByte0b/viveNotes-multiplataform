@@ -2,6 +2,8 @@ package com.vivenotes.ai
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtEpDevice
+import ai.onnxruntime.OrtHardwareDevice
 import ai.onnxruntime.OrtSession
 import com.vivenotes.diagnostics.DebugLog
 import com.vivenotes.platform.ChildJvm
@@ -10,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -37,15 +40,82 @@ class GpuSelfTestContractTest {
         val runner = ChildJvmGpuSelfTest()
         val first = runner.test(library, 0)
         assumeTrue("the plugin lists no graphics card here: $first", first.candidates.isNotEmpty() || first.error != null)
-        val reports = listOf(first) + (1 until first.candidates.size).map { runner.test(library, it) }
+        val reports = listOf(first) + first.candidates.keys.filter { it != 0 }.map { runner.test(library, it) }
         reports.forEach { println("self-test: $it") }
         for (report in reports) {
             assertTrue(report.toString(), report.measured)
             assertTrue(report.toString(), report.agrees)
             assertEquals(first.candidates, report.candidates)
         }
-        val beyond = first.candidates.size
+        val beyond = first.candidates.keys.max() + 1
         assertEquals("no adapter past the candidates", GpuSelfTestReport(beyond, first.candidates), runner.test(library, beyond))
+    }
+
+    /**
+     * Dawn's numbers as this computer's Vulkan loader gives them, with every driver listed once and
+     * then twice, as Flatpak's runtime lists them: the device each number opens — the loader names
+     * it as it creates it — is the one [vulkanInDawnOrder] puts there, and the cards to test are the
+     * same cards, each under its first number.
+     */
+    @Test
+    fun everyDawnNumberOpensTheDeviceTheLoaderListPutsThereEvenWithEveryDriverListedTwice() {
+        assumeTrue("Linux's Vulkan loader", System.getProperty("os.name").startsWith("Linux"))
+        val library = GpuRuntimeFixture.installedLibrary(temporary.root)
+        val manifests = listOf("/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/local/share/vulkan/icd.d")
+            .flatMap { folder -> File(folder).listFiles { file -> file.extension == "json" }.orEmpty().sorted() }
+        assumeTrue("no Vulkan driver manifest here", manifests.isNotEmpty())
+        val copies = temporary.newFolder("second-manifests")
+        val twice = manifests + manifests.mapIndexed { index, manifest -> manifest.copyTo(File(copies, "$index-${manifest.name}")) }
+
+        val single = DawnProbeRun.of(library, manifests, adapter = -1)
+        val doubled = DawnProbeRun.of(library, twice, adapter = -1)
+        assertEquals("each driver listed twice", single.adapters.size * 2, doubled.adapters.size)
+        assertEquals(single.candidates.values.toList(), doubled.candidates.values.toList())
+        for (adapter in doubled.candidates.keys) {
+            val name = doubled.adapters[adapter]
+            // Two cards of one model share a name; a name listed once per manifest is one card.
+            if (doubled.adapters.count { it == name } == 2) {
+                assertEquals("$name is tested under its first number", doubled.adapters.indexOf(name), adapter)
+            }
+        }
+        for (adapter in doubled.adapters.indices) {
+            val run = DawnProbeRun.of(library, twice, adapter)
+            println("Dawn adapter $adapter: ${run.opened}")
+            assertEquals(run.output.takeLast(4000), listOf(doubled.adapters[adapter]), run.opened)
+        }
+    }
+
+    /** One [DawnAdapterProbe] process with the loader reading [manifests], and what it printed. */
+    private class DawnProbeRun(val output: String) {
+        val adapters: List<String> = output.lines().filter { it.startsWith("probe adapter ") }.map { it.substringAfter(": ") }
+        val candidates: Map<Int, GpuCandidate> = output.lines().first { it.startsWith("probe candidates ") }
+            .removePrefix("probe candidates ").let { Json.decodeFromString(it) }
+
+        /** The devices the loader created, by its name for them. */
+        val opened: List<String> = Regex("Using \"([^\"]*)\" with driver").findAll(output).map { it.groupValues[1] }.toList()
+
+        companion object {
+            fun of(library: File, manifests: List<File>, adapter: Int): DawnProbeRun {
+                val output = File.createTempFile("dawn-probe", ".log")
+                try {
+                    val builder = ProcessBuilder(ChildJvm.command(DawnAdapterProbe::class.java, "512m",
+                        listOf(library.absolutePath, adapter.toString()))).redirectErrorStream(true).redirectOutput(output)
+                    builder.environment()["VK_DRIVER_FILES"] = manifests.joinToString(File.pathSeparator)
+                    builder.environment()["VK_LOADER_DEBUG"] = "driver"
+                    val process = builder.start()
+                    try {
+                        assertTrue("the probe timed out", process.waitFor(60, TimeUnit.SECONDS))
+                        val text = output.readText()
+                        assertEquals(text.takeLast(4000), 0, process.exitValue())
+                        return DawnProbeRun(text)
+                    } finally {
+                        process.destroyForcibly().waitFor()
+                    }
+                } finally {
+                    output.delete()
+                }
+            }
+        }
     }
 
     @Test
@@ -67,6 +137,40 @@ class GpuSelfTestContractTest {
         } finally {
             process.destroyForcibly().waitFor()
         }
+    }
+}
+
+/**
+ * Dawn's adapters as the self-test numbers them, in a JVM of its own: the loader's devices in
+ * Dawn's order and the cards to test, then — when the argument names one — a session on that
+ * adapter, which makes the loader name the device it creates when `VK_LOADER_DEBUG` asks it to.
+ */
+object DawnAdapterProbe {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val adapter = args[1].toInt()
+        val environment = OrtEnvironment.getEnvironment()
+        environment.registerExecutionProviderLibrary(AiModelCatalog.GPU_RUNTIME_PROVIDER, File(args[0]).absolutePath)
+        val devices = environment.epDevices.filter {
+            it.epName == AiModelCatalog.GPU_RUNTIME_PROVIDER && it.device.type == OrtHardwareDevice.OrtHardwareDeviceType.GPU
+        }
+        val vulkan = vulkanInDawnOrder(checkNotNull(VulkanDevices.list()) { "the Vulkan loader lists nothing" })
+        vulkan.forEachIndexed { index, device -> println("probe adapter $index: ${device.name}") }
+        println("probe candidates " + Json.encodeToString(dawnCandidates(devices, OrtEpDevice::candidate)))
+        if (adapter in vulkan.indices) {
+            val model = checkNotNull(BundledModelFiles.Classpath.open(AiModelCatalog.DETECTION_MODEL.fileName)).use { it.readBytes() }
+            OrtSession.SessionOptions().use { options ->
+                options.addExecutionProvider(listOf(devices.first()), mapOf(ADAPTER_OPTION to adapter.toString()))
+                environment.createSession(model, options).use { session ->
+                    OnnxTensor.createTensor(environment, FloatBuffer.allocate(3 * 64 * 64), longArrayOf(1, 3, 64, 64)).use { input ->
+                        session.run(mapOf(session.inputNames.first() to input)).close()
+                    }
+                }
+            }
+        }
+        System.out.flush()
+        // As the self-test: skip the drivers' teardown.
+        Runtime.getRuntime().halt(0)
     }
 }
 

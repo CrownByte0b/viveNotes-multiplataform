@@ -24,15 +24,16 @@ import kotlin.math.max
 internal data class GpuCandidate(val vendorId: Int, val deviceId: Int, val discrete: Boolean, val pciSlot: String? = null)
 
 /**
- * What one self-test process found. [candidates] are the graphics devices worth testing, in the
- * order Dawn numbers its adapters. When [adapter] could be measured: the detector's median time on
- * the processor and on the card, the card's first run (shader compilation included), and the
- * largest difference between the two outputs. [error] says why it could not.
+ * What one self-test process found. [candidates] are the graphics devices worth testing, each under
+ * the number Dawn gives its adapter ([dawnCandidates]). When [adapter] could be measured: the
+ * detector's median time on the processor and on the card, the card's first run (shader
+ * compilation included), and the largest difference between the two outputs. [error] says why it
+ * could not.
  */
 @Serializable
 internal data class GpuSelfTestReport(
     val adapter: Int,
-    val candidates: List<GpuCandidate> = emptyList(),
+    val candidates: Map<Int, GpuCandidate> = emptyMap(),
     val processorMillis: Double? = null,
     val graphicsMillis: Double? = null,
     val firstRunMillis: Double? = null,
@@ -50,19 +51,72 @@ internal data class GpuSelfTestReport(
 }
 
 /**
- * The graphics devices worth a self-test, in the order Dawn numbers its adapters for ONNX
- * Runtime's high-performance request: discrete cards first, then the rest, each group in PCI slot
- * order where the system gives slots and in [candidate]'s order where it does not (Windows).
+ * The graphics devices worth a self-test, each under the number Dawn gives its adapter for ONNX
+ * Runtime's high-performance request. Dawn's numbering is the only way to pick an adapter (the
+ * plugin's `adapterIndex`), and the plugin never says which card a number is, so this is what does:
+ * on Linux from the Vulkan loader Dawn asks ([vulkanCandidates]), elsewhere — or where the loader
+ * cannot be asked — from ONNX Runtime's own list ([inDawnOrder]). The self-test's times are each
+ * adapter's own whatever its name.
+ */
+internal fun <T> dawnCandidates(
+    devices: List<T>,
+    candidate: (T) -> GpuCandidate,
+    vulkan: () -> List<VulkanDevice>? = ::linuxVulkanDevices,
+): Map<Int, GpuCandidate> {
+    if (devices.isEmpty()) return emptyMap()
+    vulkan()?.let { return vulkanCandidates(it) }
+    return inDawnOrder(devices, candidate).withIndex().associate { (adapter, device) -> adapter to candidate(device) }
+}
+
+private fun linuxVulkanDevices(): List<VulkanDevice>? =
+    if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+        System.getProperty("os.arch") in setOf("amd64", "x86_64", "aarch64")) VulkanDevices.list() else null
+
+/**
+ * Dawn's adapters on Linux, numbered as Dawn numbers them ([vulkanInDawnOrder]). Worth testing are
+ * the hardware cards, each once, under the first number it has: the loader lists a driver once for
+ * every manifest it finds, so in Flatpak's runtime — and on a system with a driver's manifest in
+ * two folders — every card comes twice. Processors (lavapipe), virtual GPUs and
+ * [SOFTWARE_OR_VIRTUAL_VENDORS] are left out. Without slots, two cards of one model count as one.
+ */
+internal fun vulkanCandidates(devices: List<VulkanDevice>): Map<Int, GpuCandidate> =
+    vulkanInDawnOrder(devices).withIndex()
+        .filter { (_, device) ->
+            device.type != VulkanDevice.CPU && device.type != VulkanDevice.VIRTUAL && device.vendorId !in SOFTWARE_OR_VIRTUAL_VENDORS
+        }
+        .map { (adapter, device) ->
+            adapter to GpuCandidate(device.vendorId, device.deviceId, device.type == VulkanDevice.DISCRETE, device.pciSlot)
+        }
+        .distinctBy { (_, candidate) -> candidate }
+        .toMap()
+
+/**
+ * The loader's [devices] in the order Dawn numbers its adapters for a high-performance request:
+ * discrete cards, then integrated ones, then processors, then the rest, the loader's order standing
+ * within each (Dawn's sort is stable). Checked against the plugin's own pick on an RTX 4080 SUPER
+ * with a Radeon 610M, on the host, with every driver listed twice, and in the Flatpak sandbox.
+ */
+internal fun vulkanInDawnOrder(devices: List<VulkanDevice>): List<VulkanDevice> = devices.sortedBy { dawnTypeRank(it.type) }
+
+/** Dawn's rank for an adapter of a Vulkan device type, high performance asked: lower comes first. */
+private fun dawnTypeRank(type: Int): Int = when (type) {
+    VulkanDevice.DISCRETE -> 0
+    VulkanDevice.INTEGRATED -> 1
+    VulkanDevice.CPU -> 2
+    else -> 3
+}
+
+/**
+ * ONNX Runtime's graphics devices in the order Dawn numbers its adapters, where the Vulkan loader
+ * cannot be asked (Windows): discrete cards first, then the rest, each group in PCI slot order
+ * where the system gives slots and in [candidate]'s order where it does not. It assumes one Dawn
+ * adapter per card, which a card listed twice breaks.
  *
  * Software and virtual machines' adapters are left out: Microsoft's (WARP, the Basic Render Driver,
  * Hyper-V), virtio, QEMU's and Bochs's, VMware's, QXL, VirtualBox's and Cirrus's. Dawn's own
  * software adapters — Mesa's lavapipe, SwiftShader — are no PCI device, so ONNX Runtime does not
- * list them, and Dawn numbers them after every hardware adapter.
- *
- * Dawn's numbering is the only way to pick an adapter (the plugin's `adapterIndex`); this order is
- * what says which card a number is. Two discrete cards of different models could swap names here,
- * because Dawn orders them as the Vulkan loader does; the self-test's times are each adapter's
- * own whatever its name.
+ * list them, and Dawn numbers them after every hardware adapter. Two discrete cards of different
+ * models could swap names here, because Dawn orders them as the system does.
  */
 internal fun <T> inDawnOrder(devices: List<T>, candidate: (T) -> GpuCandidate): List<T> =
     devices.filterNot { candidate(it).vendorId in SOFTWARE_OR_VIRTUAL_VENDORS }
@@ -72,10 +126,11 @@ internal fun <T> inDawnOrder(devices: List<T>, candidate: (T) -> GpuCandidate): 
  * The self-test, in a process of its own: [GpuSelfTestRunner] starts one per adapter, so a driver
  * that crashes or hangs costs that process and nothing else.
  *
- * It registers the plugin, lists the cards, and times the bundled PP-OCRv6 detector on a fixed
- * input, first on the processor as the app runs it (all optimizations, the engine's threads),
- * then on the adapter the arguments name. Its one line of output on stdout is the report, behind
- * [REPORT]; everything else this process or its native libraries print goes to stderr.
+ * It registers the plugin, lists the cards ([dawnCandidates]), and — when the adapter the arguments
+ * name is one of them — times the bundled PP-OCRv6 detector on a fixed input, first on the
+ * processor as the app runs it (all optimizations, the engine's threads), then on that adapter.
+ * Its one line of output on stdout is the report, behind [REPORT]; everything else this process or
+ * its native libraries print goes to stderr.
  */
 internal object GpuSelfTest {
     /** What the report's line starts with: a native library that writes to stdout cannot pass for it. */
@@ -101,21 +156,18 @@ internal object GpuSelfTest {
     internal fun measure(library: File, adapter: Int): GpuSelfTestReport {
         val environment = OrtEnvironment.getEnvironment()
         environment.registerExecutionProviderLibrary(AiModelCatalog.GPU_RUNTIME_PROVIDER, library.absolutePath)
-        val devices = inDawnOrder(
-            environment.epDevices.filter {
-                it.epName == AiModelCatalog.GPU_RUNTIME_PROVIDER && it.device.type == OrtHardwareDevice.OrtHardwareDeviceType.GPU
-            },
-            OrtEpDevice::candidate,
-        )
-        val candidates = devices.map(OrtEpDevice::candidate)
-        val device = devices.getOrNull(adapter) ?: return GpuSelfTestReport(adapter, candidates)
+        val devices = environment.epDevices.filter {
+            it.epName == AiModelCatalog.GPU_RUNTIME_PROVIDER && it.device.type == OrtHardwareDevice.OrtHardwareDeviceType.GPU
+        }
+        val candidates = dawnCandidates(devices, OrtEpDevice::candidate)
+        if (adapter !in candidates) return GpuSelfTestReport(adapter, candidates)
         val model = checkNotNull(BundledModelFiles.Classpath.open(AiModelCatalog.DETECTION_MODEL.fileName)) {
             "the detector is not bundled"
         }.use { it.readBytes() }
         OnnxTensor.createTensor(environment, FloatBuffer.wrap(input()), INPUT_SHAPE).use { input ->
             val processor = time(environment, model, input) {}
             val graphics = time(environment, model, input) {
-                addExecutionProvider(listOf(device), mapOf(ADAPTER_OPTION to adapter.toString()))
+                addExecutionProvider(listOf(devices.first()), mapOf(ADAPTER_OPTION to adapter.toString()))
             }
             return GpuSelfTestReport(
                 adapter = adapter,
@@ -182,7 +234,11 @@ internal object GpuSelfTest {
     private val INPUT_SHAPE = longArrayOf(1, 3, 704, 960)
 }
 
-/** The plugin option that picks Dawn's adapter: passing a device does not, in plugin 0.6.0. */
+/**
+ * The plugin option that picks Dawn's adapter. Passing a device does not, in plugin 0.6.0: with
+ * this option set, a session runs on the adapter it names whichever of the plugin's devices it was
+ * given, so sessions are given the first.
+ */
 internal const val ADAPTER_OPTION = "adapterIndex"
 
 /**

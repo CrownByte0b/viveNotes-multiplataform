@@ -262,7 +262,7 @@ class GpuRecognitionTest {
             override suspend fun test(library: File, adapter: Int): GpuSelfTestReport {
                 tested += adapter
                 verdict.await()
-                return GpuSelfTestReport(adapter, listOf(GpuCandidate(0x10de, 0x2702, discrete = true, pciSlot = "0000:01:00.0")),
+                return GpuSelfTestReport(adapter, mapOf(0 to GpuCandidate(0x10de, 0x2702, discrete = true, pciSlot = "0000:01:00.0")),
                     processorMillis = 44.9, graphicsMillis = 5.6, firstRunMillis = 46.0, difference = 1e-6)
             }
         })
