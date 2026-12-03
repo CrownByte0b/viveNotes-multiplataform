@@ -1,6 +1,7 @@
 package com.vivenotes.ai
 
 import com.vivenotes.diagnostics.DebugLog
+import com.vivenotes.platform.ChildJvm
 import java.io.File
 import java.security.MessageDigest
 import java.util.Collections
@@ -58,6 +59,19 @@ class RecognitionStartupTest {
         } finally {
             process.destroyForcibly().waitFor()
         }
+    }
+
+    /**
+     * The self-test is a JVM started from [ChildJvm.java]. On Windows every JVM started without a
+     * console has a console host as a child too, which is no self-test.
+     */
+    @Test
+    fun onlyAJavaChildCountsAsASelfTest() {
+        assertTrue(isJavaLauncher(ChildJvm.java().path))
+        assertTrue(isJavaLauncher("""C:\Program Files\Java\jdk-27.0.1\bin\java.exe"""))
+        assertTrue(isJavaLauncher("/usr/lib/jvm/java-27-openjdk/bin/java"))
+        assertFalse(isJavaLauncher("""C:\Windows\System32\conhost.exe"""))
+        assertFalse(isJavaLauncher("/usr/bin/javac"))
     }
 
     @Test
@@ -192,7 +206,13 @@ object RecognitionUnusedProcess {
         delay(500)
         check(accelerator.state.value == GpuAcceleration.Unknown) { "the accelerator acted by itself: ${accelerator.state.value}" }
         accelerator.close()
-        check(ProcessHandle.current().children().count() == 0L) { "a self-test process was started" }
+        // Windows gives every JVM started without a console a console host (conhost.exe) of its own.
+        val started = ProcessHandle.current().children().filter { child -> child.info().command().map(::isJavaLauncher).orElse(true) }
+        check(started.count() == 0L) { "a self-test process was started" }
         println("unused graphics card left alone")
     }
 }
+
+/** Whether [command], a process's executable as [ProcessHandle.Info.command] gives it, is a Java launcher. */
+internal fun isJavaLauncher(command: String): Boolean =
+    command.substringAfterLast('/').substringAfterLast('\\').lowercase() in setOf("java", "java.exe")

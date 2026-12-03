@@ -31,7 +31,7 @@ import kotlin.math.abs
  * one, and on the processor — the app's fallback, as on a CI runner — when it does not, with no
  * graph opened on a card then. The times are printed, not judged. Opening graphs on the card prints
  * no ONNX Runtime warnings into the app's output: those it gives there are about work it keeps on
- * the processor on purpose.
+ * the processor on purpose. Its device discovery's warnings are about the computer, not the graphs.
  */
 class GpuRecognitionContractTest {
     @get:Rule
@@ -54,12 +54,31 @@ class GpuRecognitionContractTest {
             val adopted = "outcome=${GpuOutcome.Faster}," in text.lines().first { it.startsWith("probe verdict ") }
             val onCard = text.lines().filter { "[ai] opened" in it && " session on " in it }
             assertTrue(text.takeLast(6000), if (adopted) onCard.any { "opened Text session on " in it } else onCard.isEmpty())
-            val warnings = text.lines().filter { "[W:onnxruntime" in it }
+            val warnings = graphWarnings(text)
             assertTrue("ONNX Runtime warned:\n${warnings.joinToString("\n")}", warnings.isEmpty())
         } finally {
             process.destroyForcibly().waitFor()
         }
     }
+
+    /**
+     * A warning from ONNX Runtime's device discovery names something it found odd about the
+     * computer as it starts, card or no card — on an Azure VM, a display that is no PCI device — so
+     * it is no warning about the graphs.
+     */
+    @Test
+    fun onlyWarningsAboutTheGraphsCount() {
+        val output = """
+            2026-12-03 08:24:55.203426110 [W:onnxruntime:ort-java, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+
+            2026-12-03 08:24:56.000000000 [W:onnxruntime:, session_state.cc:1316 VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers
+            ViveNotes DEBUG [ai] opened Text session on NVIDIA GeForce RTX 4080 SUPER
+        """.trimIndent()
+        assertEquals(listOf(output.lines()[1]), graphWarnings(output))
+    }
+
+    /** ONNX Runtime's warnings in [output], but for its device discovery's. */
+    private fun graphWarnings(output: String): List<String> =
+        output.lines().filter { "[W:onnxruntime" in it && "device_discovery.cc" !in it }
 
     /** The development profile's PP-DocLayoutV3, linked into [models], when it has the whole package. */
     private fun linkLayoutModel(models: File) {
