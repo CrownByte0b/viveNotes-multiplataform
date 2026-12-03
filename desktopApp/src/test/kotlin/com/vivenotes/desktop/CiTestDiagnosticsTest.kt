@@ -1,6 +1,8 @@
 package com.vivenotes.desktop
 
 import java.io.File
+import java.nio.file.FileSystems
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -61,6 +63,13 @@ class CiTestDiagnosticsTest {
         assertTrue(job.contains("VIVE_GPU_RUNTIME_DOWNLOAD: \"1\""), "the plugin is downloaded, not skipped")
         assertTrue(job.contains("libvulkan1") && job.contains("mesa-vulkan-drivers"), "the loader and lavapipe are installed")
         assertTrue(job.contains("vulkaninfo --summary") && job.contains("llvmpipe"), "lavapipe is checked to be the device")
+        // Ubuntu 26.04 names lavapipe's manifest without the architecture; the first glob missed it.
+        val manifest = Regex("""ls (/usr/share/vulkan/icd\.d/\S+)""").find(job)?.groupValues?.get(1)
+        assertTrue(manifest != null, "the check lists lavapipe's manifest")
+        val matcher = FileSystems.getDefault().getPathMatcher("glob:$manifest")
+        for (name in listOf("lvp_icd.json", "lvp_icd.x86_64.json")) {
+            assertTrue(matcher.matches(Path.of("/usr/share/vulkan/icd.d", name)), "$manifest finds $name")
+        }
         assertTrue(job.contains("./.github/actions/one-note-converter"), "shared's resources build the OneNote converter")
         val steps = job.split("      - ")
         val run = steps.single { it.contains(":shared:jvmTest") }

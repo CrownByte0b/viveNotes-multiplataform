@@ -107,10 +107,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libvulkan1 mesa-vulkan-drivers vulkan-tools
-      # The lavapipe tests skip without its manifest; here they have to run.
+      # The lavapipe tests skip without its manifest; here they have to run. Ubuntu 26.04 names it
+      # lvp_icd.json, Fedora lvp_icd.x86_64.json.
       - name: Check that lavapipe is the Vulkan device
         run: |
-          ls /usr/share/vulkan/icd.d/lvp_icd.*.json
+          ls /usr/share/vulkan/icd.d/lvp_icd*.json
           vulkaninfo --summary
           vulkaninfo --summary | grep -Eq 'deviceName += llvmpipe'
       - name: Run the graphics card tests

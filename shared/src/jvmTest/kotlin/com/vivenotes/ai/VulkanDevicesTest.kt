@@ -2,6 +2,7 @@ package com.vivenotes.ai
 
 import com.vivenotes.platform.ChildJvm
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -46,6 +47,16 @@ class VulkanDevicesTest {
         }
     }
 
+    /** Ubuntu 26.04, a CI runner's system, names the manifest without the architecture Fedora gives it. */
+    @Test
+    fun lavapipesManifestIsFoundUnderEachDistributionsName() {
+        assertTrue(Lavapipe.isManifest("lvp_icd.json"))
+        assertTrue(Lavapipe.isManifest("lvp_icd.x86_64.json"))
+        assertTrue(Lavapipe.isManifest("lvp_icd.i686.json"))
+        assertFalse(Lavapipe.isManifest("radeon_icd.json"))
+        assertFalse(Lavapipe.isManifest("lvp_icd.json.dpkg-old"))
+    }
+
     private companion object {
         /** `VK_VENDOR_ID_MESA`: Mesa's own drivers that are no PCI device have it. */
         const val MESA_VENDOR = 0x10005
@@ -76,11 +87,17 @@ internal object Lavapipe {
     /** Where the Vulkan loader looks for drivers' manifests on Linux, the way distributions install them. */
     val driverFolders = listOf("/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/local/share/vulkan/icd.d")
 
-    /** One per architecture the system has it for; the loader skips the one this process cannot load. */
+    /**
+     * Its manifests: Fedora's one per architecture (the loader skips the one this process cannot
+     * load), Ubuntu 26.04's one for all.
+     */
     val manifests: List<File> =
         if (!System.getProperty("os.name").startsWith("Linux")) emptyList() else driverFolders.flatMap { folder ->
-            File(folder).listFiles { file -> file.name.startsWith("lvp_icd") && file.extension == "json" }.orEmpty().sorted()
+            File(folder).listFiles { file -> isManifest(file.name) }.orEmpty().sorted()
         }
+
+    /** Whether a driver manifest named [name] is lavapipe's, as each distribution names it. */
+    fun isManifest(name: String): Boolean = name.startsWith("lvp_icd.") && name.endsWith(".json")
 
     /** Has the process [builder] starts — and the processes it starts — find lavapipe and no other driver. */
     fun only(builder: ProcessBuilder) {
