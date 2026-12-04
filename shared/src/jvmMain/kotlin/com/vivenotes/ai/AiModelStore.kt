@@ -172,7 +172,6 @@ class AiModelStore internal constructor(
     override val state: StateFlow<AiModelsState> = _state.asStateFlow()
 
     private val downloads = mutableMapOf<PackageKey, Job>()
-    private val downloadSlots = Semaphore(2)
 
     /** Read-modify-write of [preferences], one at a time, as DataStore's `edit` is. */
     private val preferencesLock = Mutex()
@@ -281,12 +280,16 @@ class AiModelStore internal constructor(
 
             val bytes = LongArray(formulaPackage.artifacts.size)
             var visiblePercent = -1L
+            // Lanes of this package's own, as Android's store has no limit across packages: a
+            // second model pressed while one downloads starts at once instead of queueing behind
+            // the first one's graphs.
+            val lanes = Semaphore(ARTIFACT_LANES)
             coroutineScope {
                 val jobs = formulaPackage.artifacts.mapIndexed { index, artifact ->
                     val began = CompletableDeferred<Unit>()
                     async {
                         try {
-                            downloadSlots.withPermit {
+                            lanes.withPermit {
                                 downloader.download(artifact, File(staging, artifact.fileName)) { current ->
                                     synchronized(bytes) {
                                         bytes[index] = current
@@ -735,6 +738,9 @@ class AiModelStore internal constructor(
         const val DIRECTORY = "ai_models"
         private const val VERIFIED_MARKER = ".verified"
         private const val COPY_BUFFER_BYTES = 64 * 1024
+
+        /** How many of one package's files download at once. Packages do not share them. */
+        private const val ARTIFACT_LANES = 2
 
         /**
          * Each package's install slot, named as on Android. A slot is **deliberately not renamed**

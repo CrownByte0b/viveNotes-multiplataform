@@ -29,9 +29,15 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import com.vivenotes.ai.AiModelCatalog
 import com.vivenotes.ai.AiModelInstallState
+import com.vivenotes.ai.AiModelStore
 import com.vivenotes.ai.AiModels
 import com.vivenotes.ai.AiModelsState
+import com.vivenotes.ai.ArtifactDownloader
+import com.vivenotes.ai.BundledModelFiles
+import com.vivenotes.ai.InMemoryAiModelPreferences
+import com.vivenotes.diagnostics.DebugLog
 import com.vivenotes.ai.FormulaEngine
 import com.vivenotes.ai.GraphicsDevice
 import com.vivenotes.ai.HardwareReport
@@ -52,10 +58,14 @@ import com.vivenotes.search.SearchIndexCounts
 import com.vivenotes.search.SearchRequest
 import com.vivenotes.search.SearchResults
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -67,6 +77,7 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class ModelsPaneTest {
+    @get:Rule val temporary = TemporaryFolder()
     private val models = FakeModels()
 
     @Test
@@ -198,6 +209,42 @@ class ModelsPaneTest {
 
         models.state.value = models.state.value.withFormula(FormulaEngine.UniMerNetTiny, AiModelInstallState.Verifying)
         onNodeWithTag(ModelsTags.progress(FormulaEngine.UniMerNetTiny)).assertTextContains("Verifying…")
+    }
+
+    /**
+     * A second Download pressed while a model downloads starts at once: both rows move, instead of
+     * the second sitting at 0% until the first one's graphs are in. The real store, with every file
+     * held halfway.
+     */
+    @Test
+    fun twoModelsDownloadAtTheSameTime() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        val small = FormulaEngine.UniMerNetSmall
+        val formulaNet = FormulaEngine.FormulaNetS
+        val halfway = ArtifactDownloader { artifact, _, onBytes ->
+            onBytes((artifact.bytes + 1) / 2)
+            awaitCancellation()
+        }
+        AiModelStore(temporary.newFolder(), InMemoryAiModelPreferences(), Dispatchers.IO, BundledModelFiles.Classpath,
+            DebugLog(), false, halfway).use { store ->
+            waitUntil(timeoutMillis = 10_000) { store.state.value.formula(formulaNet) == AiModelInstallState.NotInstalled }
+            setWorkspace(models = store)
+            openModels()
+
+            onNodeWithTag(ModelsTags.download(small)).performClick()
+            onNodeWithTag(ModelsTags.download(formulaNet)).performClick()
+
+            // Small's encoder and decoder are halfway; its tokenizer waits for one of them.
+            val (encoder, decoder) = AiModelCatalog.formulaArtifacts(small)
+            val smallPercent = ((encoder.bytes + 1) / 2 + (decoder.bytes + 1) / 2) * 100 / AiModelCatalog.downloadBytes(small)
+            waitUntil(timeoutMillis = 5_000) {
+                runCatching {
+                    onNodeWithTag(ModelsTags.progress(small)).assertTextContains("Downloading $smallPercent%")
+                    onNodeWithTag(ModelsTags.progress(formulaNet)).assertTextContains("Downloading 50%")
+                }.isSuccess
+            }
+            onNodeWithTag(ModelsTags.download(small)).assertDoesNotExist()
+            onNodeWithTag(ModelsTags.download(formulaNet)).assertDoesNotExist()
+        }
     }
 
     @Test
