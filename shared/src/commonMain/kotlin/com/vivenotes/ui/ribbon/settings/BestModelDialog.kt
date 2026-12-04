@@ -40,14 +40,15 @@ import com.vivenotes.ai.AiModels
 import com.vivenotes.ai.AiModelsState
 import com.vivenotes.ai.FormulaEngine
 import com.vivenotes.ai.HardwareReport
-import com.vivenotes.ai.PICTURE_READER_GRAPHICS_GIGABYTES
+import com.vivenotes.ai.MachineSpec
+import com.vivenotes.ai.ModelRecommendation
 import com.vivenotes.ai.PictureReaderModel
 import com.vivenotes.ai.WeightFormat
 import com.vivenotes.ai.displayName
 import com.vivenotes.ai.formatMemoryBytes
 import com.vivenotes.ai.formatModelBytes
 import com.vivenotes.ai.formatParameters
-import com.vivenotes.ai.recommendModels
+import com.vivenotes.ai.recommendModel
 import com.vivenotes.ai.strength
 import com.vivenotes.localization.Strings
 import com.vivenotes.ui.components.DesktopDialogFrame
@@ -72,15 +73,14 @@ object BestModelTags {
 
 /**
  * "Give me the best"'s answer for the [report] its press just read: what this computer has, with
- * the graphics card switch under it where the platform offers the card's runtime, then the models
- * [recommendModels] picks for it, each with what OK would do about it, then OK.
+ * the graphics card switch under it where the platform offers the card's runtime, then the one
+ * model [recommendModel] picks for it, with what OK would do about it, then OK.
  *
- * The Math model runs on the processor and PaddleOCR-VL on the graphics card, so each card gives
- * its model's parameters, weights and the memory it holds where it runs, and PaddleOCR-VL's names
- * the graphics card it would run on.
- * Where the platform offers PaddleOCR-VL and no graphics card is up to it, a line says why it is not
- * recommended. OK makes the Math model the one in use and downloads whatever is not installed; with
- * nothing to change there is only OK, which closes the dialog.
+ * A Math model runs on the processor and PaddleOCR-VL on the graphics card, so the card gives its
+ * model's parameters, weights and the memory it holds where it runs, and PaddleOCR-VL's names the
+ * graphics card it would run on. Where the platform offers PaddleOCR-VL and this computer does not
+ * run it well, a line says what it needs. OK makes a Math model the one in use, and downloads the
+ * model if it is not installed; with nothing to change there is only OK, which closes the dialog.
  *
  * The install states are read live, so a download that finishes while the dialog is open shows.
  */
@@ -88,19 +88,40 @@ object BestModelTags {
 internal fun BestModelDialog(models: AiModels, report: HardwareReport, onDismiss: () -> Unit) {
     val state by models.state.collectAsState()
     val readerBytes = models.pictureReaderBytes
-    val best = remember(report, readerBytes) { recommendModels(report, pictureReaderOffered = readerBytes > 0) }
-    val math = best.math
-    val mathInstall = state.formula(math)
-    val mathInUse = math == state.formulaEngine && mathInstall == AiModelInstallState.Installed
-    val readerDevice = best.pictureReaderDevice
-    val fetchMath = mathInstall.needsDownload
-    val fetchReader = readerDevice != null && state.pictureReader.needsDownload
-    val changes = !mathInUse || fetchReader
-    val downloadBytes = (if (fetchMath) AiModelCatalog.downloadBytes(math) else 0L) + (if (fetchReader) readerBytes else 0L)
+    val best = remember(report, readerBytes) { recommendModel(report, pictureReaderOffered = readerBytes > 0) }
+    val offer = when (best) {
+        is ModelRecommendation.Math -> {
+            val engine = best.engine
+            val install = state.formula(engine)
+            val inUse = engine == state.formulaEngine && install == AiModelInstallState.Installed
+            val bytes = AiModelCatalog.downloadBytes(engine)
+            Offer(
+                status = if (inUse) Strings.in_use else install.status(bytes),
+                changes = !inUse,
+                downloadBytes = if (install.needsDownload) bytes else 0L,
+                switchesTo = engine.takeUnless { inUse },
+                accept = { models.installAndUse(engine) },
+            )
+        }
+        is ModelRecommendation.PictureReader -> {
+            val install = state.pictureReader
+            Offer(
+                status = if (install == AiModelInstallState.Installed) Strings.in_use else install.status(readerBytes),
+                changes = install.needsDownload,
+                downloadBytes = if (install.needsDownload) readerBytes else 0L,
+                switchesTo = null,
+                // Under way already: the card says how far it has got, and OK has nothing to add.
+                inProgress = install is AiModelInstallState.Downloading || install == AiModelInstallState.Verifying,
+                accept = models::downloadPictureReader,
+            )
+        }
+    }
     val summary = when {
-        !changes -> Strings.everything_recommended_is_already_in_use
-        downloadBytes > 0 -> Strings.ok_downloads_value(formatModelBytes(downloadBytes))
-        else -> Strings.ok_switches_math_to_value(math.displayName)
+        offer.inProgress -> null
+        !offer.changes -> Strings.the_recommended_model_is_already_in_use
+        offer.downloadBytes > 0 -> Strings.ok_downloads_value(formatModelBytes(offer.downloadBytes))
+        offer.switchesTo != null -> Strings.ok_switches_math_to_value(offer.switchesTo.displayName)
+        else -> null
     }
     // OK can start downloads of a gigabyte or more, so the keyboard starts on Cancel where there is
     // one. Requested from inside the frame, which composes its content while it is measured: a
@@ -120,44 +141,34 @@ internal fun BestModelDialog(models: AiModels, report: HardwareReport, onDismiss
                 if (models.gpuRuntimeBytes > 0) GraphicsCardSwitch(models, state)
                 Spacer(Modifier.height(8.dp))
                 SectionTitle(Strings.recommended)
-                MathCard(math, status = if (mathInUse) Strings.in_use else mathInstall.status(AiModelCatalog.downloadBytes(math)))
-                if (readerDevice != null) {
-                    RecommendationCard(
-                        group = Strings.multimodal_group,
-                        name = Strings.paddleocr_vl,
-                        detail = Strings.reads_pictures_on_the_graphics_card_value(formatModelBytes(readerBytes)),
-                        status = if (state.pictureReader == AiModelInstallState.Installed) Strings.in_use
-                        else state.pictureReader.status(readerBytes),
-                        tag = BestModelTags.PictureReaderCard,
-                    ) {
-                        ModelStats(
-                            parameterMillions = PictureReaderModel.PARAMETER_MILLIONS,
-                            weights = PictureReaderModel.weights,
-                            memoryLabel = Strings.graphics_memory,
-                            memory = formatMemoryBytes(PictureReaderModel.PEAK_GRAPHICS_MEMORY_BYTES),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(Strings.runs_on_value(readerDevice.name), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    }
-                } else if (readerBytes > 0 && state.pictureReader != AiModelInstallState.Installed) {
+                when (best) {
+                    is ModelRecommendation.Math -> MathCard(best.engine, offer.status)
+                    is ModelRecommendation.PictureReader -> PictureReaderCard(best.device.name, readerBytes, offer.status)
+                }
+                if (best !is ModelRecommendation.PictureReader && readerBytes > 0 &&
+                    state.pictureReader != AiModelInstallState.Installed
+                ) {
+                    val good = PictureReaderModel.requirements.good
                     Text(
-                        text = Strings.picture_reader_needs_value(Strings.value_gb(PICTURE_READER_GRAPHICS_GIGABYTES)),
+                        text = Strings.picture_reader_not_recommended_value(good.cardText, good.memoryText, good.threads),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp).testTag(BestModelTags.PictureReaderNote),
                     )
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp).testTag(BestModelTags.Summary),
-                )
+                if (summary != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp).testTag(BestModelTags.Summary),
+                    )
+                }
             }
         },
         actions = {
+            val changes = offer.changes && !offer.inProgress
             LaunchedEffect(changes) { focus.requestFocus() }
             if (changes) {
                 OutlinedButton(
@@ -169,8 +180,7 @@ internal fun BestModelDialog(models: AiModels, report: HardwareReport, onDismiss
             Button(
                 onClick = {
                     onDismiss()
-                    if (!mathInUse) models.installAndUse(math)
-                    if (fetchReader) models.downloadPictureReader()
+                    if (changes) offer.accept()
                 },
                 shape = MaterialTheme.shapes.small,
                 modifier = Modifier.then(if (changes) Modifier else Modifier.focusRequester(focus))
@@ -179,6 +189,26 @@ internal fun BestModelDialog(models: AiModels, report: HardwareReport, onDismiss
         },
     )
 }
+
+/**
+ * What OK would do about the recommended model: whether it [changes] anything, what it downloads,
+ * the Math model it [switchesTo], and [accept], which does it. [inProgress] is a download already
+ * under way, which OK leaves to run.
+ */
+private class Offer(
+    val status: String,
+    val changes: Boolean,
+    val downloadBytes: Long,
+    val switchesTo: FormulaEngine?,
+    val inProgress: Boolean = false,
+    val accept: () -> Unit,
+)
+
+/** "8 GB" for the graphics card a spec asks for. */
+internal val MachineSpec.cardText: String get() = Strings.value_gb(graphicsGigabytes ?: 0)
+
+/** "16 GB" for the memory a spec asks for. */
+internal val MachineSpec.memoryText: String get() = Strings.value_gb(memoryGigabytes)
 
 /** Whether OK has to fetch a package in this state: one never installed, or whose download failed. */
 private val AiModelInstallState.needsDownload: Boolean
@@ -275,6 +305,28 @@ private fun HardwareRow(label: String, lines: List<String>, tag: String, first: 
                     textAlign = TextAlign.End)
             }
         }
+    }
+}
+
+/** PaddleOCR-VL: what it reads and its download, its three figures, then the card it would run on. */
+@Composable
+private fun PictureReaderCard(device: String, downloadBytes: Long, status: String) {
+    RecommendationCard(
+        group = Strings.multimodal_group,
+        name = Strings.paddleocr_vl,
+        detail = Strings.reads_pictures_on_the_graphics_card_value(formatModelBytes(downloadBytes)),
+        status = status,
+        tag = BestModelTags.PictureReaderCard,
+    ) {
+        ModelStats(
+            parameterMillions = PictureReaderModel.PARAMETER_MILLIONS,
+            weights = PictureReaderModel.weights,
+            memoryLabel = Strings.graphics_memory,
+            memory = formatMemoryBytes(PictureReaderModel.PEAK_GRAPHICS_MEMORY_BYTES),
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(Strings.runs_on_value(device), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
 

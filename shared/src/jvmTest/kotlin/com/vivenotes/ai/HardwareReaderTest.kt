@@ -7,6 +7,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -54,12 +55,29 @@ class HardwareReaderTest {
         return root
     }
 
-    private fun card(root: File, name: String, vendor: String?, device: String?, driver: String, slot: String?, vram: String? = null) {
+    /**
+     * One DRM card's sysfs folder. [vramVendor] is amdgpu's maker of the memory, which only a card's
+     * has; [metricsFormat] the format version heading amdgpu's `gpu_metrics` (1 on cards, 2 on APUs).
+     */
+    private fun card(
+        root: File,
+        name: String,
+        vendor: String?,
+        device: String?,
+        driver: String,
+        slot: String?,
+        vram: String? = null,
+        vramVendor: String? = null,
+        metricsFormat: Int? = null,
+    ) {
         val directory = File(root, "sys/class/drm/$name/device").apply { mkdirs() }
         vendor?.let { File(directory, "vendor").writeText("$it\n") }
         device?.let { File(directory, "device").writeText("$it\n") }
         slot?.let { File(directory, "uevent").writeText("DRIVER=$driver\nPCI_SLOT_NAME=$it\n") }
         vram?.let { File(directory, "mem_info_vram_total").writeText(it) }
+        vramVendor?.let { File(directory, "mem_info_vram_vendor").writeText("$it\n") }
+        // A table's header: its size (16 bits, little-endian), then format and content versions.
+        metricsFormat?.let { File(directory, "gpu_metrics").writeBytes(byteArrayOf(120, 0, it.toByte(), 1) + ByteArray(116)) }
         Files.createSymbolicLink(File(directory, "driver").toPath(), File("../../../bus/pci/drivers/$driver").toPath())
     }
 
@@ -89,21 +107,25 @@ class HardwareReaderTest {
         assertEquals(
             listOf(
                 GraphicsDevice("AMD Raphael", 512 * mib),
-                GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376 * mib),
+                GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376 * mib, discrete = true),
             ),
             report.graphics,
         )
         assertEquals(1, commands.size, "only nvidia-smi runs: $commands")
-        assertEquals(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376 * mib),
-            recommendModels(report, pictureReaderOffered = true).pictureReaderDevice)
+        assertEquals(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376 * mib, discrete = true),
+            report.cardFor(PictureReaderModel.requirements.good))
     }
 
-    /** Without `nvidia-smi` — a Flatpak, say — the card keeps its name from the ID list, and no memory. */
+    /**
+     * Without `nvidia-smi` — a Flatpak, say — the card keeps its name from the ID list, and no
+     * memory: not counted on for PaddleOCR-VL's recommendation, though its download is offered.
+     */
     @Test
     fun withoutNvidiaSmiTheCardHasNoKnownMemory() {
         val report = readHardwareReport(sources(linux()))
-        assertEquals(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", null), report.graphics[1])
-        assertNull(recommendModels(report, true).pictureReaderDevice)
+        assertEquals(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", null, discrete = true), report.graphics[1])
+        assertNull(report.cardFor(PictureReaderModel.requirements.good))
+        assertTrue(pictureReaderRunsOn(report))
     }
 
     /**
@@ -119,11 +141,13 @@ class HardwareReaderTest {
             "Model: \t\t NVIDIA GeForce RTX 4080 SUPER\nIRQ:   \t\t 154\n",
         )
         val report = readHardwareReport(sources(root))
-        assertEquals(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", null), report.graphics[1])
-        assertNull(recommendModels(report, true).pictureReaderDevice)
+        assertEquals(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", null, discrete = true), report.graphics[1])
     }
 
-    /** A discrete AMD card names its model from the brackets; a virtual machine's GPU is marked virtual. */
+    /**
+     * A discrete AMD card names its model from the brackets — 20 GB of its own make it a card where
+     * nothing else says — and a virtual machine's GPU is marked virtual, never a card.
+     */
     @Test
     fun amdCardsAndVirtualGpus() {
         val root = temporary.newFolder()
@@ -134,7 +158,7 @@ class HardwareReaderTest {
         val report = readHardwareReport(sources(root))
         assertEquals(
             listOf(
-                GraphicsDevice("AMD Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M", 20_464 * mib),
+                GraphicsDevice("AMD Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M", 20_464 * mib, discrete = true),
                 GraphicsDevice("virtio_gpu", null, virtual = true),
             ),
             report.graphics,
@@ -167,7 +191,7 @@ class HardwareReaderTest {
             ) + List(3) { GraphicsDevice("Microsoft Remote Display Adapter", null, virtual = true) },
             report.graphics,
         )
-        assertNull(recommendModels(report, true).pictureReaderDevice)
+        assertFalse(pictureReaderRunsOn(report))
     }
 
     /** A real card's keys: a QWORD of memory where the driver writes one, a little-endian binary where it does not. */
@@ -186,13 +210,111 @@ class HardwareReaderTest {
         )))
         assertEquals(
             listOf(
-                GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376 * mib),
+                GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376 * mib, discrete = true),
                 GraphicsDevice("AMD Radeon(TM) Graphics", 512 * mib),
             ),
             report.graphics,
         )
         // Nothing for the processor's name: the reading goes on without it.
         assertNull(report.processor.name)
+    }
+
+    /**
+     * A Ryzen's graphics share the computer's memory and are no card, however large a share they
+     * keep (a 780M set to 16 GB): amdgpu gives a card's memory a maker, and the power firmware's
+     * metrics table is version 1 on cards and 2 on APUs. Where neither says, 4 GB of its own make
+     * a card (an older Radeon RX 580); an older APU keeps less.
+     */
+    @Test
+    fun amdsIntegratedGraphicsAreNoCardWhateverMemoryTheyKeep() {
+        val root = temporary.newFolder()
+        card(root, "card0", vendor = "0x1002", device = "0x15bf", driver = "amdgpu", slot = "0000:c4:00.0",
+            vram = "${16_384 * mib}", metricsFormat = 2)
+        card(root, "card1", vendor = "0x1002", device = "0x164e", driver = "amdgpu", slot = "0000:10:00.0",
+            vram = "${512 * mib}", metricsFormat = 2)
+        card(root, "card2", vendor = "0x1002", device = "0x744c", driver = "amdgpu", slot = "0000:03:00.0",
+            vram = "${24_560 * mib}", vramVendor = "samsung", metricsFormat = 1)
+        card(root, "card3", vendor = "0x1002", device = "0x73ff", driver = "amdgpu", slot = "0000:04:00.0",
+            vram = "${8_176 * mib}", metricsFormat = 1)
+        card(root, "card4", vendor = "0x1002", device = "0x67df", driver = "amdgpu", slot = "0000:05:00.0", vram = "${8_192 * mib}")
+        card(root, "card5", vendor = "0x1002", device = "0x98e4", driver = "amdgpu", slot = "0000:00:01.0", vram = "${1_024 * mib}")
+        val report = readHardwareReport(sources(root))
+        assertEquals(listOf(false, false, true, true, true, false), report.graphics.map { it.discrete }, report.graphics.toString())
+        assertFalse(pictureReaderRunsOn(report.copy(graphics = report.graphics.take(2))), "two APUs alone")
+        assertTrue(pictureReaderRunsOn(report))
+    }
+
+    /**
+     * Intel's integrated graphics always sit at `0000:00:02.0`, its Arc cards elsewhere. A system
+     * on a chip's GPU is no PCI device, and a server's management controller only drives a screen:
+     * neither is a card.
+     */
+    @Test
+    fun intelsGraphicsAChipsGpuAndAServersScreenAreNoCard() {
+        val root = temporary.newFolder()
+        card(root, "card0", vendor = "0x8086", device = "0x9a49", driver = "i915", slot = "0000:00:02.0")
+        card(root, "card1", vendor = "0x8086", device = "0x56a0", driver = "xe", slot = "0000:03:00.0")
+        card(root, "card2", vendor = null, device = null, driver = "msm_dpu", slot = null)
+        card(root, "card3", vendor = "0x1a03", device = "0x2000", driver = "ast", slot = "0000:02:00.0")
+        val report = readHardwareReport(sources(root))
+        assertEquals(listOf(false, true, false, false), report.graphics.map { it.discrete }, report.graphics.toString())
+        assertEquals(listOf(false, false, false, false), report.graphics.map { it.virtual })
+        assertFalse(pictureReaderRunsOn(report.copy(graphics = report.graphics.filter { !it.discrete })))
+    }
+
+    /**
+     * Windows has no plainer sign than the names its drivers give: NVIDIA's are all cards, Intel's
+     * Arc A and B cards and the Iris Xe MAX are, and AMD's integrated graphics end in "Graphics" or
+     * are a bare "Radeon 680M" or "Radeon 8060S", where its cards say "RX" or "PRO".
+     */
+    @Test
+    fun windowsTellsCardsFromIntegratedGraphicsByTheirNames() {
+        val key = "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        val adapters = listOf(
+            Triple("10DE", "NVIDIA GeForce RTX 4060 Laptop GPU", true),
+            Triple("8086", "Intel(R) Arc(TM) A770 Graphics", true),
+            Triple("8086", "Intel(R) Arc(TM) A370M Graphics", true),
+            Triple("8086", "Intel(R) Arc(TM) B580 Graphics", true),
+            Triple("8086", "Intel(R) Arc(TM) Pro A60 Graphics", true),
+            Triple("8086", "Intel(R) Iris(R) Xe MAX Graphics", true),
+            Triple("8086", "Intel(R) Arc(TM) Graphics", false),
+            Triple("8086", "Intel(R) Arc(TM) 140V GPU (16GB)", false),
+            Triple("8086", "Intel(R) Iris(R) Xe Graphics", false),
+            Triple("8086", "Intel(R) UHD Graphics 770", false),
+            Triple("1002", "AMD Radeon RX 7900 XTX", true),
+            Triple("1002", "AMD Radeon RX 6600M", true),
+            Triple("1002", "AMD Radeon RX 7600S", true),
+            Triple("1002", "AMD Radeon PRO W7900", true),
+            Triple("1002", "Radeon RX 580 Series", true),
+            Triple("1002", "AMD Radeon(TM) Graphics", false),
+            Triple("1002", "AMD Radeon 780M Graphics", false),
+            Triple("1002", "AMD Radeon(TM) 610M", false),
+            Triple("1002", "AMD Radeon 680M", false),
+            Triple("1002", "AMD Radeon 8060S Graphics", false),
+            Triple("1002", "AMD Radeon(TM) RX Vega 11 Graphics", false),
+            Triple("1A03", "ASPEED Graphics Family(WDDM)", false),
+        )
+        fun output(value: String, of: (Int, Triple<String, String, Boolean>) -> String) = adapters.mapIndexed { index, adapter ->
+            "$key\\%04d\r\n    $value    REG_SZ    ${of(index, adapter)}\r\n".format(index)
+        }.joinToString("\r\n", prefix = "\r\n")
+        val report = readHardwareReport(sources(temporary.newFolder(), windows = true, outputs = mapOf(
+            "DriverDesc" to output("DriverDesc") { _, adapter -> adapter.second },
+            "MatchingDeviceId" to output("MatchingDeviceId") { index, adapter -> "PCI\\VEN_${adapter.first}&DEV_%04X".format(index) },
+        )))
+        assertEquals(adapters.map { it.second to it.third }, report.graphics.map { it.name to it.discrete })
+    }
+
+    /** This machine: whatever it reads, an NVIDIA card is a card and integrated graphics are not. */
+    @Test
+    fun thisMachinesCardsAreToldFromItsIntegratedGraphics() {
+        val report = readHardwareReport()
+        for (device in report.graphics) {
+            if (device.name.startsWith("NVIDIA")) assertTrue(device.discrete, "$device")
+            if (Regex("Raphael|Radeon \\d{3}M|Iris|UHD|Radeon\\(TM\\) Graphics").containsMatchIn(device.name)) {
+                assertFalse(device.discrete, "$device")
+            }
+        }
+        println("this machine's graphics: ${report.graphics}")
     }
 
     /**

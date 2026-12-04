@@ -31,17 +31,33 @@ import com.vivenotes.localization.Strings
  * - [peakMemoryBytes] is peak process memory loaded and reading a formula, measured on desktop
  *   x86-64 with ONNX Runtime 1.27.0: about 270 MB for T and 440 MB for Small (Android's
  *   `simulations/formula-models`), 719 MiB for Base and about 674 MB for FormulaNet-S.
+ *
+ * [requirements] is what each asks of the computer, which "Give me the best" picks by:
+ *
+ * - Memory follows the peak. The minimum is the smallest of 4, 8 and 16 GB that the peak is at
+ *   most an eighth of, and good the smallest it is at most a sixteenth of, leaving the rest to the
+ *   system, the app and whatever else is open: T and Small ask 4 and 8 GB, FormulaNet-S and Base
+ *   8 and 16 GB.
+ * - Threads: ONNX Runtime reads a formula on four (`OnnxInkRecognitionEngine.INFERENCE_THREADS`),
+ *   so four is the minimum; T, half Small's work, still runs on two. A T or Small reading is over
+ *   quickly enough that four are good for them too. FormulaNet-S and Base read longer, so good
+ *   leaves the app as many threads again while they do: eight.
  */
 enum class FormulaEngine(
     val stemPx: Float,
     val parameterMillions: Int,
     val weights: WeightFormat,
     val peakMemoryBytes: Long,
+    val requirements: ModelRequirements,
 ) {
-    UniMerNetSmall(UNIMERNET_STEM_PX, 202, WeightFormat.Int8, 440_000_000L),
-    UniMerNetTiny(UNIMERNET_STEM_PX, 107, WeightFormat.Int8, 270_000_000L),
-    FormulaNetS(RECOGNITION_STEM_PX, 58, WeightFormat.Fp32, 674_000_000L),
-    UniMerNetBase(UNIMERNET_STEM_PX, 325, WeightFormat.Int8, 719L * 1024 * 1024),
+    UniMerNetSmall(UNIMERNET_STEM_PX, 202, WeightFormat.Int8, 440_000_000L,
+        ModelRequirements(minimum = MachineSpec(memoryGigabytes = 4, threads = 4), good = MachineSpec(memoryGigabytes = 8, threads = 4))),
+    UniMerNetTiny(UNIMERNET_STEM_PX, 107, WeightFormat.Int8, 270_000_000L,
+        ModelRequirements(minimum = MachineSpec(memoryGigabytes = 4, threads = 2), good = MachineSpec(memoryGigabytes = 8, threads = 4))),
+    FormulaNetS(RECOGNITION_STEM_PX, 58, WeightFormat.Fp32, 674_000_000L,
+        ModelRequirements(minimum = MachineSpec(memoryGigabytes = 8, threads = 4), good = MachineSpec(memoryGigabytes = 16, threads = 8))),
+    UniMerNetBase(UNIMERNET_STEM_PX, 325, WeightFormat.Int8, 719L * 1024 * 1024,
+        ModelRequirements(minimum = MachineSpec(memoryGigabytes = 8, threads = 4), good = MachineSpec(memoryGigabytes = 16, threads = 8))),
 }
 
 /** How a model's weights are stored, as "Give me the best" names it. */

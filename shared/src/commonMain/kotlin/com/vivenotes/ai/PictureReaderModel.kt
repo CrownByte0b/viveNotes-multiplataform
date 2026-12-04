@@ -25,4 +25,21 @@ object PictureReaderModel {
      * changed nothing.
      */
     const val PEAK_GRAPHICS_MEMORY_BYTES = 5_548L * 1024 * 1024
+
+    /**
+     * What it asks of the computer:
+     *
+     * - A graphics card of its own, never integrated graphics. At its 5.4 GB peak
+     *   ([PEAK_GRAPHICS_MEMORY_BYTES]) a 6 GB card is the least it fits on, and an 8 GB card leaves
+     *   room for what the desktop keeps on the card: good.
+     * - Memory: its server held 1.7 GB of the computer's own after twelve pages read four at once
+     *   (`VmHWM`, 2026-12-03), 1.3 GB with its prompt cache off; the cache, 8 GiB at most by
+     *   default, grows with every new page. Beside the app that makes 8 GB the least and 16 GB good.
+     * - Threads: the card reads, but the server kept 1.1 to 2.5 threads busy on average meanwhile,
+     *   and the app finds the layout and reads lines on its own: four the least, eight good.
+     */
+    val requirements = ModelRequirements(
+        minimum = MachineSpec(memoryGigabytes = 8, threads = 4, graphicsGigabytes = 6),
+        good = MachineSpec(memoryGigabytes = 16, threads = 8, graphicsGigabytes = 8),
+    )
 }

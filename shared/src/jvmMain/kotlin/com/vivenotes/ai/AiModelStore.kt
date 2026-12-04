@@ -382,7 +382,8 @@ class AiModelStore internal constructor(
     /**
      * Reads memory, processor and graphics on the store's IO dispatcher: a few small files, and on
      * an NVIDIA machine or Windows a short-lived command or two. A reading that fails is reported
-     * as nothing found — no memory, no graphics — so nothing but UniMERNet-T is recommended.
+     * as nothing found — no memory, no graphics — so nothing but UniMERNet-T is recommended, and
+     * PaddleOCR-VL is not offered for download.
      */
     override suspend fun readHardware(): HardwareReport = scope.async {
         val report = runCatching(hardware)
@@ -392,7 +393,11 @@ class AiModelStore internal constructor(
             "hardware read: memory=${report.memoryBytes / 1_000_000} MB, cores=${report.processor.cores}, " +
                 "threads=${report.processor.threads}, graphics=" +
                 report.graphics.joinToString { "${it.name} ${it.memoryBytes?.let { bytes -> "${bytes / 1_000_000} MB" } ?: "?"}" +
-                    if (it.virtual) " (virtual)" else "" }
+                    when {
+                        it.virtual -> " (virtual)"
+                        it.discrete -> " (card)"
+                        else -> ""
+                    } }
         }
         report
     }.await()

@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,8 +43,10 @@ import com.vivenotes.ai.AiModelInstallState
 import com.vivenotes.ai.AiModels
 import com.vivenotes.ai.FormulaEngine
 import com.vivenotes.ai.HardwareReport
+import com.vivenotes.ai.PictureReaderModel
 import com.vivenotes.ai.displayName
 import com.vivenotes.ai.formatModelBytes
+import com.vivenotes.ai.pictureReaderRunsOn
 import com.vivenotes.ai.strength
 import com.vivenotes.search.ContentSearchService
 import com.vivenotes.search.SearchIndexCounts
@@ -80,6 +83,7 @@ object ModelsTags {
     const val PictureReaderDownload = "models-picture-reader-download"
     const val PictureReaderDelete = "models-picture-reader-delete"
     const val PictureReaderProgress = "models-picture-reader-progress"
+    const val PictureReaderNeeds = "models-picture-reader-needs"
     const val HandwritingIndex = "models-search-handwriting"
     const val HandwritingIndexClear = "models-search-handwriting-clear"
     const val PictureIndex = "models-search-pictures"
@@ -88,12 +92,14 @@ object ModelsTags {
 
 /**
  * Settings → Models, docked beside the canvas: Android's Integrated pane. Its Math group opens with
- * "Give me the best", which reads this computer's hardware when pressed — never before — and hands
- * the reading to [onOfferBestModel] for [BestModelDialog], then lists the formula recognition models, one row each — Download until installed,
- * then Use and Delete, with the model in use marked "In use". OCR is the bundled text recognizer,
- * which has nothing to do, and Convert to text's layout model. Multimodal is PaddleOCR-VL, which reads pictures whole. The
- * layout model and PaddleOCR-VL are desktop additions: Download, then Delete. Search counts the
- * handwriting and picture readings Search has stored, each with Clear (Android's "Read every … again").
+ * "Give me the best", which reads this computer's hardware when pressed and hands the reading to
+ * [onOfferBestModel] for [BestModelDialog], then lists the formula recognition models, one row
+ * each — Download until installed, then Use and Delete, with the model in use marked "In use". OCR
+ * is the bundled text recognizer, which has nothing to do, and Convert to text's layout model.
+ * Multimodal is PaddleOCR-VL, which reads pictures whole. The layout model and PaddleOCR-VL are
+ * desktop additions: Download, then Delete. PaddleOCR-VL's Download is offered only on a computer
+ * that runs it ([PictureReaderRow]). Search counts the handwriting and picture readings Search has
+ * stored, each with Clear (Android's "Read every … again").
  */
 @Composable
 internal fun ModelsPane(
@@ -127,16 +133,7 @@ internal fun ModelsPane(
             }
             if (models.pictureReaderBytes > 0) {
                 PaneGroup(Strings.multimodal_group) {
-                    PackageRow(
-                        title = Strings.paddleocr_vl,
-                        detail = Strings.reads_pictures_on_the_graphics_card_value(formatModelBytes(models.pictureReaderBytes)),
-                        install = state.pictureReader,
-                        tags = PackageTags(ModelsTags.PictureReader, ModelsTags.PictureReaderDownload,
-                            ModelsTags.PictureReaderDelete, ModelsTags.PictureReaderProgress),
-                        first = true,
-                        onDownload = models::downloadPictureReader,
-                        onDelete = models::deletePictureReader,
-                    )
+                    PictureReaderRow(models, state.pictureReader)
                 }
             }
         }
@@ -146,7 +143,7 @@ internal fun ModelsPane(
 
 /**
  * "Give me the best": reads this computer's memory, processor and graphics, then hands the reading
- * on for [BestModelDialog]. The reading happens here, on the press, and nowhere else.
+ * on for [BestModelDialog]. The reading happens on the press; nothing reads the hardware at launch.
  *
  * Disabled until the launch has checked the packages ([enabled]), so the dialog never offers to
  * download a model that is about to turn out installed, and while a reading runs — a wave in place
@@ -273,10 +270,45 @@ private fun PictureLayoutRow(install: AiModelInstallState, onDownload: () -> Uni
     )
 }
 
+/**
+ * PaddleOCR-VL's row. While it offers a download — not installed, or its download failed — the
+ * row reads this computer's hardware, the only reading besides "Give me the best"'s press, and
+ * offers Download only where the computer meets the model's minimum ([pictureReaderRunsOn]): never
+ * on integrated graphics alone. Elsewhere it says what the model needs instead. Until the reading
+ * is in it offers nothing — after a Delete too, where the answer starts over rather than carrying
+ * on from the installed model; a platform that cannot read its hardware is offered the download.
+ */
+@Composable
+private fun PictureReaderRow(models: AiModels, install: AiModelInstallState) {
+    val offersDownload = install == AiModelInstallState.NotInstalled || install is AiModelInstallState.Failed
+    val runsHere = remember(offersDownload) { mutableStateOf<Boolean?>(if (offersDownload) null else true) }
+    LaunchedEffect(runsHere) {
+        if (offersDownload) runsHere.value = models.readHardware()?.let(::pictureReaderRunsOn) ?: true
+    }
+    val minimum = PictureReaderModel.requirements.minimum
+    PackageRow(
+        title = Strings.paddleocr_vl,
+        detail = Strings.reads_pictures_on_the_graphics_card_value(formatModelBytes(models.pictureReaderBytes)),
+        install = install,
+        tags = PackageTags(ModelsTags.PictureReader, ModelsTags.PictureReaderDownload,
+            ModelsTags.PictureReaderDelete, ModelsTags.PictureReaderProgress),
+        first = true,
+        onDownload = models::downloadPictureReader,
+        onDelete = models::deletePictureReader,
+        downloadable = runsHere.value,
+        needs = Strings.needs_a_graphics_card_value(minimum.cardText, minimum.memoryText, minimum.threads),
+        needsTag = ModelsTags.PictureReaderNeeds,
+    )
+}
+
 /** A row's test tags: the row, its Download (and Retry), its Delete, its progress line. */
 private class PackageTags(val row: String, val download: String, val delete: String, val progress: String)
 
-/** A package that is only downloaded or deleted, never chosen: the layout model and PaddleOCR-VL. */
+/**
+ * A package that is only downloaded or deleted, never chosen: the layout model and PaddleOCR-VL.
+ * Where [downloadable] is false, [needs] stands in for Download and Retry; while it is null, neither
+ * shows.
+ */
 @Composable
 private fun PackageRow(
     title: String,
@@ -286,14 +318,28 @@ private fun PackageRow(
     first: Boolean,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
+    downloadable: Boolean? = true,
+    needs: String? = null,
+    needsTag: String? = null,
 ) {
+    @Composable
+    fun DownloadOrNeeds(label: String) {
+        when (downloadable) {
+            true -> DownloadButton(label, tags.download, onDownload)
+            false -> if (needs != null) {
+                Text(needs, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = if (needsTag != null) Modifier.testTag(needsTag) else Modifier)
+            }
+            null -> {}
+        }
+    }
     ModelRow(title = title, detail = detail, first = first, modifier = Modifier.testTag(tags.row)) {
         when (install) {
             AiModelInstallState.Installed -> Row(Modifier.fillMaxWidth()) {
                 Spacer(Modifier.weight(1f))
                 DeleteButton(tags.delete, onDelete)
             }
-            AiModelInstallState.NotInstalled -> DownloadButton(Strings.download, tags.download, onDownload)
+            AiModelInstallState.NotInstalled -> DownloadOrNeeds(Strings.download)
             AiModelInstallState.Verifying -> ProgressLine(Strings.verifying, fraction = null, tags.progress)
             is AiModelInstallState.Downloading -> {
                 val fraction = install.fraction
@@ -301,7 +347,7 @@ private fun PackageRow(
             }
             is AiModelInstallState.Failed -> {
                 ErrorLine(install.message)
-                DownloadButton(Strings.retry, tags.download, onDownload)
+                DownloadOrNeeds(Strings.retry)
             }
         }
     }

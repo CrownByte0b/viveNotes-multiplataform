@@ -112,8 +112,10 @@ interface AiModels {
     fun selectFormulaEngine(engine: FormulaEngine)
 
     /**
-     * Reads this computer's memory, processor and graphics for "Give me the best", which is the only
-     * caller: nothing reads the hardware until it is pressed. Null where the platform cannot.
+     * Reads this computer's memory, processor and graphics, afresh each time: for "Give me the best"
+     * when it is pressed, and for Models' PaddleOCR-VL row while it offers a download, which only
+     * a computer that runs the model gets. Nothing reads the hardware at launch. Null where the
+     * platform cannot.
      */
     suspend fun readHardware(): HardwareReport? = null
 

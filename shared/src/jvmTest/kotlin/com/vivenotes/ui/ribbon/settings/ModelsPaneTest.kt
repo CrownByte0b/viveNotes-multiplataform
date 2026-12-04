@@ -298,6 +298,95 @@ class ModelsPaneTest {
         assertEquals(1, models.readerDeletes)
     }
 
+    /**
+     * On integrated graphics alone PaddleOCR-VL is not downloadable: its row reads the hardware and
+     * says what the model needs in place of Download. A computer with a card of its own is offered
+     * it, and an installed one can be deleted without a reading.
+     */
+    @Test
+    fun paddleOcrVlIsOnlyDownloadableWithAGraphicsCardOfItsOwn() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.readerBytes = readerBytes
+        models.report = irisLaptop
+        models.state.value = models.state.value.copy(pictureReader = AiModelInstallState.NotInstalled)
+        setWorkspace()
+        openModels()
+
+        onNodeWithTag(ModelsTags.PictureReaderNeeds, useUnmergedTree = true).performScrollTo().assertTextContains(
+            "Needs a graphics card with 6 GB of its own memory, in a computer with 8 GB of memory and 4 threads")
+        onNodeWithTag(ModelsTags.PictureReaderDownload).assertDoesNotExist()
+        assertEquals(1, models.readings)
+
+        // A download that failed before, on this computer: no Retry either.
+        models.state.update { it.copy(pictureReader = AiModelInstallState.Failed("offline")) }
+        onNodeWithTag(ModelsTags.PictureReader).assertTextContains("offline")
+        onNodeWithTag(ModelsTags.PictureReaderDownload).assertDoesNotExist()
+        onNodeWithTag(ModelsTags.PictureReaderNeeds, useUnmergedTree = true).assertExists()
+
+        // Installed after all (from before this check): it can still be deleted.
+        models.state.update { it.copy(pictureReader = AiModelInstallState.Installed) }
+        onNodeWithTag(ModelsTags.PictureReaderDelete).performScrollTo().performClick()
+        assertEquals(1, models.readerDeletes)
+        assertEquals(1, models.readings, "an installed model needs no reading")
+    }
+
+    @Test
+    fun aComputerWithAGraphicsCardOfItsOwnIsOfferedPaddleOcrVl() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.readerBytes = readerBytes
+        models.report = desktop
+        models.state.value = models.state.value.copy(pictureReader = AiModelInstallState.NotInstalled)
+        setWorkspace()
+        openModels()
+
+        onNodeWithTag(ModelsTags.PictureReaderDownload).performScrollTo().performClick()
+        assertEquals(1, models.readerDownloads)
+        onNodeWithTag(ModelsTags.PictureReaderNeeds, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    /** Until the reading is in, the row offers nothing, so no download starts before it is vetted. */
+    @Test
+    fun paddleOcrVlsDownloadWaitsForTheReading() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        val gate = CompletableDeferred<Unit>()
+        models.readingGate = gate
+        models.readerBytes = readerBytes
+        models.report = desktop
+        models.state.value = models.state.value.copy(pictureReader = AiModelInstallState.NotInstalled)
+        setWorkspace()
+        openModels()
+
+        onNodeWithTag(ModelsTags.PictureReader).performScrollTo().assertTextContains("PaddleOCR-VL")
+        onNodeWithTag(ModelsTags.PictureReaderDownload).assertDoesNotExist()
+        onNodeWithTag(ModelsTags.PictureReaderNeeds, useUnmergedTree = true).assertDoesNotExist()
+        gate.complete(Unit)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(ModelsTags.PictureReaderDownload).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /**
+     * Deleting PaddleOCR-VL on integrated graphics: the row was downloadable while installed, and
+     * must not offer Download until the new reading says whether the computer runs it.
+     */
+    @Test
+    fun afterADeleteTheDownloadWaitsForANewReading() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        val gate = CompletableDeferred<Unit>()
+        models.readingGate = gate
+        models.readerBytes = readerBytes
+        models.report = irisLaptop
+        models.state.value = models.state.value.copy(pictureReader = AiModelInstallState.Installed)
+        setWorkspace()
+        openModels()
+        onNodeWithTag(ModelsTags.PictureReaderDelete).performScrollTo().assertIsDisplayed()
+
+        models.state.update { it.copy(pictureReader = AiModelInstallState.NotInstalled) }
+        onNodeWithTag(ModelsTags.PictureReader).assertTextContains("PaddleOCR-VL")
+        onNodeWithTag(ModelsTags.PictureReaderDelete).assertDoesNotExist()
+        onNodeWithTag(ModelsTags.PictureReaderDownload).assertDoesNotExist()
+        gate.complete(Unit)
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(ModelsTags.PictureReaderNeeds, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag(ModelsTags.PictureReaderDownload).assertDoesNotExist()
+        assertEquals(1, models.readings)
+    }
+
     @Test
     fun withoutPaddleOcrVlToOfferThereIsNoRowAndNoMultimodalGroup() = runDesktopComposeUiTest(width = 1600, height = 900) {
         setWorkspace()
@@ -429,7 +518,15 @@ class ModelsPaneTest {
     private val desktop = HardwareReport(
         memoryBytes = 32_724_000_000L,
         processor = ProcessorInfo("AMD Ryzen 9 7900X 12-Core Processor", cores = 12, threads = 24),
-        graphics = listOf(GraphicsDevice("AMD Raphael", 512 * mib), GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376 * mib)),
+        graphics = listOf(GraphicsDevice("AMD Raphael", 512 * mib),
+            GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376 * mib, discrete = true)),
+    )
+
+    /** A laptop with integrated graphics alone: 16 GB, eight threads, Intel Iris Xe. */
+    private val irisLaptop = HardwareReport(
+        memoryBytes = 16_480_000_000L,
+        processor = ProcessorInfo("11th Gen Intel(R) Core(TM) i7-1195G7 @ 2.90GHz", cores = 4, threads = 8),
+        graphics = listOf(GraphicsDevice("Intel Iris Xe Graphics", null)),
     )
 
     /** A small laptop: 8 GB, two threads, integrated graphics only. */
@@ -445,8 +542,8 @@ class ModelsPaneTest {
     }
 
     /**
-     * Opening Models reads nothing: the button waits only for the launch to check the packages, and
-     * the hardware is read when it is pressed.
+     * Opening Models reads nothing where there is no PaddleOCR-VL download to vet: the button waits
+     * only for the launch to check the packages, and the hardware is read when it is pressed.
      */
     @Test
     fun theHardwareIsReadOnlyWhenTheButtonIsPressed() = runDesktopComposeUiTest(width = 1600, height = 900) {
@@ -468,11 +565,11 @@ class ModelsPaneTest {
     }
 
     /**
-     * This machine: what it has, UniMERNet Small on the processor, PaddleOCR-VL on the GeForce rather
-     * than the Ryzen's iGPU; OK switches Math and downloads both.
+     * This machine: what it has, then PaddleOCR-VL alone, on the GeForce rather than the Ryzen's
+     * graphics; OK downloads it and leaves the Math model as it is.
      */
     @Test
-    fun aDesktopWithAGraphicsCardIsOfferedSmallAndPaddleOcrVl() = runDesktopComposeUiTest(width = 1600, height = 900) {
+    fun aDesktopWithAGraphicsCardIsOfferedPaddleOcrVlAlone() = runDesktopComposeUiTest(width = 1600, height = 900) {
         models.report = desktop
         models.readerBytes = readerBytes
         models.state.value = installedTiny
@@ -487,15 +584,9 @@ class ModelsPaneTest {
             .assertTextContains("12 cores · 24 threads")
         onNodeWithTag(BestModelTags.GraphicsRow).assertTextContains("NVIDIA GeForce RTX 4080 SUPER · 16 GB")
             .assertTextContains("AMD Raphael · 512 MB")
-        onNodeWithTag(BestModelTags.MathCard)
-            .assertTextContains("Math")
-            .assertTextContains("UniMERNet Small")
-            .assertTextContains("Best on algebra · 209 MB")
-            .assertTextContains("202 M")
-            .assertTextContains("INT8")
-            .assertTextContains("≈ 440 MB")
-            .assertTextContains("Download · 209 MB")
+        onNodeWithTag(BestModelTags.MathCard).assertDoesNotExist()
         onNodeWithTag(BestModelTags.PictureReaderCard)
+            .assertTextContains("Multimodal")
             .assertTextContains("PaddleOCR-VL")
             .assertTextContains("1.0 B")
             .assertTextContains("Parameters")
@@ -506,12 +597,57 @@ class ModelsPaneTest {
             .assertTextContains("Runs on NVIDIA GeForce RTX 4080 SUPER")
             .assertTextContains("Download · 1855 MB")
         onNodeWithTag(BestModelTags.PictureReaderNote, useUnmergedTree = true).assertDoesNotExist()
-        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK downloads 2064 MB.")
+        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK downloads 1855 MB.")
         onNodeWithTag(BestModelTags.Ok).performClick()
 
-        assertEquals(listOf(FormulaEngine.UniMerNetSmall), models.accepted)
         assertEquals(1, models.readerDownloads)
+        assertEquals(emptyList(), models.accepted, "the Math model stays as it is")
         onNodeWithTag(BestModelTags.Dialog).assertDoesNotExist()
+    }
+
+    /** Where the platform has no PaddleOCR-VL, the same desktop runs UniMERNet Base well: Base alone. */
+    @Test
+    fun withoutPaddleOcrVlTheDesktopIsOfferedBase() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.report = desktop
+        models.state.value = installedTiny
+        setWorkspace()
+        openModels()
+
+        pressBest()
+        onNodeWithTag(BestModelTags.MathCard)
+            .assertTextContains("Math")
+            .assertTextContains("UniMERNet Base")
+            .assertTextContains("Largest model · 332 MB")
+            .assertTextContains("325 M")
+            .assertTextContains("INT8")
+            .assertTextContains("≈ 754 MB")
+            .assertTextContains("Download · 332 MB")
+        onNodeWithTag(BestModelTags.PictureReaderCard).assertDoesNotExist()
+        onNodeWithTag(BestModelTags.PictureReaderNote, useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK downloads 332 MB.")
+        onNodeWithTag(BestModelTags.Ok).performClick()
+
+        assertEquals(listOf(FormulaEngine.UniMerNetBase), models.accepted)
+    }
+
+    /**
+     * A laptop with integrated graphics alone runs Base well too, and is told what PaddleOCR-VL
+     * would run well on instead of being offered it.
+     */
+    @Test
+    fun aLaptopWithIntegratedGraphicsIsOfferedBaseAndToldWhatPaddleOcrVlNeeds() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.report = irisLaptop
+        models.readerBytes = readerBytes
+        models.state.value = installedTiny
+        setWorkspace()
+        openModels()
+
+        pressBest()
+        onNodeWithTag(BestModelTags.MathCard).assertTextContains("UniMERNet Base")
+        onNodeWithTag(BestModelTags.PictureReaderCard).assertDoesNotExist()
+        onNodeWithTag(BestModelTags.PictureReaderNote, useUnmergedTree = true).assertTextContains(
+            "PaddleOCR-VL is not recommended: it runs well on a graphics card with 8 GB of its own memory, " +
+                "in a computer with 16 GB of memory and 8 threads.")
     }
 
     /** A small laptop: UniMERNet-T, and a line on why not PaddleOCR-VL. Cancel changes nothing. */
@@ -533,7 +669,8 @@ class ModelsPaneTest {
             .assertTextContains("≈ 270 MB")
         onNodeWithTag(BestModelTags.PictureReaderCard).assertDoesNotExist()
         onNodeWithTag(BestModelTags.PictureReaderNote, useUnmergedTree = true)
-            .assertTextContains("PaddleOCR-VL is not recommended: it needs a graphics card with 8 GB of its own memory.")
+            .assertTextContains("PaddleOCR-VL is not recommended: it runs well on a graphics card with 8 GB of its own memory, " +
+                "in a computer with 16 GB of memory and 8 threads.")
         onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK downloads 113 MB.")
         onNodeWithTag(BestModelTags.Cancel).performClick()
 
@@ -542,20 +679,19 @@ class ModelsPaneTest {
         onNodeWithTag(BestModelTags.Dialog).assertDoesNotExist()
     }
 
-    /** With everything recommended already in use there is nothing to accept, only OK, which has the keyboard. */
+    /** With the recommended model already in use there is nothing to accept, only OK, which has the keyboard. */
     @Test
-    fun everythingAlreadyInUseNeedsOnlyOk() = runDesktopComposeUiTest(width = 1600, height = 900) {
+    fun theRecommendedModelInUseNeedsOnlyOk() = runDesktopComposeUiTest(width = 1600, height = 900) {
         models.report = desktop
         models.readerBytes = readerBytes
-        models.state.value = installedTiny.copy(uniMerNetSmall = AiModelInstallState.Installed,
-            formulaEngine = FormulaEngine.UniMerNetSmall, pictureReader = AiModelInstallState.Installed)
+        models.state.value = installedTiny.copy(pictureReader = AiModelInstallState.Installed)
         setWorkspace()
         openModels()
 
         pressBest()
-        onNodeWithTag(BestModelTags.MathCard).assertTextContains("In use")
         onNodeWithTag(BestModelTags.PictureReaderCard).assertTextContains("In use")
-        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("Everything recommended is already in use.")
+        onNodeWithTag(BestModelTags.MathCard).assertDoesNotExist()
+        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("The recommended model is already in use.")
         onNodeWithTag(BestModelTags.Cancel).assertDoesNotExist()
         onNodeWithTag(BestModelTags.Ok).assertIsFocused().performClick()
 
@@ -571,18 +707,18 @@ class ModelsPaneTest {
     @Test
     fun anInstalledModelIsSwitchedToWithoutADownload() = runDesktopComposeUiTest(width = 1600, height = 900) {
         models.report = desktop
-        models.state.value = installedTiny.copy(uniMerNetSmall = AiModelInstallState.Installed)
+        models.state.value = installedTiny.copy(uniMerNetBase = AiModelInstallState.Installed)
         setWorkspace()
         openModels()
 
         pressBest()
-        onNodeWithTag(BestModelTags.MathCard).assertTextContains("UniMERNet Small").assertTextContains("Installed")
+        onNodeWithTag(BestModelTags.MathCard).assertTextContains("UniMERNet Base").assertTextContains("Installed")
         onNodeWithTag(BestModelTags.PictureReaderCard).assertDoesNotExist()
         onNodeWithTag(BestModelTags.PictureReaderNote, useUnmergedTree = true).assertDoesNotExist()
-        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK switches Math to UniMERNet Small.")
+        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK switches Math to UniMERNet Base.")
         onNodeWithTag(BestModelTags.Ok).performClick()
 
-        assertEquals(listOf(FormulaEngine.UniMerNetSmall), models.accepted)
+        assertEquals(listOf(FormulaEngine.UniMerNetBase), models.accepted)
         assertEquals(0, models.readerDownloads)
     }
 
@@ -612,8 +748,8 @@ class ModelsPaneTest {
             .assertTextContains("Make models run on GPU. Turning it on downloads 7.2 MB.")
         val hardware = onNodeWithTag(BestModelTags.Hardware, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val row = switch.fetchSemanticsNode().boundsInRoot
-        val math = onNodeWithTag(BestModelTags.MathCard).fetchSemanticsNode().boundsInRoot
-        assertTrue(row.top >= hardware.bottom && row.bottom <= math.top, "switch $row, hardware $hardware, Math $math")
+        val card = onNodeWithTag(BestModelTags.PictureReaderCard).fetchSemanticsNode().boundsInRoot
+        assertTrue(row.top >= hardware.bottom && row.bottom <= card.top, "switch $row, hardware $hardware, card $card")
         assertEquals(hardware.left, row.left, 0.5f)
         assertEquals(hardware.right, row.right, 0.5f)
 
@@ -634,10 +770,10 @@ class ModelsPaneTest {
         switch.performClick().assertIsOn()
         assertEquals(2, models.gpuDownloads, "on retries a failed download")
 
-        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK downloads 2064 MB.")
+        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK downloads 1855 MB.")
         onNodeWithTag(BestModelTags.Cancel).performClick()
         onNodeWithTag(BestModelTags.Dialog).assertDoesNotExist()
-        assertEquals(emptyList(), models.accepted)
+        assertEquals(0, models.readerDownloads)
         assertTrue(models.state.value.graphicsCardEnabled, "Cancel keeps the switch as pressed")
     }
 
@@ -717,8 +853,12 @@ class ModelsPaneTest {
             assertTrue(list != dialog && card != dialog, "dark=$dark: list $list, card $card, dialog $dialog")
             assertBackground(BestModelTags.MemoryRow, list)
             assertBackground(BestModelTags.GraphicsCardSwitch, list)
-            assertBackground(BestModelTags.MathCard, card)
             assertBackground(BestModelTags.PictureReaderCard, card)
+
+            onNodeWithTag(BestModelTags.Cancel).performClick()
+            models.readerBytes = 0L
+            pressBest()
+            assertBackground(BestModelTags.MathCard, card)
         }
     }
 

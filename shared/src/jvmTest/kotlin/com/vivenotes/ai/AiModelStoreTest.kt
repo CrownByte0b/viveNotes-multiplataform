@@ -98,7 +98,7 @@ class AiModelStoreTest {
     private val desktopPc = HardwareReport(
         memoryBytes = 32L * 1024 * 1024 * 1024,
         processor = ProcessorInfo("AMD Ryzen 9 7900X 12-Core Processor", cores = 12, threads = 24),
-        graphics = listOf(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376L * 1024 * 1024)),
+        graphics = listOf(GraphicsDevice("NVIDIA GeForce RTX 4080 SUPER", 16_376L * 1024 * 1024, discrete = true)),
     )
 
     /**
@@ -1087,11 +1087,14 @@ class AiModelStoreTest {
             assertEquals(2, readings.get())
         }
         assertTrue(lines.toString(), lines.any {
-            it.contains("hardware read: memory=34359 MB, cores=12, threads=24, graphics=NVIDIA GeForce RTX 4080 SUPER 17171 MB")
+            it.contains("hardware read: memory=34359 MB, cores=12, threads=24, graphics=NVIDIA GeForce RTX 4080 SUPER 17171 MB (card)")
         })
     }
 
-    /** A reading that fails is logged and reported as nothing found: only UniMERNet-T is recommended. */
+    /**
+     * A reading that fails is logged and reported as nothing found: only UniMERNet-T is recommended,
+     * and PaddleOCR-VL is not offered for download.
+     */
     @Test
     fun aFailedReadingRecommendsOnlyTheSmallestModel() = runBlocking<Unit> {
         val lines = Collections.synchronizedList(mutableListOf<String>())
@@ -1100,7 +1103,8 @@ class AiModelStoreTest {
             val report = store.readHardware()
             assertEquals(0L, report.memoryBytes)
             assertEquals(emptyList<GraphicsDevice>(), report.graphics)
-            assertEquals(ModelRecommendation(FormulaEngine.UniMerNetTiny, null), recommendModels(report, true))
+            assertEquals(ModelRecommendation.Math(FormulaEngine.UniMerNetTiny), recommendModel(report, true))
+            assertFalse(pictureReaderRunsOn(report))
         }
         assertTrue(lines.toString(), lines.any { it.contains("hardware reading failed") })
     }

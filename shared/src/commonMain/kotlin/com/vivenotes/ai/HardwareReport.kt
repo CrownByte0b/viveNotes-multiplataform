@@ -18,61 +18,105 @@ data class ProcessorInfo(val name: String?, val cores: Int?, val threads: Int)
 
 /**
  * One graphics device: its name, the memory it has of its own — a card's VRAM, or the share an
- * integrated GPU reserves — or null where the system does not say, and whether it is a virtual
- * machine's or a software adapter, which nothing runs on usefully.
+ * integrated GPU reserves — or null where the system does not say, whether it is a virtual
+ * machine's or a software adapter, which nothing runs on usefully, and whether it is [discrete]: a
+ * graphics card of its own, not graphics built into the processor that share the computer's
+ * memory. A device the system does not say that of is not counted as a card.
  */
-data class GraphicsDevice(val name: String, val memoryBytes: Long?, val virtual: Boolean = false)
-
-/** What "Give me the best" recommends: a Math model, and the device PaddleOCR-VL would run on, if any. */
-data class ModelRecommendation(val math: FormulaEngine, val pictureReaderDevice: GraphicsDevice?)
+data class GraphicsDevice(
+    val name: String,
+    val memoryBytes: Long?,
+    val virtual: Boolean = false,
+    val discrete: Boolean = false,
+)
 
 /**
- * The best models for [report].
- *
- * Math runs on the processor — ONNX Runtime's CPU build, four threads to a reading — so the
- * processor and memory decide it. UniMERNet Small reads handwriting best (77 of 88 against
- * UniMERNet-T's 66) and needs [SMALL_MIN_MEMORY_BYTES] and [SMALL_MIN_THREADS]; any machine short
- * of either gets UniMERNet-T, which costs about half as much. Base and FormulaNet-S read the
- * handwriting corpus worse than both, so they are never recommended.
- *
- * PaddleOCR-VL runs on the graphics card, so the graphics device decides it: the real device with
- * the most memory of its own, if that is at least [PICTURE_READER_MIN_GRAPHICS_MEMORY_BYTES], an
- * 8 GB card. Integrated graphics reserve a few hundred megabytes and fall short by themselves; a device that
- * does not say how much it has is not counted on. [pictureReaderOffered] is false where the
- * platform has no PaddleOCR-VL to download.
+ * What a model asks of a computer, as a spec sheet writes it: [memoryGigabytes] of memory and
+ * [threads] processor threads, and for a model that runs on the graphics card, a card of its own —
+ * never graphics built into the processor — with [graphicsGigabytes] of its own memory. Gigabytes
+ * are counted as computers and cards are sold; [soldAs] says what such a machine reports.
  */
-fun recommendModels(report: HardwareReport, pictureReaderOffered: Boolean): ModelRecommendation {
-    val smallRunsWell = report.memoryBytes >= SMALL_MIN_MEMORY_BYTES && report.processor.threads >= SMALL_MIN_THREADS
-    return ModelRecommendation(
-        math = if (smallRunsWell) FormulaEngine.UniMerNetSmall else FormulaEngine.UniMerNetTiny,
-        pictureReaderDevice = report.bestGraphics
-            ?.takeIf { pictureReaderOffered && !it.virtual && (it.memoryBytes ?: 0L) >= PICTURE_READER_MIN_GRAPHICS_MEMORY_BYTES },
-    )
+data class MachineSpec(val memoryGigabytes: Int, val threads: Int, val graphicsGigabytes: Int? = null)
+
+/** The least a model runs on at all, and what it runs well on. */
+data class ModelRequirements(val minimum: MachineSpec, val good: MachineSpec)
+
+/** What "Give me the best" recommends: one model, the one that best fits this computer. */
+sealed interface ModelRecommendation {
+    /** A Math model, which runs on the processor. */
+    data class Math(val engine: FormulaEngine) : ModelRecommendation
+
+    /** PaddleOCR-VL, on [device], the graphics card it would run on. */
+    data class PictureReader(val device: GraphicsDevice) : ModelRecommendation
 }
 
-/** The device worth naming: the real one with the most memory of its own, else the first there is. */
-val HardwareReport.bestGraphics: GraphicsDevice?
-    get() = graphics.filterNot { it.virtual }.maxByOrNull { it.memoryBytes ?: -1L } ?: graphics.firstOrNull()
+/**
+ * The one model that best fits [report]: the largest this computer runs well — it meets the
+ * model's [ModelRequirements.good] — else the largest it runs at all — its minimum — else
+ * UniMERNet-T, which asks the least.
+ *
+ * Largest first: PaddleOCR-VL, where [pictureReaderOffered] (false where the platform has none to
+ * download), then UniMERNet Base, Small and T. PaddleOCR-VL reads whole pictures, formulas
+ * included, on the graphics card, so a computer that runs it well is recommended it alone, and the
+ * Math model in use stays as it is. The Math models rank by size, Base first, as chosen for this
+ * button (2026-12-03), although Base reads handwriting worse than Small. FormulaNet-S is never
+ * recommended: it is the model for matrices rather than a size of UniMERNet.
+ *
+ * A graphics card that does not say how much memory it has is not counted on here.
+ */
+fun recommendModel(report: HardwareReport, pictureReaderOffered: Boolean): ModelRecommendation {
+    for (level in listOf<(ModelRequirements) -> MachineSpec>({ it.good }, { it.minimum })) {
+        if (pictureReaderOffered) {
+            val spec = level(PictureReaderModel.requirements)
+            val card = report.cardFor(spec)
+            if (card != null && report.meets(spec)) return ModelRecommendation.PictureReader(card)
+        }
+        RECOMMENDED_MATH.firstOrNull { report.meets(level(it.requirements)) }?.let { return ModelRecommendation.Math(it) }
+    }
+    return ModelRecommendation.Math(FormulaEngine.UniMerNetTiny)
+}
+
+/** The Math models "Give me the best" picks from, largest first. */
+private val RECOMMENDED_MATH = listOf(FormulaEngine.UniMerNetBase, FormulaEngine.UniMerNetSmall, FormulaEngine.UniMerNetTiny)
 
 /**
- * UniMERNet Small peaks at about 440 MB loaded and reading, measured on desktop x86-64. A machine
- * sold with 4 GB reports a little less than that, so the floor sits under it: 4 GB passes, 3 GB
- * does not.
+ * Whether PaddleOCR-VL is offered for download on this computer: it meets the model's minimum,
+ * which above all asks for a graphics card of its own, so never on integrated graphics alone. A
+ * card that does not say how much memory it has counts here — a Flatpak cannot ask NVIDIA's — since
+ * only a figure is missing.
  */
-internal const val SMALL_MIN_MEMORY_BYTES = 3_584L * 1024 * 1024
-
-/** The threads ONNX Runtime spreads each formula reading over (`OnnxInkRecognitionEngine`). */
-internal const val SMALL_MIN_THREADS = 4
-
-/**
- * The graphics card PaddleOCR-VL is recommended for, as cards are sold: 8 GB. Reading four pictures
- * at once, as the app does, its server peaks at 5.4 GB ([PictureReaderModel.PEAK_GRAPHICS_MEMORY_BYTES]),
- * beside the few hundred megabytes the desktop itself keeps there — more than a 6 GB card has.
- */
-internal const val PICTURE_READER_GRAPHICS_GIGABYTES = 8
+fun pictureReaderRunsOn(report: HardwareReport): Boolean =
+    report.meets(PictureReaderModel.requirements.minimum, unknownCardMemory = true)
 
 /**
- * An 8 GB card reports a little less than 8 GiB (`nvidia-smi` gives 8188 MiB for some), so the
- * floor sits half a gigabyte under it: 8 GB cards pass, 6 GB ones do not.
+ * Whether this computer has [spec]: its memory, its threads and, where it asks for one, its
+ * graphics card ([cardFor]). [unknownCardMemory] lets a card that does not say how much memory it
+ * has count.
  */
-internal const val PICTURE_READER_MIN_GRAPHICS_MEMORY_BYTES = (PICTURE_READER_GRAPHICS_GIGABYTES * 1024L - 512) * 1024 * 1024
+fun HardwareReport.meets(spec: MachineSpec, unknownCardMemory: Boolean = false): Boolean =
+    memoryBytes >= soldAs(spec.memoryGigabytes) && processor.threads >= spec.threads &&
+        (spec.graphicsGigabytes == null || cardFor(spec, unknownCardMemory) != null)
+
+/**
+ * The graphics card [spec] asks for: a real card of its own with at least
+ * [MachineSpec.graphicsGigabytes] of its own memory, the one with the most where several have it.
+ * Null where none has, or where [spec] asks for no card. A card that does not say how much memory
+ * it has counts only with [unknownMemory].
+ */
+fun HardwareReport.cardFor(spec: MachineSpec, unknownMemory: Boolean = false): GraphicsDevice? {
+    val gigabytes = spec.graphicsGigabytes ?: return null
+    return graphics
+        .filter { it.discrete && !it.virtual }
+        .filter { card -> card.memoryBytes?.let { it >= soldAs(gigabytes) } ?: unknownMemory }
+        .maxByOrNull { it.memoryBytes ?: -1L }
+}
+
+/**
+ * The least a computer or graphics card sold with [gigabytes] GB reports: 85% of it. A computer's
+ * own figure leaves out what its firmware and integrated graphics keep — this desktop's 32 GB reads
+ * 30.5 — and a card's leaves out a little too (some 8 GB GeForces report 8188 MiB), while the next
+ * size down that is sold is three quarters of it or less: 3 GB under 4, 6 under 8, 12 under 16.
+ */
+internal fun soldAs(gigabytes: Int): Long = gigabytes * GIBIBYTE * 85 / 100
+
+private const val GIBIBYTE = 1024L * 1024 * 1024

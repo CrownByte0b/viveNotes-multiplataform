@@ -24,7 +24,8 @@ internal class HardwareSources(
  * On Linux the graphics devices are the kernel's DRM cards. AMD's driver says how much memory each
  * has; NVIDIA's does not, so `nvidia-smi` is asked, and without it a GeForce's memory is unknown.
  * Names come from `nvidia-smi`, else the system's PCI ID list. On Windows the display adapters'
- * registry keys give the name and memory both, and the processor's key its name.
+ * registry keys give the name and memory both, and the processor's key its name. Each device is
+ * marked a card of its own or not as [linuxCardOfItsOwn] and [windowsCardOfItsOwn] tell.
  */
 internal fun readHardwareReport(sources: HardwareSources = HardwareSources()): HardwareReport {
     val threads = sources.threads()
@@ -32,7 +33,8 @@ internal fun readHardwareReport(sources: HardwareSources = HardwareSources()): H
         HardwareReport(sources.memoryBytes(), ProcessorInfo(windowsProcessorName(sources), cores = null, threads),
             windowsGraphics(sources).map(GraphicsCard::device))
     } else {
-        HardwareReport(sources.memoryBytes(), linuxProcessor(sources.root, threads), linuxGraphics(sources).map(GraphicsCard::device))
+        HardwareReport(sources.memoryBytes(), linuxProcessor(sources.root, threads),
+            linuxGraphics(sources, classified = true).map(GraphicsCard::device))
     }
 }
 
@@ -101,8 +103,11 @@ private fun linuxProcessor(root: File, threads: Int): ProcessorInfo {
     return ProcessorInfo(name, cores, threads)
 }
 
-/** The kernel's DRM cards; [named] false skips the names, and with them `nvidia-smi` and the ID list. */
-private fun linuxGraphics(sources: HardwareSources, named: Boolean = true): List<GraphicsCard> {
+/**
+ * The kernel's DRM cards; [named] false skips the names, and with them `nvidia-smi` and the ID list.
+ * [classified] reads whether each is a card of its own, which only the report needs.
+ */
+private fun linuxGraphics(sources: HardwareSources, named: Boolean = true, classified: Boolean = false): List<GraphicsCard> {
     val root = sources.root
     val cards = File(root, "sys/class/drm").listFiles { file -> DRM_CARD.matches(file.name) }.orEmpty()
         .sortedBy { it.name.removePrefix("card").toInt() }
@@ -123,11 +128,14 @@ private fun linuxGraphics(sources: HardwareSources, named: Boolean = true): List
                     ?.firstOrNull { it.startsWith("Model:") }?.substringAfter(':')?.trim()
                 ?: if (vendor != null && product != null) pciIds.name(vendor, product) else null
         }
+        val memory = smi?.second ?: read(File(device, "mem_info_vram_total"))?.trim()?.toLongOrNull()
+        val virtual = driver in VIRTUAL_DRIVERS
         GraphicsCard(
             device = GraphicsDevice(
                 name = name ?: driver ?: card.name,
-                memoryBytes = smi?.second ?: read(File(device, "mem_info_vram_total"))?.trim()?.toLongOrNull(),
-                virtual = driver in VIRTUAL_DRIVERS,
+                memoryBytes = memory,
+                virtual = virtual,
+                discrete = classified && !virtual && linuxCardOfItsOwn(device, vendor, slot, memory),
             ),
             vendorId = vendor,
             deviceId = product,
@@ -137,6 +145,47 @@ private fun linuxGraphics(sources: HardwareSources, named: Boolean = true): List
         )
     }
 }
+
+/**
+ * Whether the DRM device whose sysfs folder is [device] is a graphics card of its own rather than
+ * graphics built into the processor:
+ *
+ * - One that is no PCI device ([slot] null) is a system-on-chip's GPU: integrated.
+ * - Every NVIDIA device on a PC is a card.
+ * - Intel's integrated graphics are always device 2 of the processor's own bus, `0000:00:02.0`;
+ *   its Arc cards sit behind a PCIe port, on another bus.
+ * - AMD: [amdCardOfItsOwn].
+ * - Any other vendor's is not counted as one: a server's management controller (ASPEED, Matrox)
+ *   only drives a screen.
+ */
+private fun linuxCardOfItsOwn(device: File, vendor: Int?, slot: String?, memory: Long?): Boolean = when {
+    slot == null -> false
+    vendor == NVIDIA -> true
+    vendor == INTEL -> slot != INTEL_INTEGRATED_SLOT
+    vendor == AMD -> amdCardOfItsOwn(device, memory)
+    else -> false
+}
+
+/**
+ * Whether an AMD device is a Radeon card rather than a Ryzen's integrated graphics (an APU, whose
+ * memory is a share of the computer's). amdgpu lists `mem_info_vram_vendor` only when the memory
+ * has a maker, which a card's does and an APU's share does not. Without it, the format of the power
+ * firmware's metrics table tells them apart: version 1 on cards, 2 or 3 on APUs, whose tables carry
+ * the processor cores' temperatures too (`kgd_pp_interface.h`). That file is read only then, since
+ * on older kernels reading it wakes a sleeping card. Where neither answers — an older card or APU —
+ * 4 GB of its own makes it a card, which an APU of that age never reserves.
+ */
+private fun amdCardOfItsOwn(device: File, memory: Long?): Boolean {
+    if (File(device, "mem_info_vram_vendor").exists()) return true
+    metricsFormat(File(device, "gpu_metrics"))?.let { return it == 1 }
+    return (memory ?: 0L) >= 4L * 1024 * 1024 * 1024
+}
+
+/** The format version in a `gpu_metrics` header: its third byte, after the table's 16-bit size. Null when unreadable. */
+private fun metricsFormat(file: File): Int? = runCatching {
+    val header = file.inputStream().use { it.readNBytes(4) }
+    if (header.size < 4) null else header[2].toInt() and 0xff
+}.getOrNull()?.takeIf { it > 0 }
 
 /** `nvidia-smi`'s cards by PCI slot: each one's name and memory in bytes. Empty without it. */
 private fun nvidiaSmi(sources: HardwareSources): Map<String, Pair<String, Long?>> =
@@ -210,18 +259,36 @@ private fun windowsGraphics(sources: HardwareSources, drivers: Boolean = false):
     return names.map { (key, name) ->
         val id = ids[key].orEmpty().lowercase()
         val pci = PCI_DEVICE_ID.find(id)
+        val vendor = pci?.groupValues?.get(1)?.toInt(16)
+        val virtual = (id.isNotEmpty() && !id.startsWith("pci\\")) || VIRTUAL_ADAPTER.containsMatchIn(name)
         GraphicsCard(
             device = GraphicsDevice(
                 name = name,
                 memoryBytes = (memory[key] ?: olderMemory[key])?.let(::registryNumber),
-                virtual = (id.isNotEmpty() && !id.startsWith("pci\\")) || VIRTUAL_ADAPTER.containsMatchIn(name),
+                virtual = virtual,
+                discrete = !virtual && windowsCardOfItsOwn(vendor, name),
             ),
-            vendorId = pci?.groupValues?.get(1)?.toInt(16),
+            vendorId = vendor,
             deviceId = pci?.groupValues?.get(2)?.toInt(16),
             pciSlot = null,
             driver = versions[key]?.trim(),
         )
     }
+}
+
+/**
+ * Whether a Windows display adapter is a graphics card of its own, by its vendor and the name its
+ * driver gives it, the registry holding no plainer sign: every NVIDIA adapter is; Intel's Arc A and
+ * B cards (and the Iris Xe MAX) are, while its integrated graphics are named "UHD", "Iris Xe", plain
+ * "Arc" or "Arc 140V"; AMD's integrated graphics end in "Graphics" ("Radeon(TM) Graphics",
+ * "Radeon 780M Graphics") or are a bare "Radeon 680M" or "Radeon 8060S", and its cards are named
+ * "Radeon RX …", "Radeon PRO …".
+ */
+private fun windowsCardOfItsOwn(vendor: Int?, name: String): Boolean = when (vendor) {
+    NVIDIA -> true
+    INTEL -> INTEL_CARD.containsMatchIn(name)
+    AMD -> !AMD_INTEGRATED.containsMatchIn(name)
+    else -> false
 }
 
 /** One value of `reg query` output for each key that has it, by key. */
@@ -266,7 +333,18 @@ private fun read(file: File): String? = runCatching { file.readText() }.getOrNul
 private fun String.hexOrNull(): Int? = trim().removePrefix("0x").toIntOrNull(16)
 
 private const val NVIDIA = 0x10de
-private val SHORT_VENDORS = mapOf(NVIDIA to "NVIDIA", 0x1002 to "AMD", 0x8086 to "Intel")
+private const val AMD = 0x1002
+private const val INTEL = 0x8086
+private val SHORT_VENDORS = mapOf(NVIDIA to "NVIDIA", AMD to "AMD", INTEL to "Intel")
+
+/** Where every Intel processor's own graphics sit. */
+private const val INTEL_INTEGRATED_SLOT = "0000:00:02.0"
+
+/** Intel's cards as Windows names them: "Intel(R) Arc(TM) A770 Graphics", "… Pro B50 …", "Iris(R) Xe MAX". */
+private val INTEL_CARD = Regex("\\bArc(\\(TM\\))?\\s+(Pro\\s+)?[AB]\\d{2,3}|Iris(\\(R\\))?\\s+Xe\\s+MAX|Data Center GPU", RegexOption.IGNORE_CASE)
+
+/** AMD's integrated graphics as Windows names them; a card's name has "RX", "PRO" or "Series" instead. */
+private val AMD_INTEGRATED = Regex("Graphics\\s*$|Radeon(\\(TM\\))?\\s+\\d{3}M\\s*$|Radeon(\\(TM\\))?\\s+\\d{4}S\\s*$", RegexOption.IGNORE_CASE)
 private val DRM_CARD = Regex("card\\d+")
 private val CPU_DIRECTORY = Regex("cpu\\d+")
 

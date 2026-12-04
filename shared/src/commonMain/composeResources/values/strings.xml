@@ -24,6 +24,8 @@
     <string name="webgpu">WebGPU</string>
     <!-- %1$s = download size -->
     <string name="reads_pictures_on_the_graphics_card_value">Reads handwriting, tables and formulas on the graphics card · %1$s</string>
+    <!-- In place of PaddleOCR-VL's Download on a computer that cannot run it, such as one with integrated graphics only. %1$s = the graphics card's own memory, such as "6 GB"; %2$s = the computer's memory, such as "8 GB"; %3$s = processor threads. -->
+    <string name="needs_a_graphics_card_value">Needs a graphics card with %1$s of its own memory, in a computer with %2$s of memory and %3$s threads</string>
     <string name="ocr_group">OCR</string>
     <string name="multimodal_group">Multimodal</string>
     <!-- %1$s = the download size, such as "131 MB" -->
@@ -488,13 +490,13 @@
     <string name="installed">Installed</string>
     <!-- A recommended model OK would fetch; %1$s = its download size. -->
     <string name="download_value">Download · %1$s</string>
-    <!-- %1$s = the graphics memory PaddleOCR-VL needs, such as "8 GB". -->
-    <string name="picture_reader_needs_value">PaddleOCR-VL is not recommended: it needs a graphics card with %1$s of its own memory.</string>
+    <!-- Where PaddleOCR-VL is not recommended: what it runs well on. %1$s = the graphics card's own memory, such as "8 GB"; %2$s = the computer's memory, such as "16 GB"; %3$s = processor threads. -->
+    <string name="picture_reader_not_recommended_value">PaddleOCR-VL is not recommended: it runs well on a graphics card with %1$s of its own memory, in a computer with %2$s of memory and %3$s threads.</string>
     <!-- %1$s = everything OK downloads together. -->
     <string name="ok_downloads_value">OK downloads %1$s.</string>
     <!-- %1$s = the Math model's name. -->
     <string name="ok_switches_math_to_value">OK switches Math to %1$s.</string>
-    <string name="everything_recommended_is_already_in_use">Everything recommended is already in use.</string>
+    <string name="the_recommended_model_is_already_in_use">The recommended model is already in use.</string>
     <string name="download">Download</string>
     <string name="verifying">Verifying…</string>
     <!-- %1$s = (fraction * 100).roundToInt() -->
