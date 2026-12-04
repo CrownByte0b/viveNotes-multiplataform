@@ -14,6 +14,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -584,6 +586,76 @@ class ModelsPaneTest {
         assertEquals(0, models.readerDownloads)
     }
 
+    /** The WebGPU runtime's Linux download, which the graphics card switch fetches. */
+    private val gpuBytes = 7_244_584L
+
+    /**
+     * The graphics card switch sits under the hardware list, above the recommendations, and no longer
+     * in the Settings ribbon. From a launch without the runtime, on downloads it and shows on while
+     * it downloads; off and on again only flip the choice; a failed download shows off and on
+     * retries it. A press takes effect at once: OK and Cancel neither need nor undo it.
+     */
+    @Test
+    fun theGraphicsCardSwitchSitsUnderTheHardwareAndFetchesItsRuntimeOnce() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.report = desktop
+        models.readerBytes = readerBytes
+        models.gpuBytes = gpuBytes
+        models.state.value = installedTiny.copy(gpuRuntime = AiModelInstallState.NotInstalled)
+        setWorkspace()
+        onNodeWithTag("settings-graphics-card").assertDoesNotExist()
+        onNodeWithText("Graphics card").assertDoesNotExist()
+        openModels()
+        pressBest()
+
+        val switch = onNodeWithTag(BestModelTags.GraphicsCardSwitch).assertIsDisplayed().assertIsOff()
+            .assertTextContains("Use the graphics card")
+            .assertTextContains("Make models run on GPU. Turning it on downloads 7.2 MB.")
+        val hardware = onNodeWithTag(BestModelTags.Hardware, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val row = switch.fetchSemanticsNode().boundsInRoot
+        val math = onNodeWithTag(BestModelTags.MathCard).fetchSemanticsNode().boundsInRoot
+        assertTrue(row.top >= hardware.bottom && row.bottom <= math.top, "switch $row, hardware $hardware, Math $math")
+        assertEquals(hardware.left, row.left, 0.5f)
+        assertEquals(hardware.right, row.right, 0.5f)
+
+        switch.performClick().assertIsOn().assertTextContains("Downloading 0%")
+        assertEquals(1, models.gpuDownloads)
+        runOnIdle { models.state.update { it.copy(gpuRuntime = AiModelInstallState.Downloading(gpuBytes / 2, gpuBytes)) } }
+        switch.assertIsOn().assertTextContains("Downloading 50%")
+        runOnIdle { models.state.update { it.copy(gpuRuntime = AiModelInstallState.Installed) } }
+        switch.assertIsOn().assertTextContains("Make models run on GPU")
+
+        switch.performClick().assertIsOff()
+        switch.performClick().assertIsOn()
+        assertEquals(listOf(true, false, true), models.switched)
+        assertEquals(1, models.gpuDownloads, "the runtime is downloaded once")
+
+        runOnIdle { models.state.update { it.copy(gpuRuntime = AiModelInstallState.Failed("offline")) } }
+        switch.assertIsOff().assertTextContains("Download failed")
+        switch.performClick().assertIsOn()
+        assertEquals(2, models.gpuDownloads, "on retries a failed download")
+
+        onNodeWithTag(BestModelTags.Summary, useUnmergedTree = true).assertTextContains("OK downloads 2064 MB.")
+        onNodeWithTag(BestModelTags.Cancel).performClick()
+        onNodeWithTag(BestModelTags.Dialog).assertDoesNotExist()
+        assertEquals(emptyList(), models.accepted)
+        assertTrue(models.state.value.graphicsCardEnabled, "Cancel keeps the switch as pressed")
+    }
+
+    /** The switch shows only where the platform has a graphics card runtime to offer. */
+    @Test
+    fun theGraphicsCardSwitchShowsOnlyWhereThereIsARuntimeToOffer() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        models.report = desktop
+        models.state.value = installedTiny.copy(gpuRuntime = AiModelInstallState.NotInstalled)
+        setWorkspace()
+        openModels()
+        pressBest()
+
+        onNodeWithTag(BestModelTags.Hardware, useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithTag(BestModelTags.GraphicsCardSwitch).assertDoesNotExist()
+        onNodeWithText("Use the graphics card").assertDoesNotExist()
+        onNodeWithText("Make models run on GPU").assertDoesNotExist()
+    }
+
     /** The keyboard starts on Cancel, since OK downloads, and Escape closes without accepting. */
     @Test
     fun escapeClosesTheOfferFromCancel() = runDesktopComposeUiTest(width = 1600, height = 900) {
@@ -629,6 +701,7 @@ class ModelsPaneTest {
         for (dark in listOf(true, false)) runDesktopComposeUiTest(width = 1600, height = 900) {
             models.report = desktop
             models.readerBytes = readerBytes
+            models.gpuBytes = gpuBytes
             models.state.value = installedTiny
             var list = Color.Unspecified
             var card = Color.Unspecified
@@ -643,6 +716,7 @@ class ModelsPaneTest {
 
             assertTrue(list != dialog && card != dialog, "dark=$dark: list $list, card $card, dialog $dialog")
             assertBackground(BestModelTags.MemoryRow, list)
+            assertBackground(BestModelTags.GraphicsCardSwitch, list)
             assertBackground(BestModelTags.MathCard, card)
             assertBackground(BestModelTags.PictureReaderCard, card)
         }
@@ -764,5 +838,23 @@ class ModelsPaneTest {
             return report
         }
         override fun installAndUse(engine: FormulaEngine) { accepted += engine }
+
+        /** The store's switch rules in small: on fetches a missing or failed runtime, off keeps it. */
+        var gpuBytes = 0L
+        val switched = mutableListOf<Boolean>()
+        var gpuDownloads = 0
+        override val gpuRuntimeBytes: Long get() = gpuBytes
+        override fun useGraphicsCard(enabled: Boolean) {
+            switched += enabled
+            state.update { it.copy(graphicsCardEnabled = enabled) }
+            val runtime = state.value.gpuRuntime
+            if (enabled && (runtime == AiModelInstallState.NotInstalled || runtime is AiModelInstallState.Failed)) {
+                downloadGpuRuntime()
+            }
+        }
+        override fun downloadGpuRuntime() {
+            gpuDownloads++
+            state.update { it.copy(gpuRuntime = AiModelInstallState.Downloading(0, gpuBytes)) }
+        }
     }
 }

@@ -459,6 +459,12 @@
     <string name="value_threads">%1$s threads</string>
     <!-- No graphics device found. -->
     <string name="none_found">None found</string>
+    <!-- Switch under the hardware list: lets text and layout recognition run on the graphics card. -->
+    <string name="use_the_graphics_card">Use the graphics card</string>
+    <!-- Below the switch. -->
+    <string name="make_models_run_on_gpu">Make models run on GPU</string>
+    <!-- Below the switch while its runtime is not installed; %1$s = the runtime's download size. -->
+    <string name="make_models_run_on_gpu_downloads_value">Make models run on GPU. Turning it on downloads %1$s.</string>
     <string name="recommended">Recommended</string>
     <string name="parameters">Parameters</string>
     <!-- A model's size in millions of parameters: "202 M". -->
@@ -506,8 +512,6 @@
         <item quantity="other">%1$d pictures read</item>
     </plurals>
     <string name="link_previews">Link previews</string>
-    <!-- Settings switch: lets text and layout recognition run on the graphics card (downloads its runtime when turned on). -->
-    <string name="graphics_card">Graphics card</string>
     <string name="about">About</string>
     <string name="set_shortcut">Set Shortcut</string>
     <!-- %1$s = action.label -->

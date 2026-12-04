@@ -147,7 +147,7 @@ interface AiModels {
 
     /**
      * The graphics card runtime's download on this platform; zero where no build of it exists for
-     * the platform, and Settings → Models shows no row for it.
+     * the platform, and "Give me the best" shows no graphics card switch.
      */
     val gpuRuntimeBytes: Long get() = 0L
 

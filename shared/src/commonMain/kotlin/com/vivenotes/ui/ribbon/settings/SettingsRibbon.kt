@@ -1,6 +1,5 @@
 package com.vivenotes.ui.ribbon.settings
 
-import com.vivenotes.ai.AiModels
 import com.vivenotes.localization.Strings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,14 +45,12 @@ internal const val LINK_PREVIEWS_TAG = "settings-link-previews"
 
 /**
  * Settings commands share a compact tab strip; active preferences and panes get an underline.
- * Models stays disabled where the platform has no models to manage. The graphics card switch shows
- * only where [aiModels] has a graphics card runtime to offer.
+ * Models stays disabled where the platform has no models to manage.
  */
 @Composable
 internal fun SettingsRibbon(onInterface: () -> Unit, hardwareOpen: Boolean, onHardware: () -> Unit,
     linkPreviews: Boolean, onLinkPreviewsChange: (Boolean) -> Unit, onAbout: () -> Unit,
-    modelsAvailable: Boolean = false, modelsOpen: Boolean = false, onModels: () -> Unit = {},
-    aiModels: AiModels? = null) {
+    modelsAvailable: Boolean = false, modelsOpen: Boolean = false, onModels: () -> Unit = {}) {
     Box(
         modifier = Modifier.fillMaxWidth().height(46.dp)
             .background(ribbonStyle.background)
@@ -74,14 +71,13 @@ internal fun SettingsRibbon(onInterface: () -> Unit, hardwareOpen: Boolean, onHa
                 tag = HardwareTags.Open, active = hardwareOpen, onClick = onHardware)
             SettingsTab(Strings.models, icon = ::integratedGlyph, tag = ModelsTags.Open, active = modelsOpen,
                 enabled = modelsAvailable, onClick = onModels)
-            if (aiModels != null && aiModels.gpuRuntimeBytes > 0) GraphicsCardToggle(aiModels)
             SettingsTab(Strings.about, icon = ::aboutGlyph, tag = AboutTags.Open, onClick = onAbout)
         }
     }
 }
 
 @Composable
-internal fun SettingsTab(label: String, icon: (Color, Color) -> ImageVector,
+private fun SettingsTab(label: String, icon: (Color, Color) -> ImageVector,
     tag: String = "settings-${label.lowercase()}", active: Boolean = false,
     enabled: Boolean = true, monochrome: Boolean = false, onClick: () -> Unit = {}) {
     val interaction = remember { MutableInteractionSource() }

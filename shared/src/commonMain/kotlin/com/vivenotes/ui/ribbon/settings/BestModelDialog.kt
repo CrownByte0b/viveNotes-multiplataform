@@ -8,12 +8,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -33,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.vivenotes.ai.AiModelCatalog
 import com.vivenotes.ai.AiModelInstallState
 import com.vivenotes.ai.AiModels
+import com.vivenotes.ai.AiModelsState
 import com.vivenotes.ai.FormulaEngine
 import com.vivenotes.ai.HardwareReport
 import com.vivenotes.ai.PICTURE_READER_GRAPHICS_GIGABYTES
@@ -56,6 +61,7 @@ object BestModelTags {
     const val MemoryRow = "models-best-memory"
     const val ProcessorRow = "models-best-processor"
     const val GraphicsRow = "models-best-graphics"
+    const val GraphicsCardSwitch = "models-best-graphics-card"
     const val MathCard = "models-best-math"
     const val PictureReaderCard = "models-best-picture-reader"
     const val PictureReaderNote = "models-best-picture-reader-note"
@@ -65,8 +71,9 @@ object BestModelTags {
 }
 
 /**
- * "Give me the best"'s answer for the [report] its press just read: what this computer has, then
- * the models [recommendModels] picks for it, each with what OK would do about it, then OK.
+ * "Give me the best"'s answer for the [report] its press just read: what this computer has, with
+ * the graphics card switch under it where the platform offers the card's runtime, then the models
+ * [recommendModels] picks for it, each with what OK would do about it, then OK.
  *
  * The Math model runs on the processor and PaddleOCR-VL on the graphics card, so each card gives
  * its model's parameters, weights and the memory it holds where it runs, and PaddleOCR-VL's names
@@ -110,6 +117,7 @@ internal fun BestModelDialog(models: AiModels, report: HardwareReport, onDismiss
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTitle(Strings.this_computer)
                 HardwareList(report)
+                if (models.gpuRuntimeBytes > 0) GraphicsCardSwitch(models, state)
                 Spacer(Modifier.height(8.dp))
                 SectionTitle(Strings.recommended)
                 MathCard(math, status = if (mathInUse) Strings.in_use else mathInstall.status(AiModelCatalog.downloadBytes(math)))
@@ -211,6 +219,42 @@ private fun HardwareList(report: HardwareReport) {
         HardwareRow(Strings.memory, listOf(formatMemoryBytes(report.memoryBytes)), BestModelTags.MemoryRow, first = true)
         HardwareRow(Strings.processor, listOfNotNull(processor.name, counts), BestModelTags.ProcessorRow)
         HardwareRow(Strings.graphics, graphics, BestModelTags.GraphicsRow)
+    }
+}
+
+/**
+ * Whether text and layout recognition may run on the graphics card, as a row with a switch. It
+ * shows on while the user wants the card and its runtime is installed or downloading. A press
+ * takes effect at once, whatever OK or Cancel does afterwards: on downloads the runtime when it is
+ * missing, off keeps it. Whether the card is then used is its self-test's call.
+ */
+@Composable
+private fun GraphicsCardSwitch(models: AiModels, state: AiModelsState) {
+    val on = state.graphicsCardOn
+    val note = when (val runtime = state.gpuRuntime) {
+        is AiModelInstallState.Downloading -> Strings.downloading_value((runtime.fraction * 100).roundToInt())
+        is AiModelInstallState.Failed -> Strings.download_failed
+        AiModelInstallState.NotInstalled ->
+            Strings.make_models_run_on_gpu_downloads_value(formatModelBytes(models.gpuRuntimeBytes))
+        else -> Strings.make_models_run_on_gpu
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .heightIn(min = 52.dp)
+            .toggleable(value = on, role = Role.Switch, onValueChange = models::useGraphicsCard)
+            .testTag(BestModelTags.GraphicsCardSwitch)
+            .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(Strings.use_the_graphics_card, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface)
+            Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        // The row is the control; the switch only shows its state.
+        Switch(checked = on, onCheckedChange = null)
     }
 }
 
