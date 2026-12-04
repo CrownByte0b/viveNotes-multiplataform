@@ -278,7 +278,7 @@ class GpuRecognitionTest {
             card.accelerator.close()
             models.close()
         }
-        assertEquals(listOf(0), tested)
+        assertEquals(List(GPU_SELF_TEST_PROCESSES) { 0 }, tested, "the card adopted after passing in each of its processes")
         assertEquals(listOf("opened Text session", "opened Text session on Test card", "closed Text session"),
             sessionEvents().filter { "Text session" in it }.dropLast(1), events.toString())
         assertEquals(listOf(0), card.sessions)

@@ -37,7 +37,10 @@ class GpuAcceleratorTest {
 
     private val rtx = GpuCandidate(0x10de, 0x2702, discrete = true, pciSlot = "0000:01:00.0")
     private val radeon = GpuCandidate(0x1002, 0x164e, discrete = false, pciSlot = "0000:10:00.0")
-    private val names = mapOf(rtx to "NVIDIA GeForce RTX 4080 SUPER", radeon to "AMD Raphael")
+
+    /** The laptop's card, on which Mesa read garbage. */
+    private val irisXe = GpuCandidate(0x8086, 0x9a49, discrete = false, pciSlot = "0000:00:02.0")
+    private val names = mapOf(rtx to "NVIDIA GeForce RTX 4080 SUPER", radeon to "AMD Raphael", irisXe to "Intel Iris Xe Graphics")
 
     /** This machine's numbers from `benchmarks/onnx-gpu/`: the RTX eight times faster, the Radeon three times slower. */
     private fun measured(adapter: Int, processor: Double, graphics: Double, difference: Double = 2.1e-5) =
@@ -45,14 +48,24 @@ class GpuAcceleratorTest {
 
     private val thisMachine = mapOf(0 to measured(0, 44.9, 5.6), 1 to measured(1, 44.9, 129.0))
 
-    /** A self-test that answers from [reports], counting the adapters it was asked for, and waits for [gate] if set. */
-    private class FakeSelfTest(private val reports: Map<Int, GpuSelfTestReport>) : GpuSelfTestRunner {
+    /** The adapters [thisMachine]'s self-test asks for: the RTX, which it adopts, in three processes; the slower Radeon in one. */
+    private val rtxThreeTimesRadeonOnce = listOf(0, 0, 0, 1)
+
+    /**
+     * A self-test that answers from [reports], counting the adapters it was asked for, and waits for
+     * [gate] if set. An adapter's later processes answer from [again] in turn, where it has them.
+     */
+    private class FakeSelfTest(
+        private val reports: Map<Int, GpuSelfTestReport>,
+        private val again: Map<Int, List<GpuSelfTestReport>> = emptyMap(),
+    ) : GpuSelfTestRunner {
         val adapters = mutableListOf<Int>()
         var gate: CompletableDeferred<Unit>? = null
         override suspend fun test(library: File, adapter: Int): GpuSelfTestReport {
+            val before = adapters.count { it == adapter }
             adapters += adapter
             gate?.await()
-            return reports[adapter] ?: GpuSelfTestReport(adapter, error = "no such adapter")
+            return again[adapter]?.getOrNull(before - 1) ?: reports[adapter] ?: GpuSelfTestReport(adapter, error = "no such adapter")
         }
     }
 
@@ -136,7 +149,8 @@ class GpuAcceleratorTest {
         assertNull(harness.accelerator.device())
         advanceUntilIdle()
 
-        assertEquals("one test, every adapter once", listOf(0, 1), harness.selfTest.adapters)
+        assertEquals("one test: the card it adopts in three processes, the other in one", rtxThreeTimesRadeonOnce,
+            harness.selfTest.adapters)
         val verdict = faster()
         assertEquals(verdict, harness.preferences.loadGpuVerdict())
         assertEquals(GpuAcceleration.Tested(verdict), harness.accelerator.state.value)
@@ -174,7 +188,7 @@ class GpuAcceleratorTest {
         val harness = Harness(this, preferences = Preferences(faster("the driver before the update")))
         assertNull(harness.accelerator.device())
         advanceUntilIdle()
-        assertEquals(listOf(0, 1), harness.selfTest.adapters)
+        assertEquals(rtxThreeTimesRadeonOnce, harness.selfTest.adapters)
         assertTrue(harness.events.toString(),
             "ViveNotes DEBUG [ai] graphics card self-test started: " +
                 "the saved verdict is for other cards, drivers or runtimes, or an older self-test" in harness.events)
@@ -246,7 +260,7 @@ class GpuAcceleratorTest {
             download.installs.value = step
             advanceUntilIdle()
         }
-        assertEquals(listOf(0, 1), download.selfTest.adapters)
+        assertEquals(rtxThreeTimesRadeonOnce, download.selfTest.adapters)
         assertEquals(GpuAcceleration.Tested(faster()), download.accelerator.state.value)
         download.accelerator.close()
     }
@@ -295,7 +309,7 @@ class GpuAcceleratorTest {
         harness.enabled = true
         assertNull("the processor runs while the card is tested", harness.accelerator.device())
         advanceUntilIdle()
-        assertEquals(listOf(0, 1), harness.selfTest.adapters)
+        assertEquals(rtxThreeTimesRadeonOnce, harness.selfTest.adapters)
         assertNotNull(harness.accelerator.device())
         harness.accelerator.close()
     }
@@ -438,6 +452,97 @@ class GpuAcceleratorTest {
             gpuVerdict("k", listOf(measured(0, 44.9, 5.6, difference = Double.POSITIVE_INFINITY)), names::get).outcome)
     }
 
+    /**
+     * Regression: Mesa got an Iris Xe's results right in some processes and wrong in others, and one
+     * good process had it adopted. Now a card has to agree, fast enough, in three.
+     */
+    @Test
+    fun aCardIsAdoptedOnlyIfItAgreesInEachOfThreeProcesses() = runTest {
+        val wrongTheThirdTime = measured(0, 44.9, 5.6, difference = 0.99)
+        val harness = Harness(this, selfTest = FakeSelfTest(thisMachine, again = mapOf(0 to listOf(measured(0, 44.9, 5.6), wrongTheThirdTime))))
+        assertNull(harness.accelerator.device())
+        advanceUntilIdle()
+        assertEquals(rtxThreeTimesRadeonOnce, harness.selfTest.adapters)
+        assertEquals(GpuVerdict(key("this computer"), GpuOutcome.Slower, adapter = null, device = "AMD Raphael",
+            processorMillis = 44.9, graphicsMillis = 129.0), harness.preferences.loadGpuVerdict())
+        repeat(2) { assertNull(harness.accelerator.device()) }
+        assertEquals(0, harness.registrations)
+        assertEquals("every process is in the log", 3, harness.events.count { "graphics card self-test: adapter 0: " in it })
+        assertTrue(harness.events.toString(), harness.events.any { "graphics card self-test: adapter 0: " in it && "difference 9.9e-01" in it })
+        harness.accelerator.close()
+    }
+
+    /** A card one process rules out — it computed something else, or ran too slowly — is not tested again. */
+    @Test
+    fun aCardOneProcessRulesOutIsNotTestedAgain() = runTest {
+        val harness = Harness(this, selfTest = FakeSelfTest(mapOf(0 to measured(0, 44.9, 5.6, difference = 0.07), 1 to measured(1, 44.9, 129.0))))
+        assertNull(harness.accelerator.device())
+        advanceUntilIdle()
+        assertEquals(listOf(0, 1), harness.selfTest.adapters)
+        assertEquals(GpuOutcome.Slower, harness.preferences.loadGpuVerdict()?.outcome)
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun aCardsProcessesAddUpToTheirMedianTimesAndTheirLargestDifference() {
+        val confirmed = confirmedReport(listOf(measured(0, 44.0, 6.0, 1e-5), measured(0, 46.0, 5.0, 3e-5), measured(0, 45.0, 5.5, 2e-5)))
+        assertEquals(45.0, confirmed.processorMillis!!, 0.0)
+        assertEquals(5.5, confirmed.graphicsMillis!!, 0.0)
+        assertEquals(3e-5, confirmed.difference!!, 0.0)
+        assertEquals("the first process compiled the shaders", 48.0, confirmed.firstRunMillis!!, 0.0)
+        assertTrue(confirmed.adoptable)
+        // The process that ruled the card out decides, under the lists of cards the first one made.
+        val died = GpuSelfTestReport(0, error = "exited with 134 before reporting")
+        assertEquals(died.copy(candidates = mapOf(0 to rtx, 1 to radeon)), confirmedReport(listOf(measured(0, 44.9, 5.6), died)))
+        val slow = measured(0, 44.9, 40.0)
+        assertEquals(slow, confirmedReport(listOf(measured(0, 44.9, 5.6), slow)))
+        assertEquals(measured(1, 44.9, 129.0), confirmedReport(listOf(measured(1, 44.9, 129.0))))
+    }
+
+    /** Mesa's Intel driver read garbage on an Iris Xe; Windows has Intel's own driver, and other vendors stay. */
+    @Test
+    fun intelGraphicsAreLeftOutOnLinuxOnly() {
+        val hybrid = mapOf(0 to rtx, 1 to irisXe)
+        assertEquals(mapOf(0 to rtx) to mapOf(1 to irisXe), testableCards(hybrid, linux = true))
+        assertEquals(hybrid to emptyMap<Int, GpuCandidate>(), testableCards(hybrid, linux = false))
+        val arc = GpuCandidate(0x8086, 0x56a0, discrete = true, pciSlot = "0000:03:00.0")
+        assertEquals("a discrete Arc has the same driver", emptyMap<Int, GpuCandidate>() to mapOf(0 to arc),
+            testableCards(mapOf(0 to arc), linux = true))
+        assertEquals(mapOf(0 to rtx, 2 to radeon) to emptyMap<Int, GpuCandidate>(), testableCards(mapOf(0 to rtx, 2 to radeon), linux = true))
+    }
+
+    /** The laptop: Intel graphics alone, on Linux. Nothing runs on the card, and the verdict says why. */
+    @Test
+    fun aLinuxComputerWithOnlyIntelGraphicsIsUnsupportedAndNothingRunsOnTheCard() = runTest {
+        val harness = Harness(this, selfTest = FakeSelfTest(mapOf(0 to GpuSelfTestReport(0, unsupported = mapOf(0 to irisXe)))))
+        assertNull(harness.accelerator.device())
+        advanceUntilIdle()
+        assertEquals(listOf(0), harness.selfTest.adapters)
+        val verdict = GpuVerdict(key("this computer"), GpuOutcome.Unsupported, device = "Intel Iris Xe Graphics")
+        assertEquals(verdict, harness.preferences.loadGpuVerdict())
+        assertEquals(GpuAcceleration.Tested(verdict), harness.accelerator.state.value)
+        repeat(2) { assertNull(harness.accelerator.device()) }
+        advanceUntilIdle()
+        assertEquals("tested once", listOf(0), harness.selfTest.adapters)
+        assertEquals(0, harness.registrations)
+        for (event in listOf(
+            "graphics card self-test: adapter 0 (8086:9a49) left out: Intel graphics on Linux compute wrong results",
+            "graphics card self-test: no card to test",
+            "graphics card verdict: Unsupported on Intel Iris Xe Graphics",
+        )) assertTrue(harness.events.toString(), "ViveNotes DEBUG [ai] $event" in harness.events)
+        harness.accelerator.close()
+    }
+
+    @Test
+    fun aHybridLaptopOnLinuxUsesItsOtherCardAndIntelAloneIsUnsupported() {
+        val hybrid = GpuSelfTestReport(0, mapOf(0 to rtx), 44.9, 5.6, 45.0, 2.1e-5, unsupported = mapOf(1 to irisXe))
+        assertEquals(GpuVerdict("k", GpuOutcome.Faster, 0, "NVIDIA GeForce RTX 4080 SUPER", 44.9, 5.6), gpuVerdict("k", listOf(hybrid), names::get))
+        assertEquals(GpuVerdict("k", GpuOutcome.Unsupported, device = "Intel Iris Xe Graphics"),
+            gpuVerdict("k", listOf(GpuSelfTestReport(0, unsupported = mapOf(0 to irisXe))), names::get))
+        assertEquals("a failure is still a failure", GpuOutcome.Failed,
+            gpuVerdict("k", listOf(GpuSelfTestReport(0, unsupported = mapOf(0 to irisXe), error = "OrtException: no device")), names::get).outcome)
+    }
+
     @Test
     fun dawnNumbersDiscreteCardsFirstAndSoftwareAndVirtualAdaptersNotAtAll() {
         val virtio = GpuCandidate(0x1af4, 0x1050, discrete = false, pciSlot = "0000:00:02.0")
@@ -505,7 +610,7 @@ class GpuAcceleratorTest {
         )))
         assertNull(harness.accelerator.device())
         advanceUntilIdle()
-        assertEquals(listOf(0, 2), harness.selfTest.adapters)
+        assertEquals("the RTX in three processes, the Radeon once under its own number", listOf(0, 0, 0, 2), harness.selfTest.adapters)
         assertEquals(faster(), harness.preferences.loadGpuVerdict())
         harness.accelerator.close()
     }
@@ -521,6 +626,10 @@ class GpuAcceleratorTest {
         assertTrue(report.agrees)
         assertEquals(44.9 / 5.6, report.speedup!!, 1e-9)
         assertFalse(GpuSelfTestReport(0, mapOf(0 to rtx), error = "x").measured)
+        val leftOut = GpuSelfTestReport(0, unsupported = mapOf(0 to irisXe))
+        assertEquals(leftOut, selfTestReport(GpuSelfTest.REPORT + kotlinx.serialization.json.Json.encodeToString(leftOut)))
+        assertEquals("a report from before Intel was left out still reads", GpuSelfTestReport(0),
+            selfTestReport(GpuSelfTest.REPORT + "{\"adapter\":0,\"candidates\":{}}"))
     }
 
     @Test

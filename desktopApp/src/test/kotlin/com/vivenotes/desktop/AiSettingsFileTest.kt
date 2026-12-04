@@ -114,6 +114,12 @@ class AiSettingsFileTest {
                 processorMillis = 44.9, graphicsMillis = 129.0)
             store.saveGpuVerdict(slower)
             assertEquals(slower, store.loadGpuVerdict())
+            // A Linux laptop with Intel graphics alone: the card the app leaves alone, and no times.
+            val unsupported = GpuVerdict("0cc175b9c0f1b6a831c399e269772661", GpuOutcome.Unsupported, device = "Intel Iris Xe Graphics")
+            store.saveGpuVerdict(unsupported)
+            assertEquals(unsupported, AiSettingsFile(file).loadGpuVerdict())
+            assertFalse(file.readText().contains("gpuProcessorMillis"), file.readText())
+            store.saveGpuVerdict(slower)
             assertEquals(AiModelChoices(deletedFormulaEngines = setOf(FormulaEngine.UniMerNetTiny)), store.load(),
                 "saving the verdict keeps the choices")
 

@@ -52,6 +52,28 @@ class GpuSelfTestContractTest {
     }
 
     /**
+     * Intel graphics on Linux, as on the Iris Xe laptop where Mesa read garbage: the self-test lists
+     * each Intel card as left out, under its Dawn number, and runs nothing on it — asked for that
+     * number, it measures nothing and fails nothing.
+     */
+    @Test
+    fun intelGraphicsOnLinuxAreListedAsLeftOutAndNeverMeasured() = runBlocking {
+        assumeTrue("Intel graphics are left out on Linux only", System.getProperty("os.name").startsWith("Linux"))
+        val library = GpuRuntimeFixture.installedLibrary(temporary.root)
+        val runner = ChildJvmGpuSelfTest()
+        val first = runner.test(library, 0)
+        assumeTrue("no Intel graphics here: $first", first.unsupported.isNotEmpty())
+        println("self-test: $first")
+        assertTrue(first.toString(), first.unsupported.values.all { it.vendorId == 0x8086 })
+        assertTrue(first.toString(), first.candidates.values.none { it.vendorId == 0x8086 })
+        assertTrue("one number, one list", first.candidates.keys.none { it in first.unsupported })
+        for (adapter in first.unsupported.keys) {
+            val report = runner.test(library, adapter)
+            assertEquals(GpuSelfTestReport(adapter, first.candidates, unsupported = first.unsupported), report)
+        }
+    }
+
+    /**
      * Dawn's numbers as this computer's Vulkan loader gives them, with every driver listed once and
      * then twice, as Flatpak's runtime lists them: the device each number opens — the loader names
      * it as it creates it — is the one [vulkanInDawnOrder] puts there, and the cards to test are the

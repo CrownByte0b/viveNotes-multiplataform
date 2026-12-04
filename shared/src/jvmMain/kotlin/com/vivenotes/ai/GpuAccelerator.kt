@@ -40,6 +40,9 @@ enum class GpuOutcome {
     /** The plugin listed no graphics device worth testing. */
     NoGraphicsCard,
 
+    /** Every card the plugin listed is one the app leaves alone on this system ([leftOut]): Intel graphics on Linux. */
+    Unsupported,
+
     /** No card could be measured: the plugin, a driver or a card failed or hung, or computed something else. */
     Failed,
 }
@@ -49,8 +52,8 @@ enum class GpuOutcome {
  * holds for: the plugin's and ONNX Runtime's versions, and every graphics device and its driver
  * ([graphicsFingerprint]). When [outcome] is [GpuOutcome.Faster], [adapter] is the Dawn adapter the
  * models run on and [device] its name, where the system gives one; a [GpuOutcome.Slower] verdict
- * names the fastest card instead. The times are the detector's medians on the processor and on
- * that card.
+ * names the fastest card instead, and a [GpuOutcome.Unsupported] one the card left alone. The
+ * times are the detector's medians on the processor and on that card.
  */
 data class GpuVerdict(
     val key: String,
@@ -103,8 +106,10 @@ internal fun interface GpuProviders {
  * against the card. That first call reads the drivers ([graphicsFingerprint]) and loads the plugin;
  * it is the only call that takes time, and it never waits for the self-test.
  *
- * **The self-test runs in processes of its own** ([GpuSelfTest]), one per Dawn adapter, so a
- * driver that crashes or hangs costs that process, not the app. It starts in the background when a
+ * **The self-test runs in processes of its own** ([GpuSelfTest]), one per Dawn adapter and
+ * [GPU_SELF_TEST_PROCESSES] for a card it would adopt, so a driver that crashes or hangs costs that
+ * process, not the app. Cards the app does not use here ([leftOut]) are never tested. It starts in
+ * the background when a
  * [device] call finds no verdict for this computer as it is now, and right after the runtime is
  * downloaded. Until it has finished, [device] answers null: the processor runs the models.
  *
@@ -286,9 +291,11 @@ class GpuAccelerator internal constructor(
         val verdict = try {
             // Adapter 0 is the first card wherever there is one; its process lists the rest.
             val first = selfTest.test(library, 0)
+            first.unsupported.forEach { (adapter, card) ->
+                log.event("ai") { "graphics card self-test: adapter $adapter (%04x:%04x) left out: $LEFT_OUT_REASON".format(card.vendorId, card.deviceId) }
+            }
             val others = first.candidates.keys.take(MAX_ADAPTERS).filter { it != 0 }
-            val reports = listOf(first) + others.map { adapter -> selfTest.test(library, adapter) }
-            reports.forEach { report -> log.event("ai") { "graphics card self-test: ${report.describe()}" } }
+            val reports = listOf(confirmed(library, first)) + others.map { adapter -> confirmed(library, selfTest.test(library, adapter)) }
             gpuVerdict(key, reports, nameOf)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -306,6 +313,24 @@ class GpuAccelerator internal constructor(
         log.event("ai") { "graphics card verdict: ${verdict.describe()}" }
     }
 
+    /**
+     * [report]'s card tested again, each time in a process of its own, while it would still be
+     * adopted, up to [GPU_SELF_TEST_PROCESSES] in all; and what they add up to ([confirmedReport]).
+     * A driver can get a card's results wrong in some processes and right in others, as Mesa did
+     * on an Iris Xe, so one good process is not enough. A card one process rules out is not tested
+     * again.
+     */
+    private suspend fun confirmed(library: File, report: GpuSelfTestReport): GpuSelfTestReport {
+        val reports = mutableListOf(report)
+        log.event("ai") { "graphics card self-test: ${report.describe()}" }
+        while (reports.size < GPU_SELF_TEST_PROCESSES && reports.last().adoptable) {
+            val again = selfTest.test(library, report.adapter)
+            log.event("ai") { "graphics card self-test: ${again.describe()}" }
+            reports += again
+        }
+        return confirmedReport(reports)
+    }
+
     /** Sets [state] unless the card is off, which stays until the app restarts. */
     private fun publish(state: GpuAcceleration) {
         synchronized(lock) { if (off == null) _state.value = state }
@@ -318,22 +343,52 @@ class GpuAccelerator internal constructor(
 }
 
 /**
- * The verdict [reports] add up to, one per Dawn adapter tested, the first listing the candidates.
- * The adapter that ran fastest against its own process's processor wins, if it ran at least
- * [GPU_MIN_SPEEDUP] times as fast and computed the same; [name] names the card a verdict mentions.
+ * The verdict [reports] add up to, one per Dawn adapter tested ([confirmedReport]), the first
+ * listing the candidates and the cards left out. The adapter that ran fastest against its own
+ * processes' processor wins, if it ran at least [GPU_MIN_SPEEDUP] times as fast and computed the
+ * same; [name] names the card a verdict mentions. With no card to test but some left out, the
+ * verdict is [GpuOutcome.Unsupported], naming the first of those.
  */
 internal fun gpuVerdict(key: String, reports: List<GpuSelfTestReport>, name: (GpuCandidate) -> String?): GpuVerdict {
     val candidates = reports.firstOrNull()?.candidates.orEmpty()
+    val unsupported = reports.firstOrNull()?.unsupported.orEmpty()
     val best = reports.filter { it.agrees }.maxByOrNull { it.speedup ?: 0.0 }
     fun named(report: GpuSelfTestReport) = candidates[report.adapter]?.let(name)
     return when {
-        best != null && (best.speedup ?: 0.0) >= GPU_MIN_SPEEDUP ->
+        best != null && best.adoptable ->
             GpuVerdict(key, GpuOutcome.Faster, best.adapter, named(best), best.processorMillis, best.graphicsMillis)
         best != null -> GpuVerdict(key, GpuOutcome.Slower, null, named(best), best.processorMillis, best.graphicsMillis)
+        candidates.isEmpty() && reports.none { it.error != null } && unsupported.isNotEmpty() ->
+            GpuVerdict(key, GpuOutcome.Unsupported, device = unsupported.values.first().let(name))
         candidates.isEmpty() && reports.none { it.error != null } -> GpuVerdict(key, GpuOutcome.NoGraphicsCard)
         else -> GpuVerdict(key, GpuOutcome.Failed)
     }
 }
+
+/**
+ * What one card's self-test processes add up to. The first that ruled the card out decides, if one
+ * did; otherwise the median processor and card times over all of them, the largest difference any
+ * made, and the first process's first run, which compiled the shaders. The first process's lists
+ * of cards stand, so a process that died before listing any cannot hide the card's name.
+ */
+internal fun confirmedReport(reports: List<GpuSelfTestReport>): GpuSelfTestReport {
+    val first = reports.first()
+    reports.firstOrNull { !it.adoptable }?.let { return it.copy(candidates = first.candidates, unsupported = first.unsupported) }
+    if (reports.size == 1) return first
+    return first.copy(
+        processorMillis = reports.map { it.processorMillis!! }.sorted()[reports.size / 2],
+        graphicsMillis = reports.map { it.graphicsMillis!! }.sorted()[reports.size / 2],
+        difference = reports.maxOf { it.difference!! },
+    )
+}
+
+/**
+ * How many processes a card has to pass before it is adopted. Mesa got an Iris Xe's results wrong
+ * in about half its processes, so one process passing proved little: a card like that passes three
+ * in a row about one time in eight. That card is left out by name ([leftOut]); this is for a
+ * driver nobody has caught yet, and it costs a desktop two processes once per driver.
+ */
+internal const val GPU_SELF_TEST_PROCESSES = 3
 
 /**
  * How much faster than the processor a card has to run the detector to be used. A card barely
@@ -408,9 +463,12 @@ internal fun gpuVerdictFingerprint(): String =
 /**
  * Raised when the self-test changes what it measures or how it numbers the cards, so a verdict it
  * reached before is reached again. 2: Dawn's numbers from the Vulkan loader on Linux, where a card
- * listed twice had made the verdict name the wrong card.
+ * listed twice had made the verdict name the wrong card. 3: a picture of text instead of noise,
+ * every run held against the processor, [GPU_SELF_TEST_PROCESSES] processes for a card it would
+ * adopt, and Intel graphics left out on Linux ([leftOut]), where an Iris Xe had been adopted and
+ * read garbage.
  */
-internal const val GPU_SELF_TEST_VERSION = 2
+internal const val GPU_SELF_TEST_VERSION = 3
 
 /**
  * Registers the plugin into this process's ONNX environment. Sessions name Dawn's adapter with
@@ -434,6 +492,7 @@ private fun GpuSelfTestReport.describe(): String = when {
     measured -> "adapter $adapter: processor %.1f ms, graphics card %.1f ms (first run %.0f ms), difference %.1e"
         .format(Locale.ROOT, processorMillis, graphicsMillis, firstRunMillis ?: 0.0, difference)
     error != null -> "adapter $adapter failed: $error"
+    candidates.isEmpty() && unsupported.isNotEmpty() -> "no card to test"
     candidates.isEmpty() -> "no graphics device listed"
     else -> "adapter $adapter is no card to test; cards at ${candidates.keys.joinToString()}"
 }
