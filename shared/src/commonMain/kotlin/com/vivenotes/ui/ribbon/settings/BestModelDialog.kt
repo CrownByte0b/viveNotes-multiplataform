@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -48,6 +50,7 @@ import com.vivenotes.ai.displayName
 import com.vivenotes.ai.formatMemoryBytes
 import com.vivenotes.ai.formatModelBytes
 import com.vivenotes.ai.formatParameters
+import com.vivenotes.ai.hasCardOfItsOwn
 import com.vivenotes.ai.recommendModel
 import com.vivenotes.ai.strength
 import com.vivenotes.localization.Strings
@@ -63,6 +66,7 @@ object BestModelTags {
     const val ProcessorRow = "models-best-processor"
     const val GraphicsRow = "models-best-graphics"
     const val GraphicsCardSwitch = "models-best-graphics-card"
+    const val GraphicsCardWarning = "models-best-graphics-card-warning"
     const val MathCard = "models-best-math"
     const val PictureReaderCard = "models-best-picture-reader"
     const val PictureReaderNote = "models-best-picture-reader-note"
@@ -138,7 +142,7 @@ internal fun BestModelDialog(models: AiModels, report: HardwareReport, onDismiss
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTitle(Strings.this_computer)
                 HardwareList(report)
-                if (models.gpuRuntimeBytes > 0) GraphicsCardSwitch(models, state)
+                if (models.gpuRuntimeBytes > 0) GraphicsCardSwitch(models, state, warn = !report.hasCardOfItsOwn)
                 Spacer(Modifier.height(8.dp))
                 SectionTitle(Strings.recommended)
                 when (best) {
@@ -257,9 +261,12 @@ private fun HardwareList(report: HardwareReport) {
  * shows on while the user wants the card and its runtime is installed or downloading. A press
  * takes effect at once, whatever OK or Cancel does afterwards: on downloads the runtime when it is
  * missing, off keeps it. Whether the card is then used is its self-test's call.
+ *
+ * Where the reading found no graphics card of its own ([warn]), a warning line says it is not
+ * recommended on this system; the switch still works, for whoever wants to try.
  */
 @Composable
-private fun GraphicsCardSwitch(models: AiModels, state: AiModelsState) {
+private fun GraphicsCardSwitch(models: AiModels, state: AiModelsState, warn: Boolean) {
     val on = state.graphicsCardOn
     val note = when (val runtime = state.gpuRuntime) {
         is AiModelInstallState.Downloading -> Strings.downloading_value((runtime.fraction * 100).roundToInt())
@@ -281,6 +288,17 @@ private fun GraphicsCardSwitch(models: AiModels, state: AiModelsState) {
             Text(Strings.use_the_graphics_card, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface)
             Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (warn) {
+                val warning = MaterialTheme.colorScheme.error
+                Row(
+                    Modifier.padding(top = 2.dp).testTag(BestModelTags.GraphicsCardWarning),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(SettingsSymbols.Warning, contentDescription = null, tint = warning, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(Strings.not_recommended_on_this_system, style = MaterialTheme.typography.bodySmall, color = warning)
+                }
+            }
         }
         Spacer(Modifier.width(12.dp))
         // The row is the control; the switch only shows its state.

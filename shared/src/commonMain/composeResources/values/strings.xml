@@ -467,6 +467,8 @@
     <string name="make_models_run_on_gpu">Make models run on GPU</string>
     <!-- Below the switch while its runtime is not installed; %1$s = the runtime's download size. -->
     <string name="make_models_run_on_gpu_downloads_value">Make models run on GPU. Turning it on downloads %1$s.</string>
+    <!-- Warning under the switch where no graphics card of its own was found; the switch still works. -->
+    <string name="not_recommended_on_this_system">Not recommended on this system</string>
     <string name="recommended">Recommended</string>
     <string name="parameters">Parameters</string>
     <!-- A model's size in millions of parameters: "202 M". -->

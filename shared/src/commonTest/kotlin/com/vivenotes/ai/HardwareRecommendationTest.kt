@@ -124,6 +124,26 @@ class HardwareRecommendationTest {
     }
 
     /**
+     * A graphics card of its own, which the graphics card switch warns without: any real card counts,
+     * however small or whatever memory it says it has — a GT 710 on nouveau says none — while
+     * graphics built into the processor, a virtual machine's adapter and no graphics at all do not.
+     */
+    @Test
+    fun aCardOfItsOwnIsAnyRealCardNotBuiltInGraphics() {
+        val gt710 = GraphicsDevice("NVIDIA GeForce GT 710", 2_048 * mib, discrete = true)
+        assertTrue(pc(graphics = arrayOf(radeon610M, rtx4080)).hasCardOfItsOwn)
+        assertTrue(pc(graphics = arrayOf(radeon610M, gt710)).hasCardOfItsOwn)
+        assertTrue(pc(graphics = arrayOf(radeon610M, gt710.copy(memoryBytes = null))).hasCardOfItsOwn)
+
+        assertFalse(pc(graphics = arrayOf(radeon610M)).hasCardOfItsOwn)
+        assertFalse(pc(graphics = arrayOf(irisXe)).hasCardOfItsOwn)
+        assertFalse(pc(graphics = arrayOf(GraphicsDevice("AMD Radeon 780M Graphics", 16 * gib))).hasCardOfItsOwn)
+        assertFalse(pc(graphics = arrayOf(GraphicsDevice("VMware SVGA 3D", 8 * gib, virtual = true, discrete = true))).hasCardOfItsOwn)
+        assertFalse(pc().hasCardOfItsOwn, "no graphics at all")
+        assertFalse(HardwareReport(0L, ProcessorInfo(null, null, 0), emptyList()).hasCardOfItsOwn, "a failed reading")
+    }
+
+    /**
      * Sizes as sold: what a machine or card reports counts for its size when it is within 15% of
      * it — this desktop's 30.5 GB of 32, an 8 GB GeForce's 8188 MiB — and the next size down that is
      * sold does not.

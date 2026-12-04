@@ -746,6 +746,8 @@ class ModelsPaneTest {
         val switch = onNodeWithTag(BestModelTags.GraphicsCardSwitch).assertIsDisplayed().assertIsOff()
             .assertTextContains("Use the graphics card")
             .assertTextContains("Make models run on GPU. Turning it on downloads 7.2 MB.")
+        onNodeWithTag(BestModelTags.GraphicsCardWarning, useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithText("Not recommended on this system", substring = true).assertDoesNotExist()
         val hardware = onNodeWithTag(BestModelTags.Hardware, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val row = switch.fetchSemanticsNode().boundsInRoot
         val card = onNodeWithTag(BestModelTags.PictureReaderCard).fetchSemanticsNode().boundsInRoot
@@ -775,6 +777,39 @@ class ModelsPaneTest {
         onNodeWithTag(BestModelTags.Dialog).assertDoesNotExist()
         assertEquals(0, models.readerDownloads)
         assertTrue(models.state.value.graphicsCardEnabled, "Cancel keeps the switch as pressed")
+    }
+
+    /**
+     * Without a graphics card of its own — integrated graphics only, or none found — the switch warns
+     * that it is not recommended on this system, and still works: on fetches the runtime and turns
+     * on, off turns it off, and the warning stays. The warning paints the theme's error colour in
+     * both themes.
+     */
+    @Test
+    fun withoutACardOfItsOwnTheSwitchWarnsAndStillWorks() {
+        val noGraphics = irisLaptop.copy(graphics = emptyList())
+        for ((report, dark) in listOf(irisLaptop to false, noGraphics to true)) runDesktopComposeUiTest(width = 1600, height = 900) {
+            models.report = report
+            models.gpuBytes = gpuBytes
+            models.state.value = installedTiny.copy(gpuRuntime = AiModelInstallState.NotInstalled, graphicsCardEnabled = false)
+            models.switched.clear()
+            models.gpuDownloads = 0
+            var error = Color.Unspecified
+            setWorkspace(dark = dark) { error = MaterialTheme.colorScheme.error }
+            openModels()
+            pressBest()
+
+            val switch = onNodeWithTag(BestModelTags.GraphicsCardSwitch).assertIsDisplayed().assertIsOff().assertIsEnabled()
+                .assertTextContains("Make models run on GPU. Turning it on downloads 7.2 MB.")
+                .assertTextContains("Not recommended on this system")
+            onNodeWithTag(BestModelTags.GraphicsCardWarning, useUnmergedTree = true).assertIsDisplayed()
+            assertPaints(BestModelTags.GraphicsCardWarning, error, unmerged = true)
+
+            switch.performClick().assertIsOn().assertTextContains("Not recommended on this system")
+            assertEquals(1, models.gpuDownloads, "on still fetches the runtime")
+            switch.performClick().assertIsOff()
+            assertEquals(listOf(true, false), models.switched)
+        }
     }
 
     /** The switch shows only where the platform has a graphics card runtime to offer. */
@@ -879,8 +914,8 @@ class ModelsPaneTest {
         assertTrue(row.height <= 60f, "row $row is taller than one line")
     }
 
-    private fun ComposeUiTest.assertPaints(tag: String, expected: Color, tolerance: Float = 0.05f) {
-        val pixels = onNodeWithTag(tag).captureToImage().toPixelMap()
+    private fun ComposeUiTest.assertPaints(tag: String, expected: Color, tolerance: Float = 0.05f, unmerged: Boolean = false) {
+        val pixels = onNodeWithTag(tag, useUnmergedTree = unmerged).captureToImage().toPixelMap()
         assertTrue((0 until pixels.width).any { x ->
             (0 until pixels.height).any { y ->
                 val pixel = pixels[x, y]

@@ -89,6 +89,13 @@ fun pictureReaderRunsOn(report: HardwareReport): Boolean =
     report.meets(PictureReaderModel.requirements.minimum, unknownCardMemory = true)
 
 /**
+ * Whether this computer has a graphics card of its own: not only graphics built into the
+ * processor, nor a virtual machine's adapter. Its memory does not matter here.
+ */
+val HardwareReport.hasCardOfItsOwn: Boolean
+    get() = graphics.any { it.discrete && !it.virtual }
+
+/**
  * Whether this computer has [spec]: its memory, its threads and, where it asks for one, its
  * graphics card ([cardFor]). [unknownCardMemory] lets a card that does not say how much memory it
  * has count.
