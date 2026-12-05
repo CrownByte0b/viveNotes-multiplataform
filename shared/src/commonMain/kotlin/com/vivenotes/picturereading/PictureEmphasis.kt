@@ -379,10 +379,18 @@ internal class LineSamples private constructor(
      * a quieter one. Found from the ink rather than the box, which PaddleOCR-VL draws off the letters
      * — above them, or below — so for those it may [reach] past the box (a share of its height),
      * though the busiest row is in it. Null when the line has no ink.
+     *
+     * Capitals' busiest rows are their tops and feet, with only stems and diagonals between, too
+     * sparse to be busy: the body found that way can stop well short of the baseline, and capitals
+     * with flat feet side by side (DejaVu Sans's `IZZ` in "PIZZA!") then make a stroke under it. Every
+     * capital has its own piece of ink in each of those rows, so the body runs on down through rows
+     * holding [BODY_PIECES] as many pieces as its own rows do. Below the baseline only the descenders
+     * have one, and an underline is a single piece whatever crosses it.
      */
     private fun bodyRows(ink: BooleanArray, reach: Float): IntRange? {
         val longRun = max(2, (frame.height / step).roundToInt())
         val counts = IntArray(rows)
+        val pieces = IntArray(rows)
         val reachTop = rowOf(-reach * frame.height)
         val reachBottom = rowOf(frame.height + reach * frame.height)
         for (row in reachTop..reachBottom) {
@@ -391,6 +399,7 @@ internal class LineSamples private constructor(
                 if (column <= textEnd && ink[row * columns + column]) run++
                 else {
                     if (run in 1 until longRun) counts[row] += run
+                    if (run > 0) pieces[row]++
                     run = 0
                 }
             }
@@ -402,6 +411,8 @@ internal class LineSamples private constructor(
         while (top > reachTop && counts[top - 1] >= most * BODY_SHARE) top--
         var bottom = peak
         while (bottom < reachBottom && counts[bottom + 1] >= most * BODY_SHARE) bottom++
+        val usual = (top..bottom).map { pieces[it] }.sorted()[(bottom - top) / 2]
+        while (bottom < reachBottom && pieces[bottom + 1] > 0 && pieces[bottom + 1] >= usual * BODY_PIECES) bottom++
         return top..bottom
     }
 
@@ -1031,8 +1042,12 @@ private const val INK_SHARE = 0.45f
 private const val FAINT_SHARE = 0.2f
 private const val MIN_CONTRAST = 35f
 
-/** The letters' body: rows at least [BODY_SHARE] as busy as the busiest; up to [BODY_REACH] past a box off its letters. */
+/**
+ * The letters' body: rows at least [BODY_SHARE] as busy as the busiest, and on down through rows with
+ * [BODY_PIECES] as many pieces of ink as those; up to [BODY_REACH] past a box off its letters.
+ */
 private const val BODY_SHARE = 0.4f
+private const val BODY_PIECES = 0.75f
 private const val BODY_REACH = 0.4f
 
 /**

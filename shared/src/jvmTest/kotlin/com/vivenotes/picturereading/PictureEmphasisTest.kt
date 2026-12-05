@@ -4,7 +4,9 @@ import com.vivenotes.ai.raster
 import com.vivenotes.ai.textTypeface
 import kotlinx.coroutines.CancellationException
 import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.Data
 import org.jetbrains.skia.Font
+import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.PaintMode
 import org.jetbrains.skia.Rect
@@ -24,12 +26,12 @@ class PictureEmphasisTest {
     private val capHeight = font.metrics.capHeight
     private val descent = font.metrics.descent
 
-    /** A printed line: [text] from [x] along its [baseline]. */
-    private inner class Printed(val text: String, val x: Float, val baseline: Float) {
+    /** A printed line: [text] from [x] along its [baseline], in [font] (the system's sans-serif unless told). */
+    private inner class Printed(val text: String, val x: Float, val baseline: Float, val font: Font = this@PictureEmphasisTest.font) {
         val width = font.measureTextWidth(text)
 
         /** The box a text detector draws: from just over the capitals to the descenders' feet. */
-        val box = PixelBox(x - 2f, baseline - capHeight - 0.12f * SIZE, x + width + 2f, baseline + descent + 1f)
+        val box = PixelBox(x - 2f, baseline - font.metrics.capHeight - 0.12f * SIZE, x + width + 2f, baseline + font.metrics.descent + 1f)
 
         /** Each character's edges along the line, where the font put them. */
         val edges = FloatArray(text.length + 1) { font.measureTextWidth(text.substring(0, it)) / width }
@@ -74,7 +76,7 @@ class PictureEmphasisTest {
         canvas.clear(paper)
         canvas.under()
         val print = Paint().apply { color = letters; isAntiAlias = true }
-        lines.forEach { canvas.drawString(it.text, it.x, it.baseline, font, print) }
+        lines.forEach { canvas.drawString(it.text, it.x, it.baseline, it.font, print) }
         canvas.over()
     }.use { image ->
         val marks = pictureEmphasis(
@@ -189,6 +191,41 @@ class PictureEmphasisTest {
         })
 
         assertEquals(listOf(words("Human Brain", underline = true)), words)
+    }
+
+    /**
+     * Capitals with flat feet side by side make one long run along the baseline, which the body's
+     * busy rows leave out, and their lower halves are too sparse to be busy. Ubuntu's DejaVu Sans
+     * did it in "PIZZA!" (its I and Z's): the body stopped short of the baseline, and the run under it
+     * read as an underline. Drawn in DejaVu Sans, bundled for the test, on every system, and in the
+     * system's own sans-serif.
+     */
+    @Test
+    fun `capitals standing side by side on flat feet are not underlined`() {
+        val bytes = checkNotNull(javaClass.getResourceAsStream("/fonts/DejaVuSans.ttf")).use { it.readBytes() }
+        val dejaVu = Font(Data.makeFromBytes(bytes).use { FontMgr.default.makeFromData(it) }, SIZE)
+        val texts = listOf("PIZZA!", "DAZZLE", "FIZZLE")
+
+        val read = listOf(dejaVu, font).associate { face ->
+            val lines = texts.mapIndexed { index, text -> Printed(text, 40f, 100f + index * 100f, face) }
+            face.typeface?.familyName to read(*lines.toTypedArray(), height = 380)
+        }
+
+        assertEquals("DejaVu Sans", dejaVu.typeface?.familyName)
+        assertEquals(listOf(dejaVu, font).associate { it.typeface?.familyName to texts.map { text -> listOf(words(text)) } }, read)
+    }
+
+    /**
+     * A printed underline runs close under the baseline, through the descenders: the body still stops
+     * at the baseline, the underline being one piece of ink in its row whatever crosses it.
+     */
+    @Test
+    fun `an underline through the descenders is an underline`() {
+        val line = Printed("Happy jumping, typography", 40f, 120f)
+
+        val (words) = read(line, over = { underline(line, "Happy jumping, typography", drop = 0.12f, paint = pen(width = 2f)) })
+
+        assertEquals(listOf(words("Happy jumping, typography", underline = true)), words)
     }
 
     /**
