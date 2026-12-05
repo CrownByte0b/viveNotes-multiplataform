@@ -42,7 +42,8 @@ internal class VerifiedUpdateDownloader(
 ) : UpdateDownloader {
     override suspend fun download(release: Release, target: File, seed: File?, onProgress: (DownloadProgress) -> Unit): File {
         val installer = release.installer
-        val checksum = String(fetch(release.checksum) { input -> input.readNBytes(MAX_CHECKSUM_BYTES) }, Charsets.US_ASCII)
+        val checksumAsset = release.checksum ?: throw IOException(Strings.update_checksum_unreadable(installer.name))
+        val checksum = String(fetch(checksumAsset) { input -> input.readNBytes(MAX_CHECKSUM_BYTES) }, Charsets.US_ASCII)
         val expected = parseChecksum(checksum, installer.name)
             ?: throw IOException(Strings.update_checksum_unreadable(installer.name))
         val directory = target.absoluteFile.parentFile

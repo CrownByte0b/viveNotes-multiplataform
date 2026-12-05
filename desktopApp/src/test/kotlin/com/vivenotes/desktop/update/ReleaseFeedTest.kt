@@ -53,7 +53,7 @@ class ReleaseFeedTest {
 
         assertEquals("0.3.0", next.version.toString())
         assertEquals(INSTALLER_NAME, next.installer.name)
-        assertEquals("$INSTALLER_NAME.sha256", next.checksum.name)
+        assertEquals("$INSTALLER_NAME.sha256", next.checksum?.name)
     }
 
     @Test
@@ -89,6 +89,35 @@ class ReleaseFeedTest {
         assertNull(parseGitHubRelease(fixture.with("tag_name", JsonPrimitive("v0.3.0")).toString(), UpdatePackage.APPIMAGE))
         assertNull(parseGitHubRelease(fixture.withAssets { it.filterNot { a -> a.name.endsWith(".AppImage.sha256") } }
             .toString(), UpdatePackage.APPIMAGE))
+    }
+
+    /**
+     * The Flatpak of a release's bundle downloads nothing, so it needs only the release's bundle (named
+     * like the AppImage) and the page that offers it; releases attach no bundle checksum.
+     */
+    @Test
+    fun theFlatpakNeedsOnlyTheReleasesBundleAndItsPage() {
+        val release = assertNotNull(parseGitHubRelease(fixture.toString(), UpdatePackage.FLATPAK_BUNDLE))
+        val download = "https://github.com/CrownByte0b/viveNotes-multiplataform/releases/download/v0.2.0"
+
+        assertEquals("0.2.0", release.version.toString())
+        assertEquals(ReleaseAsset("ViveNotes-0.2.0-x86_64.flatpak", URI("$download/ViveNotes-0.2.0-x86_64.flatpak"),
+            187_654_321), release.installer)
+        assertNull(release.checksum)
+        assertEquals(URI("https://github.com/CrownByte0b/viveNotes-multiplataform/releases/tag/v0.2.0"), release.page)
+        assertEquals(assertNotNull(parseGitHubRelease(fixture.toString())).notes, release.notes)
+        assertFalse(UpdatePackage.FLATPAK_BUNDLE.installsItself)
+
+        assertNull(parseGitHubRelease(fixture.withAssets { it.filterNot { a -> a.name.endsWith(".flatpak") } }.toString(),
+            UpdatePackage.FLATPAK_BUNDLE), "A release without a bundle has nothing for the Flatpak")
+        assertNull(parseGitHubRelease(fixture.with("tag_name", JsonPrimitive("v0.3.0")).toString(), UpdatePackage.FLATPAK_BUNDLE))
+        // Only GitHub's own page is opened; anything else becomes the latest release's page there.
+        for (page in listOf("http://github.com/x", "https://example.com/releases/tag/v0.2.0", "not a url")) {
+            assertEquals(GitHubReleaseFeed.LATEST_RELEASE_PAGE, parseGitHubRelease(
+                fixture.with("html_url", JsonPrimitive(page)).toString(), UpdatePackage.FLATPAK_BUNDLE)?.page, page)
+        }
+        assertEquals(URI("https://github.com/CrownByte0b/viveNotes-multiplataform/releases/latest"),
+            GitHubReleaseFeed.LATEST_RELEASE_PAGE)
     }
 
     @Test

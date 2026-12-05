@@ -42,6 +42,7 @@ object UpdateDialogTags {
     const val Install = "update-install"
     const val Cancel = "update-cancel"
     const val Retry = "update-retry"
+    const val OpenReleasePage = "update-open-release-page"
 }
 
 /**
@@ -80,7 +81,7 @@ private fun AvailableDialog(update: AvailableUpdate, updates: AppUpdates) {
                 }
             }
             Spacer(Modifier.size(16.dp))
-            Message(Strings.update_restart_note)
+            Message(if (update.releasePage == null) Strings.update_restart_note else Strings.update_flatpak_note)
         },
         actions = {
             TextButton(onClick = updates::skip, shape = MaterialTheme.shapes.small,
@@ -88,8 +89,13 @@ private fun AvailableDialog(update: AvailableUpdate, updates: AppUpdates) {
             Spacer(Modifier.weight(1f))
             OutlinedButton(onClick = updates::later, shape = MaterialTheme.shapes.small,
                 modifier = Modifier.testTag(UpdateDialogTags.Later)) { Text(Strings.update_later) }
-            Button(onClick = updates::install, shape = MaterialTheme.shapes.small,
-                modifier = Modifier.testTag(UpdateDialogTags.Install)) { Text(Strings.update_install) }
+            if (update.releasePage == null) {
+                Button(onClick = updates::install, shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.testTag(UpdateDialogTags.Install)) { Text(Strings.update_install) }
+            } else {
+                Button(onClick = updates::openReleasePage, shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.testTag(UpdateDialogTags.OpenReleasePage)) { Text(Strings.update_open_release_page) }
+            }
         },
     )
 }
@@ -172,8 +178,8 @@ private fun FailedDialog(state: UpdateState.Failed, updates: AppUpdates) {
         actions = {
             OutlinedButton(onClick = updates::later, shape = MaterialTheme.shapes.small,
                 modifier = Modifier.testTag(UpdateDialogTags.Later)) { Text(Strings.update_later) }
-            Button(onClick = updates::install, shape = MaterialTheme.shapes.small,
-                modifier = Modifier.testTag(UpdateDialogTags.Retry)) { Text(Strings.retry) }
+            Button(onClick = if (state.update.releasePage == null) updates::install else updates::openReleasePage,
+                shape = MaterialTheme.shapes.small, modifier = Modifier.testTag(UpdateDialogTags.Retry)) { Text(Strings.retry) }
         },
     )
 }

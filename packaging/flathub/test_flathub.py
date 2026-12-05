@@ -377,6 +377,7 @@ class FlathubLauncherTest(unittest.TestCase):
         self.assertIn("-Dvivenotes.mathPython=/usr/bin/python3", args)
         self.assertIn("-Dbyteink.ink.library=/app/lib/libink.so", args)
         self.assertNotIn("-Dvivenotes.uv=/app/bin/uv", args)
+        self.assertFalse([arg for arg in args if arg.startswith("-Dvivenotes.updates")], "Flathub updates the app")
         local = (ROOT / "packaging/flatpak/vivenotes").read_text()
         for option in re.findall(r"(--[a-z-]+=\S+)", local):
             self.assertIn(option, args)

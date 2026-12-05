@@ -2,6 +2,7 @@ package com.vivenotes.desktop.update
 
 import com.vivenotes.desktop.DesktopBuildInfo
 import com.vivenotes.desktop.DesktopProfile
+import com.vivenotes.desktop.openInBrowser
 import com.vivenotes.diagnostics.DebugLog
 import com.vivenotes.localization.Strings
 import com.vivenotes.ui.update.AppUpdates
@@ -43,19 +44,23 @@ internal typealias CloseForUpdate = (onClosed: () -> Unit, onKeptOpen: () -> Uni
  * [installer]'s seed lacks, where the release allows), closes the app through [closeApp] and leaves
  * the rest to [installer].
  *
+ * Without an [installer] (the Flatpak of a release's bundle) the offer only opens the release's page
+ * through [browse], where the person downloads the new version.
+ *
  * [scope] is the UI thread's, like the notes'; network and disk work run on [io].
  */
 internal class DesktopUpdates(
     private val currentVersion: ReleaseVersion,
     private val feed: ReleaseFeed,
     private val downloader: UpdateDownloader,
-    private val installer: UpdateInstaller,
+    private val installer: UpdateInstaller?,
     private val preferences: UpdatePreferencesFile,
     private val closeApp: CloseForUpdate,
     private val scope: CoroutineScope,
     private val io: CoroutineContext = Dispatchers.IO,
     private val checkDelay: Duration = CHECK_DELAY,
     private val log: DebugLog = DebugLog(),
+    private val browse: (URI) -> Unit = ::openInBrowser,
 ) : AppUpdates {
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     override val state: StateFlow<UpdateState> = mutableState.asStateFlow()
@@ -88,7 +93,7 @@ internal class DesktopUpdates(
         mutableCheck.value = UpdateCheck.Checking
         val latest = try {
             withContext(io) {
-                if (!manual) installer.clearLeftovers()
+                if (!manual) installer?.clearLeftovers()
                 feed.latest()
             }
         } catch (cancelled: CancellationException) {
@@ -117,6 +122,7 @@ internal class DesktopUpdates(
     }
 
     override fun install() {
+        val installer = installer ?: return
         val release = release ?: return
         val offer = when (val current = mutableState.value) {
             is UpdateState.Available -> current.update
@@ -170,6 +176,28 @@ internal class DesktopUpdates(
         }
     }
 
+    override fun openReleasePage() {
+        val release = release ?: return
+        if (installer != null) return
+        val offer = when (val current = mutableState.value) {
+            is UpdateState.Available -> current.update
+            is UpdateState.Failed -> current.update
+            else -> return
+        }
+        mutableState.value = UpdateState.Idle
+        scope.launch {
+            try {
+                withContext(io) { browse(release.page) }
+                log.event("update") { "opened the page of ${release.version}" }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                log.failure("update", "open ${release.page}", error)
+                mutableState.value = UpdateState.Failed(offer, Strings.update_release_page_failed(release.page.toString()))
+            }
+        }
+    }
+
     override fun cancel() {
         val current = mutableState.value as? UpdateState.Downloading ?: return
         download?.cancel()
@@ -196,7 +224,8 @@ internal class DesktopUpdates(
         log.event("update") { "${release.version} skipped" }
     }
 
-    private fun Release.offer() = AvailableUpdate(version.toString(), currentVersion.toString(), notes, installer.bytes)
+    private fun Release.offer() = AvailableUpdate(version.toString(), currentVersion.toString(), notes, installer.bytes,
+        releasePage = page.toString().takeIf { this@DesktopUpdates.installer == null })
 
     private fun reason(error: Exception): String = when (error) {
         is UnknownHostException, is ConnectException, is NoRouteToHostException, is SocketTimeoutException ->
@@ -210,10 +239,15 @@ internal class DesktopUpdates(
         /** Points the check at another release feed: a local server when testing an update end to end. */
         const val FEED_OVERRIDE = "VIVENOTES_UPDATE_FEED"
 
+        /** The launcher's system property naming where updates come from; only the release bundle's Flatpak sets it. */
+        const val UPDATES_PROPERTY = "vivenotes.updates"
+        const val GITHUB_RELEASES = "github"
+
         /**
          * The updater for this process, or null where it has nothing to do: the development profile,
          * a version that is not a release's, and any run but the installed Windows app (started from
-         * its launcher) or an AppImage. The Flatpak updates through Flatpak.
+         * its launcher), an AppImage or the Flatpak of a release's bundle, which only points to new
+         * releases. Flathub's Flatpak updates through Flathub.
          */
         fun forThisInstallation(
             profile: DesktopProfile,
@@ -225,6 +259,7 @@ internal class DesktopUpdates(
             environment: (String) -> String? = System::getenv,
             installedApp: () -> InstalledApp? = InstalledApp::current,
             appImage: () -> RunningAppImage? = { RunningAppImage.current(environment) },
+            releaseBundleFlatpak: () -> Boolean = { isReleaseBundleFlatpak(environment) },
             version: String = DesktopBuildInfo.version,
         ): DesktopUpdates? {
             if (profile != DesktopProfile.PRODUCTION) return null
@@ -233,11 +268,16 @@ internal class DesktopUpdates(
             val (target, installer, location) = when {
                 osName.startsWith("Windows", ignoreCase = true) -> {
                     val app = installedApp() ?: return null
-                    Triple(UpdatePackage.WINDOWS_MSI, WindowsMsiInstaller(app, updates), app.directory)
+                    Triple(UpdatePackage.WINDOWS_MSI, WindowsMsiInstaller(app, updates), app.directory.path)
                 }
                 osName.startsWith("Linux", ignoreCase = true) -> {
-                    val image = appImage() ?: return null
-                    Triple(UpdatePackage.APPIMAGE, AppImageInstaller(image, arguments, updates), image.image)
+                    val image = appImage()
+                    when {
+                        image != null ->
+                            Triple(UpdatePackage.APPIMAGE, AppImageInstaller(image, arguments, updates), image.image.path)
+                        releaseBundleFlatpak() -> Triple(UpdatePackage.FLATPAK_BUNDLE, null, "the Flatpak sandbox, offering the release page")
+                        else -> return null
+                    }
                 }
                 else -> return null
             }
@@ -253,3 +293,12 @@ internal class DesktopUpdates(
         }
     }
 }
+
+/**
+ * This process is the Flatpak of a release's single-file bundle, whose launcher says that its updates
+ * come from GitHub's releases. Flathub's launcher does not: Flathub updates that build.
+ */
+internal fun isReleaseBundleFlatpak(
+    environment: (String) -> String? = System::getenv,
+    updates: String? = System.getProperty(DesktopUpdates.UPDATES_PROPERTY),
+): Boolean = !environment("FLATPAK_ID").isNullOrBlank() && updates == DesktopUpdates.GITHUB_RELEASES

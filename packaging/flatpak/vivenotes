@@ -7,4 +7,5 @@ exec /app/jbr/bin/java \
     --add-opens=java.desktop/sun.awt.wl=ALL-UNNAMED \
     -Dvivenotes.profile=production \
     -Dvivenotes.uv=/app/bin/uv \
+    -Dvivenotes.updates=github \
     -cp '/app/lib/*' com.vivenotes.desktop.MainKt "$@"

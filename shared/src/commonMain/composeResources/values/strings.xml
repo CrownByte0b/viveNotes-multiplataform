@@ -1265,12 +1265,17 @@
     <string name="camera_photo_failed">The photo couldn’t be taken. Try again.</string>
     <!-- Desktop only: shown over the page while files are dragged onto it from a file manager. -->
     <string name="drop_to_add_to_page">Drop to add to the page</string>
-    <!-- Desktop only: the installed Windows app and the AppImage offer a newer release when they open. -->
+    <!-- Desktop only: the installed Windows app and the AppImage offer a newer release when they open; the Flatpak of a release's bundle points to it. -->
     <string name="update_available">Update available</string>
     <!-- %1$s = the new version; %2$s = the version that is running -->
     <string name="update_available_message">Vive Notes %1$s is ready to download. You have version %2$s.</string>
     <string name="update_whats_new">What’s new</string>
     <string name="update_restart_note">Vive Notes saves your notes, closes to install the update and opens again when it is done.</string>
+    <!-- The Flatpak downloaded from a release does not install updates itself; Flathub's does not show this. -->
+    <string name="update_flatpak_note">This Flatpak does not install updates itself. Download the new .flatpak file from the release page and install it with your software center or flatpak install. Your notes are kept.</string>
+    <string name="update_open_release_page">Open release page</string>
+    <!-- %1$s = the release page's address -->
+    <string name="update_release_page_failed">No browser could be opened. Visit %1$s to download the update.</string>
     <string name="update_skip_version">Skip this version</string>
     <string name="update_later">Later</string>
     <string name="update_install">Install and restart</string>

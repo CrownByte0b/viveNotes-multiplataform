@@ -250,6 +250,8 @@ echo /u/flatpak/runtime/org.freedesktop.Platform/aarch64/26.08/c
             args = result.stdout.splitlines()
             self.assertIn("-Dvivenotes.profile=production", args)
             self.assertIn("-Dvivenotes.uv=/app/bin/uv", args)
+            # The release bundle learns of newer releases on GitHub and opens their page (DesktopUpdates).
+            self.assertIn("-Dvivenotes.updates=github", args)
             self.assertIn("--enable-native-access=ALL-UNNAMED", args)
             self.assertIn("--add-opens=java.desktop/sun.awt.wl=ALL-UNNAMED", args)
             self.assertIn("/app/lib/*", args)

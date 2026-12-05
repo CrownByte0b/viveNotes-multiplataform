@@ -56,6 +56,19 @@ saved for it, with a `ViveNotes-<version>-x86_64.flatpak.zsync` control file gen
 `zsyncmake`. A zsync client can use that file to fetch a newer bundle; Flatpak itself does not
 read it, and an installed bundle still has no update channel.
 
+## Update notice
+
+A bundle from a release tells its user about newer releases until the app is on Flathub; it does
+not install them, so it needs no permission beyond the network. Its launcher passes
+`-Dvivenotes.updates=github`. A few seconds after a release version opens, it asks GitHub's latest
+release, and Settings ▸ About shows the result and checks again on request. When the latest
+release is newer and carries `ViveNotes-<version>-x86_64.flatpak`, the update dialog shows its notes
+with **Open release page**, **Later** and **Skip this version**. The page opens in the browser
+through the desktop's portal; the user downloads the bundle there and installs it over this one
+(`flatpak install --user <file>` or a software center), which keeps the notes. If no browser opens,
+the dialog shows the page's address instead. Flathub's launcher does not pass the option, so a
+Flathub install never shows this notice.
+
 ## Sandbox behavior
 
 Network supports sync, image search and optional model/Python downloads. GPU rendering,

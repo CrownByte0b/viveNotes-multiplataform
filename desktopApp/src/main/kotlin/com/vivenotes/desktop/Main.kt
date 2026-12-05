@@ -80,7 +80,8 @@ private fun launchStandardWindow(notes: DesktopNotes, profile: DesktopProfile, l
     val monitor = primaryMonitorArea()
     val initialSize = initialWindowSize(monitor)
     application {
-        // The installed Windows app and the AppImage update themselves; the dialog offers a newer release once it opens.
+        // The installed Windows app and the AppImage update themselves, and the release bundle's Flatpak points to the
+        // release page; the dialog offers a newer release once it opens.
         val updates = remember {
             DesktopUpdates.forThisInstallation(profile, log, closeApp = { onClosed, onKeptOpen ->
                 notes.close(done = { onClosed(); exitApplication() }, keptOpen = onKeptOpen)

@@ -6,6 +6,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithTag
@@ -44,6 +45,32 @@ class UpdateDialogTest {
         onNodeWithTag(UpdateDialogTags.Later).performClick()
         onNodeWithTag(UpdateDialogTags.Skip).performClick()
         runOnIdle { assertEquals(listOf("install", "later", "skip"), updates.calls) }
+    }
+
+    /** The Flatpak of a release's bundle cannot install; it offers the release page in place of Install. */
+    @Test
+    fun anUpdateWithAReleasePageOffersToOpenItInsteadOfInstalling() = runDesktopComposeUiTest(width = 1200, height = 800) {
+        val updates = FakeUpdates(UpdateState.Available(update.copy(releasePage = "https://github.com/x/releases/tag/v0.2.0")))
+        setContent { ViveNotesTheme { UpdateDialog(updates) } }
+
+        onNodeWithText("Vive Notes 0.2.0 is ready to download. You have version 0.1.0.").assertIsDisplayed()
+        onNodeWithText("This Flatpak does not install updates itself. Download the new .flatpak file from the release page " +
+            "and install it with your software center or flatpak install. Your notes are kept.").assertIsDisplayed()
+        onNodeWithText("Vive Notes saves your notes, closes to install the update and opens again when it is done.")
+            .assertDoesNotExist()
+        onNodeWithTag(UpdateDialogTags.Install).assertDoesNotExist()
+
+        onNodeWithTag(UpdateDialogTags.OpenReleasePage).assertIsDisplayed().assertTextEquals("Open release page").performClick()
+        onNodeWithTag(UpdateDialogTags.Later).performClick()
+        onNodeWithTag(UpdateDialogTags.Skip).performClick()
+        runOnIdle { assertEquals(listOf("openReleasePage", "later", "skip"), updates.calls) }
+
+        updates.state.value = UpdateState.Failed(update.copy(releasePage = "https://github.com/x/releases/tag/v0.2.0"),
+            "No browser could be opened. Visit https://github.com/x/releases/tag/v0.2.0 to download the update.")
+        onNodeWithText("No browser could be opened. Visit https://github.com/x/releases/tag/v0.2.0 to download the update.")
+            .assertIsDisplayed()
+        onNodeWithTag(UpdateDialogTags.Retry).performClick()
+        runOnIdle { assertEquals("openReleasePage", updates.calls.last(), "Retry opens the page again, never installs") }
     }
 
     @Test
@@ -182,5 +209,6 @@ class UpdateDialogTest {
         override fun cancel() { calls += "cancel" }
         override fun later() { calls += "later" }
         override fun skip() { calls += "skip" }
+        override fun openReleasePage() { calls += "openReleasePage" }
     }
 }

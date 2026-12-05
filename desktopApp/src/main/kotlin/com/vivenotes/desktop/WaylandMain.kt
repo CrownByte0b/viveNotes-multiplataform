@@ -44,7 +44,8 @@ internal fun launchWayland(notes: DesktopNotes, profile: DesktopProfile, log: De
         frame.addWindowListener(object : WindowAdapter() {
             override fun windowClosing(event: WindowEvent) = notes.close(frame::dispose)
         })
-        // The AppImage updates itself; its dialog offers a newer release once the window is up.
+        // The AppImage updates itself and the release bundle's Flatpak points to the release page; the dialog offers a
+        // newer release once the window is up.
         val updates = DesktopUpdates.forThisInstallation(profile, log, closeApp = { onClosed, onKeptOpen ->
             notes.close(done = { onClosed(); frame.dispose() }, keptOpen = onKeptOpen)
         }, arguments = arguments)

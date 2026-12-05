@@ -43,29 +43,40 @@ internal data class ReleaseAsset(val name: String, val url: URI, val bytes: Long
 /**
  * A published release this app can install: the installer for this kind of installation, its
  * checksum and, when the release has one, its zsync control file for downloading only what changed.
+ * Only an installation that does not install updates itself takes a release without a checksum.
  */
 internal data class Release(
     val version: ReleaseVersion,
     val notes: String,
     val installer: ReleaseAsset,
-    val checksum: ReleaseAsset,
+    val checksum: ReleaseAsset?,
     val zsync: ReleaseAsset? = null,
+    /** The release's web page, where a person downloads it by hand. */
+    val page: URI = GitHubReleaseFeed.LATEST_RELEASE_PAGE,
 )
 
-/** The kinds of installation that update themselves, each with its own file in every release. */
-internal enum class UpdatePackage(val label: String) {
+/**
+ * The kinds of installation that learn about new releases, each with its own file in every release.
+ * All but the Flatpak bundle also install them ([installsItself]).
+ */
+internal enum class UpdatePackage(val label: String, val installsItself: Boolean = true) {
     WINDOWS_MSI("Windows"),
-    APPIMAGE("Linux AppImage");
+    APPIMAGE("Linux AppImage"),
+    FLATPAK_BUNDLE("Linux Flatpak", installsItself = false);
 
     /** The installer's name in the release tagged [tag]: what **Attach release artifacts** uploads. */
     fun installerName(tag: String): String = when (this) {
         WINDOWS_MSI -> INSTALLER_NAME
         APPIMAGE -> appImageName(tag.removePrefix("v"))
+        FLATPAK_BUNDLE -> flatpakBundleName(tag.removePrefix("v"))
     }
 }
 
 /** What `packaging/appimage/build.py` names the image of [version], and every release attaches. */
 internal fun appImageName(version: String): String = "ViveNotes-$version-x86_64.AppImage"
+
+/** What `packaging/flatpak/build.py` names the single-file bundle of [version], and every release attaches. */
+internal fun flatpakBundleName(version: String): String = "ViveNotes-$version-x86_64.flatpak"
 
 /** The newest published release, or null when there is none to install. Throws when it cannot tell. */
 internal fun interface ReleaseFeed {
@@ -111,6 +122,8 @@ internal class GitHubReleaseFeed(
 
     companion object {
         val LATEST_RELEASE: URI = URI("https://api.github.com/repos/CrownByte0b/viveNotes-multiplataform/releases/latest")
+        /** The latest release's web page, for a release object that names none of its own on GitHub. */
+        val LATEST_RELEASE_PAGE: URI = URI("https://github.com/CrownByte0b/viveNotes-multiplataform/releases/latest")
         private const val TIMEOUT_MS = 15_000
         private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
     }
@@ -120,7 +133,8 @@ private val json = Json { ignoreUnknownKeys = true }
 
 /**
  * The release [target] can install from a GitHub release object, or null when it is a draft or
- * pre-release, its tag is not a version, or it lacks a finished installer or checksum over HTTPS.
+ * pre-release, its tag is not a version, or it lacks a finished installer over HTTPS, or the checksum
+ * of one that [target] installs itself.
  */
 internal fun parseGitHubRelease(text: String, target: UpdatePackage = UpdatePackage.WINDOWS_MSI): Release? {
     val release = json.parseToJsonElement(text).jsonObject
@@ -137,12 +151,16 @@ internal fun parseGitHubRelease(text: String, target: UpdatePackage = UpdatePack
         return ReleaseAsset(name, url, bytes).takeIf { isTrustedDownload(url) && bytes in 1..maxBytes }
     }
     val installer = asset(target.installerName(tag.trim())) ?: return null
-    val checksum = asset("${installer.name}.sha256") ?: return null
+    val checksum = asset("${installer.name}.sha256")
+    if (checksum == null && target.installsItself) return null
     val zsync = asset("${installer.name}.zsync", ZsyncControl.MAX_BYTES.toLong())
-    return Release(version, plainReleaseNotes(release.text("body").orEmpty()), installer, checksum, zsync)
+    // Only GitHub's own page: the browser opens it without asking.
+    val page = release.text("html_url")?.let { runCatching { URI(it) }.getOrNull() }
+        ?.takeIf { it.scheme == "https" && it.host == "github.com" } ?: GitHubReleaseFeed.LATEST_RELEASE_PAGE
+    return Release(version, plainReleaseNotes(release.text("body").orEmpty()), installer, checksum, zsync, page)
 }
 
-/** An installer larger than this is not one of ours; the MSI is about 240 MB and the AppImage 320 MB. */
+/** An installer larger than this is not one of ours; the MSI is about 240 MB, the AppImage and the Flatpak 320 MB. */
 internal const val MAX_INSTALLER_BYTES = 2_000_000_000L
 
 /**

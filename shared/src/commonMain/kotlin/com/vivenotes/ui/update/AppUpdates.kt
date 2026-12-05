@@ -10,6 +10,11 @@ data class AvailableUpdate(
     val notes: String = "",
     /** The installer's size, for the download's progress. */
     val bytes: Long = 0,
+    /**
+     * The release's web page, for an installation that does not install updates itself (the Flatpak
+     * of a release's bundle): the dialog offers to open it instead of installing.
+     */
+    val releasePage: String? = null,
 )
 
 /** Where an update stands: [Idle] shows nothing, every other state shows the update dialog. */
@@ -54,8 +59,9 @@ sealed interface UpdateCheck {
 
 /**
  * The platform's updater: the installed Windows app and the AppImage check for a newer release once
- * after they open, and About checks again on request. Other installations update through their own
- * package manager and pass none.
+ * after they open, and About checks again on request. The Flatpak of a release's bundle checks too,
+ * but only points to the release's page. Other installations, Flathub's among them, update through
+ * their own package manager and pass none.
  */
 interface AppUpdates {
     val state: StateFlow<UpdateState>
@@ -73,6 +79,12 @@ interface AppUpdates {
 
     /** Puts the update off until the app next opens. */
     fun later()
+
+    /**
+     * Opens the offered release's page in the browser, where an installation that does not install
+     * updates itself downloads the new version, and puts the offer away until the next launch.
+     */
+    fun openReleasePage() {}
 
     /** Stops offering this version; a newer one is offered again. */
     fun skip()

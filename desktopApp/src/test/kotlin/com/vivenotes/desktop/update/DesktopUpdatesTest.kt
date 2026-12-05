@@ -330,17 +330,87 @@ class DesktopUpdatesTest {
     }
 
     @Test
+    fun aFlatpakOffersTheReleasePageAndOpensItInsteadOfInstalling() = runBlocking {
+        val opened = mutableListOf<URI>()
+        var downloaded = false
+        val harness = Harness(this, installs = false, browse = { opened += it },
+            downloader = { _, _, _, _ -> downloaded = true; error("unused") })
+        harness.updates.start().join()
+        val offer = update.copy(releasePage = "https://github.com/x/releases/tag/v0.2.0")
+        assertEquals(UpdateState.Available(offer), harness.updates.state.value)
+
+        harness.updates.install()
+        assertEquals(UpdateState.Available(offer), harness.updates.state.value, "Install does nothing here")
+
+        harness.updates.openReleasePage()
+        harness.awaitState { opened.isNotEmpty() }
+
+        assertEquals(listOf(URI("https://github.com/x/releases/tag/v0.2.0")), opened)
+        assertEquals(UpdateState.Idle, harness.updates.state.value)
+        assertTrue(!downloaded && harness.closes.isEmpty() && harness.cleared == 0)
+        assertTrue(log.any { it.contains("opened the page of 0.2.0") }, log.toString())
+
+        harness.updates.openReleasePage()
+        repeat(10) { yield() }
+        assertEquals(1, opened.size, "Nothing is offered any more until About or the next launch asks")
+        harness.scope.cancel()
+    }
+
+    @Test
+    fun aBrowserThatWillNotOpenLeavesTheAddressToVisit() = runBlocking {
+        var fails = true
+        val opened = mutableListOf<URI>()
+        val harness = Harness(this, installs = false, browse = {
+            if (fails) throw java.io.IOException("no handler for https") else opened += it
+        })
+        harness.updates.check()
+
+        harness.updates.openReleasePage()
+        harness.awaitState { it is UpdateState.Failed }
+
+        val offer = update.copy(releasePage = "https://github.com/x/releases/tag/v0.2.0")
+        assertEquals(UpdateState.Failed(offer,
+            "No browser could be opened. Visit https://github.com/x/releases/tag/v0.2.0 to download the update."),
+            harness.updates.state.value)
+        fails = false
+        harness.updates.openReleasePage()
+        harness.awaitState { opened.isNotEmpty() }
+        assertEquals(UpdateState.Idle, harness.updates.state.value)
+        harness.scope.cancel()
+    }
+
+    @Test
+    fun anInstallationThatInstallsItselfNeverOpensTheReleasePage() = runBlocking {
+        val opened = mutableListOf<URI>()
+        val harness = Harness(this, browse = { opened += it })
+        harness.updates.check()
+
+        harness.updates.openReleasePage()
+        repeat(10) { yield() }
+
+        assertTrue(opened.isEmpty())
+        assertEquals(UpdateState.Available(update), harness.updates.state.value)
+        harness.scope.cancel()
+    }
+
+    @Test
     fun onlyTheInstalledWindowsAppAndTheAppImageInTheProductionProfileUpdateThemselves() {
         val app = InstalledApp(File("C:/Users/Ada/AppData/Local/Vive Notes/Vive Notes.exe"), listOf(1L))
         val image = RunningAppImage(File("/home/ada/Applications/ViveNotes-0.1.0-x86_64.AppImage"), 1L)
         fun updater(os: String = "Windows 11", profile: DesktopProfile = DesktopProfile.PRODUCTION,
-            installed: InstalledApp? = app, appImage: RunningAppImage? = null, version: String = "0.1.0") =
+            installed: InstalledApp? = app, appImage: RunningAppImage? = null, bundle: Boolean = false,
+            version: String = "0.1.0") =
             DesktopUpdates.forThisInstallation(profile, DebugLog(), closeApp = { _, _ -> }, osName = os,
-                environment = { null }, installedApp = { installed }, appImage = { appImage }, version = version)
+                environment = { null }, installedApp = { installed }, appImage = { appImage },
+                releaseBundleFlatpak = { bundle }, version = version)
 
         assertNotNull(updater())
         assertNotNull(updater(os = "Linux", installed = null, appImage = image))
-        assertNull(updater(os = "Linux"), "Flatpak and Gradle runs on Linux are not an AppImage")
+        assertNotNull(updater(os = "Linux", installed = null, bundle = true), "The Flatpak of a release's bundle")
+        assertNull(updater(os = "Linux"), "Flathub's Flatpak and Gradle runs on Linux")
+        assertNull(updater(os = "Linux", bundle = true, profile = DesktopProfile.DEVELOPMENT))
+        assertNull(updater(os = "Linux", bundle = true, version = "1.2.3.dev0"))
+        assertNull(updater(os = "Windows 11", installed = null, bundle = true))
         assertNull(updater(os = "Windows 11", installed = null, appImage = image))
         assertNull(updater(os = "Mac OS X", appImage = image))
         assertNull(updater(profile = DesktopProfile.DEVELOPMENT))
@@ -367,6 +437,17 @@ class DesktopUpdatesTest {
             "APPDIR" to mount.path)::get, javaHome = File(mount, "usr/jbr").path))
     }
 
+    /** The bundle's launcher sets the property; Flathub's does not, and outside a sandbox it means nothing. */
+    @Test
+    fun onlyTheReleaseBundlesFlatpakLooksForReleases() {
+        val sandbox = mapOf("FLATPAK_ID" to "net.vivenotes.ViveNotes")
+        assertTrue(isReleaseBundleFlatpak(sandbox::get, "github"))
+        assertTrue(!isReleaseBundleFlatpak(sandbox::get, null), "Flathub's launcher")
+        assertTrue(!isReleaseBundleFlatpak(sandbox::get, "flathub"))
+        assertTrue(!isReleaseBundleFlatpak({ null }, "github"), "Not in a sandbox")
+        assertTrue(!isReleaseBundleFlatpak(mapOf("FLATPAK_ID" to "")::get, "github"))
+    }
+
     @Test
     fun theRunningLauncherIsFoundFromJpackagesProperty() {
         val launcher = temp.newFile("Vive Notes.exe")
@@ -383,7 +464,8 @@ class DesktopUpdatesTest {
     private fun release(version: String, notes: String = "") = ReleaseVersion.parse(version)!!.let { v ->
         Release(v, notes,
             ReleaseAsset(INSTALLER_NAME, URI("https://github.com/x/releases/download/v$v/$INSTALLER_NAME"), 229_876_426),
-            ReleaseAsset("$INSTALLER_NAME.sha256", URI("https://github.com/x/releases/download/v$v/$INSTALLER_NAME.sha256"), 85))
+            ReleaseAsset("$INSTALLER_NAME.sha256", URI("https://github.com/x/releases/download/v$v/$INSTALLER_NAME.sha256"), 85),
+            page = URI("https://github.com/x/releases/tag/v$v"))
     }
 
     private inner class Harness(
@@ -394,6 +476,9 @@ class DesktopUpdatesTest {
         },
         problem: String? = null,
         launch: (File) -> Unit = {},
+        /** False for the Flatpak of a release's bundle, which only opens the release page. */
+        installs: Boolean = true,
+        browse: (URI) -> Unit = { error("No browser in this test") },
     ) {
         val scope = CoroutineScope(parent.coroutineContext + SupervisorJob())
         val staged = File(temp.root, "cache/updates/$INSTALLER_NAME")
@@ -414,13 +499,14 @@ class DesktopUpdatesTest {
                     launch(file)
                     launched += file
                 }
-            },
+            }.takeIf { installs },
             preferences = UpdatePreferencesFile(File(temp.root, "config/updates.properties")),
             closeApp = { onClosed, onKeptOpen -> closes += onClosed to onKeptOpen },
             scope = scope,
             io = EmptyCoroutineContext,
             checkDelay = Duration.ZERO,
             log = DebugLog(enabled = true) { log += it },
+            browse = browse,
         )
 
         suspend fun awaitClose(count: Int = 1) {
@@ -435,6 +521,14 @@ class DesktopUpdatesTest {
                 if (updates.check.value != UpdateCheck.Checking && updates.check.value != UpdateCheck.NotChecked) return
             }
             error("Still checking")
+        }
+
+        suspend fun awaitState(done: (UpdateState) -> Boolean) {
+            repeat(1_000) {
+                if (done(updates.state.value)) return
+                yield()
+            }
+            error("Still ${updates.state.value}")
         }
 
         suspend fun awaitDownloadFinished() {
