@@ -45,8 +45,9 @@ data class AiModelsState(
     val pictureReader: AiModelInstallState = AiModelInstallState.Verifying,
     /**
      * ONNX Runtime's WebGPU execution provider, the runtime that lets the ONNX models run on the
-     * graphics card. A download of its own, never fetched unasked; without it every ONNX model runs
-     * on the processor.
+     * graphics card. A download of its own, fetched by the switch, or once by the first launch's
+     * choice on a computer with a graphics card of its own; without it every ONNX model runs on the
+     * processor.
      */
     val gpuRuntime: AiModelInstallState = AiModelInstallState.Verifying,
     /**
@@ -55,6 +56,17 @@ data class AiModelsState(
      * found it faster than the processor.
      */
     val graphicsCardEnabled: Boolean = true,
+    /**
+     * Whether [graphicsCardEnabled] has been decided: by the user's switch, or by the first launch,
+     * which tests the card and sets the switch for them. Until then the first launch's choice is
+     * still to come.
+     */
+    val graphicsCardDecided: Boolean = false,
+    /**
+     * The formula model this launch is fetching by itself, because none was installed, until that
+     * download ends; null otherwise. A download the user asked for is not one.
+     */
+    val launchDownload: FormulaEngine? = null,
 ) {
     /**
      * Whether the graphics card switch shows on: the user wants the card, and its runtime is

@@ -34,5 +34,6 @@ internal fun DesktopApp(
         aiModels = notes.aiModels, drawMath = notes.drawMath, pictureReader = notes.pictureReader,
         search = notes.search,
         appVersion = DesktopBuildInfo.version, debugLog = log, developmentBuild = developmentBuild,
-        clipboardHtml = notes.clipboardHtml, onDarkThemeChange = onDarkThemeChange, updates = updates)
+        clipboardHtml = notes.clipboardHtml, onDarkThemeChange = onDarkThemeChange, updates = updates,
+        firstLaunchTasks = notes.firstLaunchTasks)
 }

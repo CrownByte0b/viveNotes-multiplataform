@@ -11,14 +11,19 @@ class ResourceLintTest {
     private val project = File(System.getProperty("vivenotes.test.projectRoot"))
     private val linter = File(project, "tools/lint/ResourceLint.java")
 
-    private fun lint(defaults: String, source: String = "", translation: String? = null): Pair<Int, String> {
+    private fun lint(
+        defaults: String,
+        source: String = "",
+        translation: String? = null,
+        sourcePath: String = "shared/src/commonMain/kotlin/com/vivenotes/ui/Example.kt",
+    ): Pair<Int, String> {
         val fixture = Files.createTempDirectory("vive-resource-lint-").toFile()
         fun write(path: String, text: String) {
             File(fixture, path).apply { parentFile.mkdirs(); writeText(text) }
         }
         try {
             write("shared/src/commonMain/composeResources/values/strings.xml", defaults)
-            write("shared/src/commonMain/kotlin/com/vivenotes/ui/Example.kt", source)
+            write(sourcePath, source)
             translation?.let { write("shared/src/commonMain/composeResources/values-fr/strings.xml", it) }
             val process = ProcessBuilder(File(System.getProperty("java.home"), "bin/java").absolutePath,
                 linter.absolutePath, fixture.absolutePath).redirectErrorStream(true).start()
@@ -103,6 +108,29 @@ class ResourceLintTest {
         }
         assertTrue(output.contains("CircularWavyProgressIndicator"), output)
         assertTrue(output.contains("LinearWavyProgressIndicator"), output)
+    }
+
+    @Test
+    fun onlyTheFirstLaunchBadgeMayUseTheContainedLoadingIndicator() {
+        val defaults = "<resources><string name=\"close\">Close</string></resources>"
+        val badge = "shared/src/commonMain/kotlin/com/vivenotes/ui/shell/FirstLaunchBadge.kt"
+        val contained = """
+            import androidx.compose.material3.ContainedLoadingIndicator
+            fun content() { ContainedLoadingIndicator() }
+        """.trimIndent()
+        val (allowed, output) = lint(defaults, contained, sourcePath = badge)
+        assertEquals(0, allowed, output)
+
+        val (elsewhere, problems) = lint(defaults, contained,
+            sourcePath = "shared/src/commonMain/kotlin/com/vivenotes/ui/shell/TopNavigation.kt")
+        assertEquals(1, elsewhere, problems)
+        assertTrue(problems.contains("Non-wavy loading indicator ContainedLoadingIndicator"), problems)
+
+        // The badge's exemption is for the one indicator the user asked for, not the uncontained one.
+        val (morphing, rejected) = lint(defaults, "fun content() { androidx.compose.material3.LoadingIndicator() }",
+            sourcePath = badge)
+        assertEquals(1, morphing, rejected)
+        assertTrue(rejected.contains("Non-wavy loading indicator LoadingIndicator"), rejected)
     }
 
     @Test

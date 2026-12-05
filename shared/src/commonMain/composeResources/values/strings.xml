@@ -575,6 +575,7 @@
     <string name="search">Search</string>
     <string name="in_this_notebook_text_and_pictures">In this notebook · text, handwriting and pictures</string>
     <string name="search_notebook">Search notebook</string>
+    <string name="running_first_launch_tasks">Running first launch tasks</string>
     <string name="search_page_titles_text_boxes_and_text_in_pictures">Search page titles, text boxes, handwriting and text in pictures.</string>
     <string name="searching">Searching…</string>
     <string name="label_120_matches">120+ matches</string>

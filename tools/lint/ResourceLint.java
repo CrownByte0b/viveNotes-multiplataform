@@ -16,6 +16,12 @@ class ResourceLint {
     private static final Pattern UNSUPPORTED_PLACEHOLDER = Pattern.compile("%(?:\\d+\\$)?[a-zA-Z]");
     private static final Pattern NON_WAVY_PROGRESS = Pattern.compile(
         "\\b(CircularProgressIndicator|LinearProgressIndicator|LoadingIndicator|ContainedLoadingIndicator)\\b");
+    /**
+     * The one file allowed Material 3's ContainedLoadingIndicator: the top bar's first-launch badge,
+     * where the user asked for that indicator by name (2026-12-04). Every other loader stays a wave.
+     */
+    private static final String CONTAINED_LOADING_INDICATOR_FILE =
+        "shared/src/commonMain/kotlin/com/vivenotes/ui/shell/FirstLaunchBadge.kt";
     private final List<String> errors = new ArrayList<>();
     private int sourceCount;
 
@@ -132,6 +138,7 @@ class ResourceLint {
         lexer.scan(0, false);
         var indicators = NON_WAVY_PROGRESS.matcher(lexer.code);
         while (indicators.find()) {
+            if (indicators.group(1).equals("ContainedLoadingIndicator") && relative.equals(CONTAINED_LOADING_INDICATOR_FILE)) continue;
             var replacement = indicators.group(1).equals("LinearProgressIndicator")
                 ? "LinearWavyProgressIndicator" : "CircularWavyProgressIndicator (or WavyLoadingIndicator)";
             errors.add(relative + ":" + line(source, indicators.start()) + ": Non-wavy loading indicator "

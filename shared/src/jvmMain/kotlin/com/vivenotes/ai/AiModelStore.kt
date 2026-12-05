@@ -33,12 +33,15 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * What a person decided about the models: the formula model they picked, the ones they deleted, and
- * whether the ONNX models may use the graphics card ([AiModelsState.graphicsCardEnabled]).
+ * whether the ONNX models may use the graphics card ([AiModelsState.graphicsCardEnabled]). Whether
+ * that switch has been set at all, by them or by the first launch's choice, is
+ * [graphicsCardDecided]: until it has, the next launch makes that choice.
  */
 data class AiModelChoices(
     val formulaEngine: FormulaEngine? = null,
     val deletedFormulaEngines: Set<FormulaEngine> = emptySet(),
     val useGraphicsCard: Boolean = true,
+    val graphicsCardDecided: Boolean = false,
 )
 
 /** Where [AiModelStore] keeps [AiModelChoices] — Android's `ai` DataStore. */
@@ -193,6 +196,9 @@ class AiModelStore internal constructor(
     @Volatile
     private var graphicsCardChoice: Boolean? = null
 
+    /** One switch setting at a time, so the state and the saved choice always end on the same one. */
+    private val graphicsCardSetting = Any()
+
     init {
         scope.launch { for (edit in choiceEdits) editPreferences(edit) }
         scope.launch {
@@ -207,6 +213,8 @@ class AiModelStore internal constructor(
                 .getOrDefault(AiModelChoices())
             val installed = formula.filterValues { it == AiModelInstallState.Installed }.keys
             chosenFormulaEngine = choices.formulaEngine
+            val fetch = formulaEngineToFetch(installed, choices.deletedFormulaEngines)
+                ?.takeIf { autoDownload && formula.getValue(it) == AiModelInstallState.NotInstalled }
             // An update, not a set: a switch pressed meanwhile retries this with its choice.
             _state.update {
                 AiModelsState(
@@ -220,6 +228,8 @@ class AiModelStore internal constructor(
                     pictureReader = reader,
                     gpuRuntime = gpu,
                     graphicsCardEnabled = graphicsCardChoice ?: choices.useGraphicsCard,
+                    graphicsCardDecided = graphicsCardChoice != null || choices.graphicsCardDecided,
+                    launchDownload = fetch,
                 )
             }
             log.event("ai") {
@@ -230,10 +240,7 @@ class AiModelStore internal constructor(
             }
             // Turned on before the launch knew whether the runtime was there.
             if (graphicsCardChoice == true) fetchGpuRuntimeIfMissing()
-            val fetch = formulaEngineToFetch(installed, choices.deletedFormulaEngines)
-            if (autoDownload && fetch != null && formula.getValue(fetch) == AiModelInstallState.NotInstalled) {
-                download(fetch)
-            }
+            if (fetch != null) download(fetch)
         }
     }
 
@@ -332,7 +339,7 @@ class AiModelStore internal constructor(
             log.event("ai") { "${formulaPackage.name} installed; in use=${_state.value.formulaEngine.name}" }
         } catch (cancelled: CancellationException) {
             staging.deleteRecursively()
-            setPackageState(key, AiModelInstallState.NotInstalled)
+            _state.update { it.withPackage(key, AiModelInstallState.NotInstalled).launchDownloadEnded(key) }
             log.event("ai") { "${formulaPackage.name} download cancelled" }
             throw cancelled
         } catch (failure: Exception) {
@@ -369,9 +376,13 @@ class AiModelStore internal constructor(
     private fun finishDownload(key: PackageKey, finished: (AiModelsState) -> AiModelsState) {
         synchronized(downloads) {
             downloads.remove(key)
-            _state.update(finished)
+            _state.update { finished(it).launchDownloadEnded(key) }
         }
     }
+
+    /** No longer [AiModelsState.launchDownload] once [key]'s download has ended, if it was that one. */
+    private fun AiModelsState.launchDownloadEnded(key: PackageKey): AiModelsState =
+        if (key is PackageKey.Formula && key.engine == launchDownload) copy(launchDownload = null) else this
 
     /** Which model formula recognition runs. Only an installed model can be chosen. */
     override fun selectFormulaEngine(engine: FormulaEngine) {
@@ -477,8 +488,9 @@ class AiModelStore internal constructor(
     }
 
     /**
-     * Removes the WebGPU runtime. The state changes first, so nothing new loads it. Never fetched
-     * unasked, so there is no deletion to remember.
+     * Removes the WebGPU runtime. The state changes first, so nothing new loads it. Only the switch
+     * fetches it again: the first launch's choice, the one other fetch, is made once, so there is no
+     * deletion to remember.
      */
     override fun deleteGpuRuntime() {
         val gpuPackage = gpuPackage ?: return
@@ -496,11 +508,31 @@ class AiModelStore internal constructor(
      */
     override fun useGraphicsCard(enabled: Boolean) {
         if (gpuPackage == null) return
-        graphicsCardChoice = enabled
-        _state.update { it.copy(graphicsCardEnabled = enabled) }
-        log.event("ai") { "graphics card turned ${if (enabled) "on" else "off"}" }
-        choiceEdits.trySend { it.copy(useGraphicsCard = enabled) }
+        synchronized(graphicsCardSetting) {
+            graphicsCardChoice = enabled
+            _state.update { it.copy(graphicsCardEnabled = enabled, graphicsCardDecided = true) }
+            log.event("ai") { "graphics card turned ${if (enabled) "on" else "off"}" }
+            choiceEdits.trySend { it.copy(useGraphicsCard = enabled, graphicsCardDecided = true) }
+        }
         if (enabled) fetchGpuRuntimeIfMissing()
+    }
+
+    /**
+     * The first launch's choice for the graphics card switch ([FirstLaunchGraphicsCard]), set and
+     * remembered as if the user had pressed it, with [reason] in the log. It never overrides the
+     * user: once the switch has been decided, by a press or an earlier choice, it does nothing and
+     * answers false. Nothing is downloaded; the choice is made once the runtime is there, or
+     * without it when the answer is off.
+     */
+    internal fun chooseGraphicsCard(enabled: Boolean, reason: String): Boolean {
+        if (gpuPackage == null) return false
+        synchronized(graphicsCardSetting) {
+            if (graphicsCardChoice != null || _state.value.graphicsCardDecided) return false
+            _state.update { it.copy(graphicsCardEnabled = enabled, graphicsCardDecided = true) }
+            log.event("ai") { "graphics card turned ${if (enabled) "on" else "off"} at first launch: $reason" }
+            choiceEdits.trySend { it.copy(useGraphicsCard = enabled, graphicsCardDecided = true) }
+        }
+        return true
     }
 
     private fun fetchGpuRuntimeIfMissing() {

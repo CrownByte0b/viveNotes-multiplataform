@@ -240,6 +240,25 @@ class GpuAccelerator internal constructor(
     }
 
     /**
+     * The verdict for this computer as it is now, once there is one: the saved one if it still
+     * holds, else the self-test's, started here unless one is running already. Null when the card
+     * cannot be tested: the user turned it off, the runtime is not installed, the card is off for
+     * this run, or the accelerator is closed. For the first launch's choice ([FirstLaunchGraphicsCard]).
+     */
+    suspend fun awaitVerdict(): GpuVerdict? {
+        if (!enabled()) return null
+        val library = installedLibrary() ?: return null
+        val running = synchronized(lock) {
+            if (closed || off != null) return null
+            currentVerdict()?.let { return it }
+            startTest(library)
+            testing
+        } ?: return null
+        running.join()
+        return synchronized(lock) { verdict?.takeIf { it.key == key } }
+    }
+
+    /**
      * Turns the graphics card off for the rest of this run after [what] failed on it, so the caller
      * runs the same request on the processor. The saved verdict stays: the next run tries again.
      */
@@ -497,7 +516,7 @@ private fun GpuSelfTestReport.describe(): String = when {
     else -> "adapter $adapter is no card to test; cards at ${candidates.keys.joinToString()}"
 }
 
-private fun GpuVerdict.describe(): String = buildString {
+internal fun GpuVerdict.describe(): String = buildString {
     append(outcome.name)
     device?.let { append(" on ").append(it) }
     adapter?.let { append(" (adapter ").append(it).append(')') }

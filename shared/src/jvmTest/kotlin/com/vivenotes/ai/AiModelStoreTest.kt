@@ -1,6 +1,7 @@
 package com.vivenotes.ai
 
 import com.vivenotes.diagnostics.DebugLog
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -246,6 +247,40 @@ class AiModelStoreTest {
             assertEquals(AiModelInstallState.NotInstalled, settle(store).uniMerNetSmall)
         }
         assertTrue("fetched $attempted after deleting Small", attempted.isEmpty())
+    }
+
+    /**
+     * The launch's own fetch of the default model is marked until it ends, installed or failed, for
+     * the first-launch badge; a download the user asks for is not.
+     */
+    @Test
+    fun theLaunchsOwnDownloadIsMarkedUntilItEnds() = runBlocking<Unit> {
+        val gate = CompletableDeferred<Unit>()
+        val gated = ArtifactDownloader { artifact, destination, onBytes ->
+            gate.await()
+            writing.download(artifact, destination, onBytes)
+        }
+        store(downloader = gated, autoDownload = true).use { store ->
+            val fetching = withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.launchDownload != null } }
+            assertEquals(FormulaEngine.UniMerNetSmall, fetching.launchDownload)
+            gate.complete(Unit)
+            assertNull("ended with the install itself", installed(store, FormulaEngine.UniMerNetSmall).launchDownload)
+
+            store.download(FormulaEngine.UniMerNetTiny)
+            val asked = withTimeout(SETTLE_TIMEOUT_MS) {
+                store.state.first { it.uniMerNet !is AiModelInstallState.NotInstalled }
+            }
+            assertNull("the user's own download", asked.launchDownload)
+            assertNull(installed(store, FormulaEngine.UniMerNetTiny).launchDownload)
+        }
+
+        store(File(temporary.root, "failing"), downloader = refusing, autoDownload = true).use { store ->
+            val failed = withTimeout(SETTLE_TIMEOUT_MS) { store.state.first { it.uniMerNetSmall is AiModelInstallState.Failed } }
+            assertNull(failed.launchDownload)
+        }
+        store(File(temporary.root, "installed"), downloader = writing).use { store ->
+            assertNull("nothing fetched without autoDownload", settle(store).launchDownload)
+        }
     }
 
     @Test
@@ -1070,6 +1105,46 @@ class AiModelStoreTest {
             eventually { saved.load().useGraphicsCard }
         }
         assertEquals(listOf(AiModelCatalog.GPU_RUNTIME_LINUX.fileName), attempted.toList())
+    }
+
+    /**
+     * The first launch's setting of the graphics card switch is made once and never over the user's:
+     * it is remembered as decided, a second one does nothing, and neither does one after a press.
+     */
+    @Test
+    fun theFirstLaunchChoiceIsMadeOnceAndNeverOverTheUser() = runBlocking<Unit> {
+        val root = File(temporary.root, AiModelStore.DIRECTORY)
+        val preferences = InMemoryAiModelPreferences()
+        store(root, preferences = preferences).use { store ->
+            val launched = settle(store)
+            assertFalse(launched.graphicsCardDecided)
+            assertTrue(launched.graphicsCardEnabled)
+
+            assertTrue(store.chooseGraphicsCard(false, "no graphics card of its own"))
+            assertFalse(store.state.value.graphicsCardEnabled)
+            assertTrue(store.state.value.graphicsCardDecided)
+            eventually { preferences.load().graphicsCardDecided }
+            assertFalse(preferences.load().useGraphicsCard)
+
+            assertFalse(store.chooseGraphicsCard(true, "again"))
+            assertFalse(store.state.value.graphicsCardEnabled)
+        }
+        store(root, preferences = preferences).use { store ->
+            assertTrue("remembered", settle(store).graphicsCardDecided)
+            assertFalse(store.chooseGraphicsCard(true, "a later launch"))
+            assertFalse(store.state.value.graphicsCardEnabled)
+        }
+
+        val pressed = InMemoryAiModelPreferences()
+        store(File(temporary.root, "pressed"), preferences = pressed).use { store ->
+            settle(store)
+            store.useGraphicsCard(false)
+            assertTrue("a press decides it", store.state.value.graphicsCardDecided)
+            assertFalse(store.chooseGraphicsCard(true, "after the press"))
+            assertFalse(store.state.value.graphicsCardEnabled)
+            eventually { pressed.load().graphicsCardDecided && !pressed.load().useGraphicsCard }
+        }
+        assertTrue("setting the switch downloads nothing: $attempted", attempted.isEmpty())
     }
 
     /** Nothing reads the hardware at launch: only "Give me the best" does, each time it is pressed. */

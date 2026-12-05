@@ -2,6 +2,7 @@ package com.vivenotes.ai
 
 import com.vivenotes.diagnostics.DebugLog
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -613,6 +614,66 @@ class GpuAcceleratorTest {
         assertEquals("the RTX in three processes, the Radeon once under its own number", listOf(0, 0, 0, 2), harness.selfTest.adapters)
         assertEquals(faster(), harness.preferences.loadGpuVerdict())
         harness.accelerator.close()
+    }
+
+    /** The first launch's choice waits for a verdict: the saved one at once, else the self-test's, which it starts. */
+    @Test
+    fun awaitingAVerdictTestsOnlyWhenThereIsNone() = runTest {
+        val saved = Harness(this, preferences = Preferences(faster()))
+        assertEquals(faster(), saved.accelerator.awaitVerdict())
+        assertTrue("a verdict that holds is not tested again", saved.selfTest.adapters.isEmpty())
+        assertEquals(0, saved.registrations)
+        saved.accelerator.close()
+
+        val fresh = Harness(this)
+        val verdict = assertNotNull(fresh.accelerator.awaitVerdict())
+        assertEquals(GpuOutcome.Faster, verdict.outcome)
+        assertEquals(rtxThreeTimesRadeonOnce, fresh.selfTest.adapters)
+        assertEquals(verdict, fresh.preferences.loadGpuVerdict())
+        assertEquals("deciding registers nothing: sessions do that", 0, fresh.registrations)
+        assertEquals(GpuAcceleration.Tested(verdict), fresh.accelerator.state.value)
+        fresh.accelerator.close()
+    }
+
+    /** A self-test already running, say the one a finished download started, is waited for rather than run twice. */
+    @Test
+    fun awaitingAVerdictJoinsTheSelfTestUnderWay() = runTest {
+        val harness = Harness(this)
+        val gate = CompletableDeferred<Unit>().also { harness.selfTest.gate = it }
+        assertNull(harness.accelerator.device())
+        advanceUntilIdle()
+        assertEquals(GpuAcceleration.Testing, harness.accelerator.state.value)
+        val waiting = async { harness.accelerator.awaitVerdict() }
+        advanceUntilIdle()
+        assertFalse(waiting.isCompleted)
+        gate.complete(Unit)
+        assertEquals(GpuOutcome.Faster, waiting.await()?.outcome)
+        assertEquals("one self-test", rtxThreeTimesRadeonOnce, harness.selfTest.adapters)
+        harness.accelerator.close()
+    }
+
+    /** Nothing to wait for: no runtime, the switch off, the card off for the run, or closed. */
+    @Test
+    fun aCardThatCannotBeTestedHasNoVerdictToAwait() = runTest {
+        val missing = Harness(this, installs = MutableStateFlow(AiModelInstallState.NotInstalled), library = null)
+        assertNull(missing.accelerator.awaitVerdict())
+        missing.accelerator.close()
+
+        val switchedOff = Harness(this).apply { enabled = false }
+        assertNull(switchedOff.accelerator.awaitVerdict())
+        assertTrue(switchedOff.selfTest.adapters.isEmpty())
+        switchedOff.accelerator.close()
+
+        val failed = Harness(this)
+        failed.accelerator.fail("run", IllegalStateException("device lost"))
+        assertNull(failed.accelerator.awaitVerdict())
+        assertTrue(failed.selfTest.adapters.isEmpty())
+        failed.accelerator.close()
+
+        val closed = Harness(this)
+        closed.accelerator.close()
+        assertNull(closed.accelerator.awaitVerdict())
+        assertTrue(closed.selfTest.adapters.isEmpty())
     }
 
     @Test

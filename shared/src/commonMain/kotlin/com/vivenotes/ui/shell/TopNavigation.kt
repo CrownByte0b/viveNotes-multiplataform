@@ -38,7 +38,10 @@ import com.vivenotes.ui.icons.ShellSymbols
 import com.vivenotes.ui.theme.LocalDesktopColors
 import com.vivenotes.workspace.RibbonTab
 
-/** The window's top bar: navigation toggle, canvas undo/redo, and ribbon tabs. */
+/**
+ * The window's top bar: navigation toggle, canvas undo/redo, ribbon tabs, the first launch's badge
+ * while its setup runs, search and account.
+ */
 @Composable
 internal fun TopNavigation(
     activeTab: RibbonTab,
@@ -60,6 +63,8 @@ internal fun TopNavigation(
     onSearch: () -> Unit = {},
     searchAvailable: Boolean = false,
     onTabPress: () -> Unit = {},
+    /** Whether the first launch's setup is running in the background: shows [FirstLaunchBadge]. */
+    firstLaunchRunning: Boolean = false,
 ) {
     val currentTabPress by rememberUpdatedState(onTabPress)
     Surface(modifier = Modifier.testTag(WorkspaceTestTags.HeaderBar),
@@ -121,6 +126,8 @@ internal fun TopNavigation(
                     }
                 }
             }
+            // After the tabs, before Search: the tabs centre in what is left beside it.
+            if (firstLaunchRunning) FirstLaunchBadge()
             TooltipIconButton(Strings.search_notebook, onClick = onSearch, enabled = searchAvailable,
                 modifier = Modifier.testTag(com.vivenotes.ui.search.SearchTags.Open)) {
                 Icon(ShellSymbols.Search, contentDescription = null, modifier = Modifier.size(20.dp))

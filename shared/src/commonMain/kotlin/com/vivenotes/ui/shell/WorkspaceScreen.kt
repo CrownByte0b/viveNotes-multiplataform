@@ -27,6 +27,8 @@ import com.vivenotes.data.VideoThumbnailSource
 import com.vivenotes.diagnostics.DebugLog
 import com.vivenotes.localization.Strings
 import com.vivenotes.search.ContentSearchService
+import com.vivenotes.startup.FirstLaunchTask
+import kotlinx.coroutines.flow.Flow
 import com.vivenotes.ui.account.AccountHost
 import com.vivenotes.ui.canvas.primeResizeCursorProviders
 import com.vivenotes.ui.components.LocalPopupLayerDensity
@@ -65,6 +67,9 @@ object WorkspaceTestTags {
     const val AccountConnected = "account-open-connected"
     const val AccountOffline = "account-open-offline"
     const val RibbonBar = "workspace-ribbon-bar"
+    /** The top bar's "Running first launch tasks" label, and its loading indicator. */
+    const val FirstLaunchTasks = "workspace-first-launch-tasks"
+    const val FirstLaunchIndicator = "workspace-first-launch-indicator"
     const val NavigationToggle = "workspace-navigation-toggle"
     const val NavigationIcon = "workspace-navigation-icon"
     const val NotebookPane = "workspace-notebook-pane"
@@ -166,6 +171,8 @@ fun WorkspaceScreen(
     onDarkThemeChange: (Boolean) -> Unit = {},
     /** The platform's updater, for About's Updates section; without it About has none. */
     updates: AppUpdates? = null,
+    /** The setup the first launch is doing in the background, which the top bar shows; none without it. */
+    firstLaunchTasks: Flow<Set<FirstLaunchTask>>? = null,
 ) {
     var previewSettings by remember { mutableStateOf<InterfaceSettings?>(null) }
     // Held here as well, so a caller that does not keep the settings still sees its changes.
@@ -177,6 +184,7 @@ fun WorkspaceScreen(
     var pdfExportOpen by remember { mutableStateOf(false) }
     val accountConnected = accountHost?.connected?.collectAsState()?.value == true
     val accountUnreachable = accountHost?.serverUnreachable?.collectAsState()?.value == true
+    val firstLaunchRunning = firstLaunchTasks?.collectAsState(emptySet())?.value?.isNotEmpty() == true
     val baseDensity = LocalDensity.current
     val effectiveSettings = previewSettings ?: interfaceSettings
     val pageDensity = effectiveSettings.documentDensity(baseDensity)
@@ -241,7 +249,8 @@ fun WorkspaceScreen(
                         onAbout = { aboutOpen = true }, aiModels = aiModels, drawMath = drawMath, pictureReader = pictureReader,
                         onExportPdf = { pdfExportOpen = true },
                         search = search, onOpenSearchPage = onOpenSearchPage, shortcutKeys = shortcutKeys,
-                        textInput = textInput, developmentBuild = developmentBuild, debugLog = debugLog) }
+                        textInput = textInput, developmentBuild = developmentBuild, debugLog = debugLog,
+                        firstLaunchRunning = firstLaunchRunning) }
                     if (closedNotebooksOpen && fileActions != null) ClosedNotebooksDestination(state.filePane, fileActions)
                 }
                 // Composed while closed as well: it holds the state Android keeps above its Account

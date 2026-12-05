@@ -118,6 +118,8 @@ internal fun WorkspaceContent(
     shortcutKeys: ShortcutKeys,
     /** Whether a text field has the keyboard, which is when a letter is a letter and not a shortcut. */
     textInput: TextInputSessions,
+    /** Whether the first launch's setup is running in the background, which the top bar shows. */
+    firstLaunchRunning: Boolean = false,
 ) {
     val canvasOrigin = remember { CanvasOrigin() }
     val keyboardPaste = remember { CanvasKeyboardPaste() }
@@ -300,6 +302,7 @@ internal fun WorkspaceContent(
                 onOpenAccount = onOpenAccount,
                 searchAvailable = search != null,
                 onSearch = { fileActions?.closePane(); togglePane(DockedPane.Search) },
+                firstLaunchRunning = firstLaunchRunning,
             )
             // Each tab's buttons, and what they do, live in that tab's package under `ui/ribbon`.
             WorkspaceRibbon(

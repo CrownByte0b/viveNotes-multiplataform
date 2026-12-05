@@ -11,8 +11,10 @@ import java.util.Properties
 /**
  * Which formula model the user picked with Use, and which ones they deleted: Android's `ai`
  * DataStore, as a properties file beside the other device preferences. Also whether the models may
- * use the graphics card, which only an explicit "false" turns off. What is installed is never
- * stored here; the model store reads that from the model files themselves.
+ * use the graphics card, which only an explicit "false" turns off, and whether that switch has been
+ * decided yet, by the user or by the first launch's choice. In a file from before that key existed,
+ * an explicit "false" was the user's press, so it counts as decided. What is installed is never stored
+ * here; the model store reads that from the model files themselves.
  *
  * The graphics card self-test's verdict is kept here too. Each save rewrites only its own keys, so
  * the choices and the verdict never overwrite each other.
@@ -20,11 +22,14 @@ import java.util.Properties
 internal class AiSettingsFile(private val file: File) : AiModelPreferences {
     override fun load(): AiModelChoices {
         val values = file.readProperties() ?: return AiModelChoices()
+        val useGraphicsCard = values.getProperty(USE_GRAPHICS_CARD)?.trim() != "false"
         return AiModelChoices(
             formulaEngine = values.getProperty(FORMULA_ENGINE)?.let(::engineNamed),
             deletedFormulaEngines = values.getProperty(DELETED_FORMULA_MODELS).orEmpty()
                 .split(',').mapNotNullTo(mutableSetOf(), ::engineNamed),
-            useGraphicsCard = values.getProperty(USE_GRAPHICS_CARD)?.trim() != "false",
+            useGraphicsCard = useGraphicsCard,
+            // A file from before the key existed: only the user's press ever saved "false".
+            graphicsCardDecided = values.getProperty(GRAPHICS_CARD_DECIDED)?.trim()?.let { it == "true" } ?: !useGraphicsCard,
         )
     }
 
@@ -34,6 +39,7 @@ internal class AiSettingsFile(private val file: File) : AiModelPreferences {
         values.setProperty(DELETED_FORMULA_MODELS,
             choices.deletedFormulaEngines.sortedBy(FormulaEngine::ordinal).joinToString(",") { it.name })
         values.setProperty(USE_GRAPHICS_CARD, choices.useGraphicsCard.toString())
+        values.setProperty(GRAPHICS_CARD_DECIDED, choices.graphicsCardDecided.toString())
     }
 
     /** Null without a verdict, or with one this build cannot read: the card is then tested again. */
@@ -79,6 +85,7 @@ internal class AiSettingsFile(private val file: File) : AiModelPreferences {
         const val FORMULA_ENGINE = "formulaEngine"
         const val DELETED_FORMULA_MODELS = "deletedFormulaModels"
         const val USE_GRAPHICS_CARD = "useGraphicsCard"
+        const val GRAPHICS_CARD_DECIDED = "graphicsCardDecided"
 
         const val GPU_KEY = "gpuTestKey"
         const val GPU_OUTCOME = "gpuTestOutcome"

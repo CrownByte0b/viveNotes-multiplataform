@@ -162,6 +162,37 @@ class AiSettingsFileTest {
         }
     }
 
+    /**
+     * Whether the switch has been decided, by the user or the first launch, is kept beside it. A
+     * file from before that was kept counts an explicit off, which only a press saved, as decided,
+     * and anything else as still to decide.
+     */
+    @Test
+    fun whetherTheSwitchWasDecidedIsKeptAndOlderFilesCountAnOffAsDecided() {
+        val directory = Files.createTempDirectory("ai-settings-decided").toFile()
+        try {
+            val file = File(directory, "ai.properties")
+            val store = AiSettingsFile(file)
+            assertFalse(store.load().graphicsCardDecided, "nothing decided before any choice")
+
+            val chosen = AiModelChoices(useGraphicsCard = true, graphicsCardDecided = true)
+            store.save(chosen)
+            assertTrue("graphicsCardDecided=true" in file.readText(), file.readText())
+            assertEquals(chosen, AiSettingsFile(file).load())
+            store.saveGpuVerdict(GpuVerdict("5d41402abc4b2a76b9719d911017c592", GpuOutcome.Slower))
+            assertEquals(chosen, store.load(), "saving the verdict keeps it")
+
+            file.writeText("formulaEngine=UniMerNetSmall\nuseGraphicsCard=false\n")
+            assertTrue(store.load().graphicsCardDecided, "an older file's off was the user's")
+            file.writeText("formulaEngine=UniMerNetSmall\nuseGraphicsCard=true\n")
+            assertFalse(store.load().graphicsCardDecided, "an older file's on was only the default, saved with another choice")
+            file.writeText("useGraphicsCard=true\ngraphicsCardDecided=maybe\n")
+            assertFalse(store.load().graphicsCardDecided, "only true counts")
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     /** A verdict this build cannot read is no verdict: the card is tested again rather than guessed at. */
     @Test
     fun anUnreadableVerdictIsNone() {

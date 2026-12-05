@@ -94,6 +94,8 @@ fun App(
     onDarkThemeChange: (Boolean) -> Unit = {},
     /** The platform's updater: its dialog opens over the workspace once the notebooks are open, and About checks with it. */
     updates: AppUpdates? = null,
+    /** The setup the first launch is doing in the background, for the top bar's badge. */
+    firstLaunchTasks: kotlinx.coroutines.flow.Flow<Set<com.vivenotes.startup.FirstLaunchTask>>? = null,
 ) {
     val state by session.state.collectAsState()
     val fileActions = remember(session, notebookFiles, pdfExporter, fileImporter) {
@@ -129,7 +131,7 @@ fun App(
                     accountHost = accountHost, aiModels = aiModels, drawMath = drawMath, pictureReader = pictureReader,
                     appVersion = appVersion, search = search, onOpenSearchPage = session::openSearchPage,
                     debugLog = debugLog, developmentBuild = developmentBuild, onDarkThemeChange = onDarkThemeChange,
-                    updates = updates)
+                    updates = updates, firstLaunchTasks = firstLaunchTasks)
                 updates?.let { UpdateDialog(it) }
             }
         }
