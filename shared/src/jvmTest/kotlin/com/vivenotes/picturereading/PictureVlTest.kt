@@ -132,6 +132,8 @@ class PictureVlTest {
         assertEquals(listOf(Call("Spotting:", 1000, 800)), model.calls)
         assertEquals(listOf(100f to 80f, 500f to 80f, 500f to 120f, 100f to 120f), quads[0].corners.map { it.x to it.y })
         assertEquals(listOf("Week nine", "x \\(y\\) z"), texts.map { it?.text })
+        // Spotting gives no character edges: the marks on the page are laid over these lines' ink (EM9).
+        assertTrue(texts.all { it?.edgesMeasured == false })
         assertTrue(reader.inlineMathInText && reader.formulasAvailable)
     }
 

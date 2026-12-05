@@ -193,7 +193,8 @@ internal class VlPictureRecognizer(
         lines.map { line ->
             onRead()
             spotted.getOrNull(line.index)?.let { found ->
-                LineText(found.text, 1f, FloatArray(found.text.length + 1) { it.toFloat() / found.text.length.coerceAtLeast(1) })
+                LineText(found.text, 1f, FloatArray(found.text.length + 1) { it.toFloat() / found.text.length.coerceAtLeast(1) },
+                    edgesMeasured = false)
             }
         }
 
@@ -212,6 +213,13 @@ internal class VlPictureRecognizer(
     }
 
     override suspend fun crop(box: PixelBox): ByteArray? = base.crop(box)
+
+    /**
+     * Measured on the picture's pixels around the spotted lines, as the local reading measures its own;
+     * their boxes are PaddleOCR-VL's, which do not always sit on the letters.
+     */
+    override suspend fun emphasis(lines: List<PictureLine>, readings: List<LineText?>): List<List<TextEmphasis>?> =
+        (base as? DesktopPictureRecognizer)?.emphasis(lines, readings, boxesFitLetters = false) ?: base.emphasis(lines, readings)
 
     private class Spotted(val lines: List<SpottedLine>, val capped: Boolean)
 

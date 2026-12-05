@@ -26,8 +26,9 @@ import kotlin.time.TimeSource
  * publish. `VIVE_PICTURE_SAMPLES=<dir>` names a folder holding `whiteboards/` (photos and the
  * corpus's `metadata.jsonl` transcriptions), `lecture-notes/` and `tables/`; the development profile
  * must hold the layout model and UniMERNet Small. Every picture is read and written to
- * `VIVE_PICTURE_OUTPUT` (default `build/picture-samples`) as Markdown, with the whiteboards'
- * character error rate against their transcriptions in `report.txt`. With `VIVE_PICTURE_VL_URL` naming a
+ * `VIVE_PICTURE_OUTPUT` (default `build/picture-samples`) as Markdown — words underlined on the page
+ * in `<u>…</u>`, highlighted ones in `==…==` — with the whiteboards' character error rate against
+ * their transcriptions, on the words alone, in `report.txt`. With `VIVE_PICTURE_VL_URL` naming a
  * PaddleOCR-VL server (llama-server), the pictures are read through it.
  *
  * The bounds are loose on purpose: this is where a regression in reading order or assembly shows up
@@ -66,8 +67,8 @@ class PictureSamplesTest {
                 val started = TimeSource.Monotonic.markNow()
                 val document = withTimeout(10 * 60_000) { reader.read(picture.readBytes()) }
                 val elapsed = started.elapsedNow().inWholeMilliseconds
-                val markdown = document.markdown()
-                File(output, "$folder-${picture.nameWithoutExtension}.md").writeText(markdown)
+                val markdown = document.markdown(marked = false)
+                File(output, "$folder-${picture.nameWithoutExtension}.md").writeText(document.markdown(marked = true))
                 val counts = document.elements.groupingBy { it::class.simpleName }.eachCount()
                 val line = StringBuilder("$folder/${picture.name}: ${elapsed} ms, $counts")
                 transcriptions[picture.name]?.let { truth ->
@@ -110,14 +111,14 @@ class PictureSamplesTest {
         return store
     }
 
-    private fun PictureDocument.markdown(): String = elements.joinToString("\n\n") { element ->
+    private fun PictureDocument.markdown(marked: Boolean): String = elements.joinToString("\n\n") { element ->
         when (element) {
             is PictureElement.Paragraph -> when (element.style) {
                 ParagraphStyle.Title -> "# "
                 ParagraphStyle.Heading -> "## "
                 ParagraphStyle.Bullet -> "- "
                 ParagraphStyle.Body -> ""
-            } + element.pieces.written()
+            } + if (marked) element.pieces.marked() else element.pieces.written()
             is PictureElement.Formula -> "$$ ${element.latex} $$"
             is PictureElement.Figure -> "[figure ${element.box.width.toInt()}x${element.box.height.toInt()}]"
             is PictureElement.Table -> element.cells.mapIndexed { index, row ->
@@ -126,6 +127,15 @@ class PictureSamplesTest {
             }.joinToString("\n")
         }
     } + "\n"
+
+    /** [written] with the words' marks: `<u>…</u>` underlined, `==…==` highlighted. */
+    private fun List<TextPiece>.marked(): String = map { piece ->
+        if (piece !is TextPiece.Words) return@map listOf(piece).written()
+        var text = listOf(piece).written()
+        if (piece.emphasis.underline) text = "<u>$text</u>"
+        if (piece.emphasis.highlight != null) text = "==$text=="
+        text
+    }.filter { it.isNotEmpty() }.joinToString(" ")
 
     /** Letters and digits only, lower case, single spaces: what the corpus's transcriptions can be held to. */
     private fun normalized(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC)

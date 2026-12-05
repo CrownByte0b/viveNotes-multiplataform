@@ -10,6 +10,7 @@ import com.vivenotes.data.decodePictureImage
 import com.vivenotes.diagnostics.DebugLog
 import com.vivenotes.model.ocr.TextDetection
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -63,7 +64,10 @@ class DesktopPictureReader(
             val document = readPicture(recognizer, onProgress)
             log.event("picture") {
                 val counts = document.elements.groupingBy { it::class.simpleName }.eachCount()
-                "read in ${started.elapsedNow().inWholeMilliseconds} ms: $counts"
+                val words = document.elements.filterIsInstance<PictureElement.Paragraph>()
+                    .flatMap { it.pieces }.filterIsInstance<TextPiece.Words>()
+                "read in ${started.elapsedNow().inWholeMilliseconds} ms: $counts, " +
+                    "${words.count { it.emphasis.underline }} underlined and ${words.count { it.emphasis.highlight != null }} highlighted stretches"
             }
             document
         }
@@ -167,6 +171,16 @@ internal class DesktopPictureRecognizer(
         return crop.use { engine.recognizeFormula(it).latex }
     }
 
+    /** Measured on the full pixels, around each line in turn: a full-size photo is never read whole. */
+    override suspend fun emphasis(lines: List<PictureLine>, readings: List<LineText?>): List<List<TextEmphasis>?> =
+        emphasis(lines, readings, boxesFitLetters = true)
+
+    /** As [emphasis], for lines whose boxes another reader drew ([boxesFitLetters] false for PaddleOCR-VL's). */
+    suspend fun emphasis(lines: List<PictureLine>, readings: List<LineText?>, boxesFitLetters: Boolean): List<List<TextEmphasis>?> =
+        withContext(Dispatchers.Default) {
+            pictureEmphasis(lines, readings, pixels = image::patch, boxesFitLetters = boxesFitLetters, checkCancelled = { ensureActive() })
+        }
+
     override suspend fun crop(box: PixelBox): ByteArray? = withContext(Dispatchers.Default) {
         cut(box)?.use { picture -> picture.encodeToData(EncodedImageFormat.PNG)?.use { it.bytes } }
     }
@@ -225,3 +239,13 @@ private fun paperAround(image: Image, box: PixelBox): Int {
 
 private const val MASK_RING = 3f
 private const val WHITE = 0xFFFFFFFF.toInt()
+
+/** The pixels of [box], cut to the picture; null when none of it is on the picture. */
+internal fun Image.patch(box: PixelBox): PixelPatch? {
+    val left = floor(box.left).toInt().coerceIn(0, width)
+    val top = floor(box.top).toInt().coerceIn(0, height)
+    val right = ceil(box.right).toInt().coerceIn(0, width)
+    val bottom = ceil(box.bottom).toInt().coerceIn(0, height)
+    if (right - left < 1 || bottom - top < 1) return null
+    return PixelPatch(left, top, right - left, bottom - top, argbPixels(left, top, right - left, bottom - top))
+}

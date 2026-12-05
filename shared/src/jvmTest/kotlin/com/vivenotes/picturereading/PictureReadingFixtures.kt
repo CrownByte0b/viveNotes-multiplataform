@@ -28,8 +28,9 @@ internal fun evenEdges(text: String): FloatArray = FloatArray(text.length + 1) {
 
 /**
  * A recognizer answered from tables: the detector's lines and what each reads as, the layout rows,
- * what a formula crop reads as, and the cells a table region reads as (none by default: a reader
- * that does not read tables whole). It records what it was asked for.
+ * what a formula crop reads as, the cells a table region reads as (none by default: a reader
+ * that does not read tables whole), and how a line's characters were marked (none by default).
+ * It records what it was asked for.
  */
 internal class TableRecognizer(
     private val lineTexts: List<Pair<PixelBox, String>>,
@@ -41,6 +42,7 @@ internal class TableRecognizer(
     private val formula: (PixelBox) -> String = { "x^{2}" },
     private val cells: (PixelBox) -> List<List<String>>? = { null },
     override val inlineMathInText: Boolean = false,
+    private val emphasis: (String) -> List<TextEmphasis>? = { null },
 ) : PictureRecognizer {
     val read = mutableListOf<String>()
     val tables = mutableListOf<PixelBox>()
@@ -62,6 +64,9 @@ internal class TableRecognizer(
         }
     }
 
+    override suspend fun emphasis(lines: List<PictureLine>, readings: List<LineText?>): List<List<TextEmphasis>?> =
+        readings.map { reading -> reading?.let { emphasis(it.text) } }
+
     override suspend fun readFormula(box: PixelBox): String {
         formulas += box
         return formula(box)
@@ -76,4 +81,18 @@ internal class TableRecognizer(
         crops += box
         return byteArrayOf(1, 2, 3)
     }
+}
+
+/**
+ * [text]'s characters marked as [marked] says: each stretch, where it first appears in the text,
+ * with its emphasis; the rest plain.
+ */
+internal fun marked(text: String, vararg marked: Pair<String, TextEmphasis>): List<TextEmphasis> {
+    val emphasis = MutableList(text.length) { TextEmphasis.None }
+    marked.forEach { (stretch, marks) ->
+        val at = text.indexOf(stretch)
+        require(at >= 0) { "no \"$stretch\" in \"$text\"" }
+        for (index in at until at + stretch.length) emphasis[index] = marks
+    }
+    return emphasis
 }

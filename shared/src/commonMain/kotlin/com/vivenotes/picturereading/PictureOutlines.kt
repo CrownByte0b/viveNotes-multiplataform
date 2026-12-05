@@ -18,8 +18,10 @@ data class EquationSize(val width: Float, val height: Float)
  * y zero: the canvas measures them and they are stacked in this order.
  *
  * Paragraphs that follow one another share a text box, written in [marks] (the editor's default font
- * and size). Inline math is written `\(…\)`, as typed LaTeX is, so a wrong reading is fixed by
- * editing it and it renders when the box is not being edited. A formula on its own line is an
+ * and size); words underlined on the page are underlined, and words highlighted there are
+ * highlighted in the editor's highlighter ink nearest the marker's (EM7). Inline math is written
+ * `\(…\)`, as typed LaTeX is, so a wrong reading is fixed by editing it and it renders when the box
+ * is not being edited. A formula on its own line is an
  * equation object, centred on the text's width and never wider than it, where the equation toolkit
  * can edit, solve and graph it; one [equationSize] cannot lay out (null) stays in the text as `\[…\]`
  * for the same reason. A figure is the stored crop from [figures], as wide on the page as it was
@@ -48,7 +50,7 @@ fun PictureDocument.toOutlines(
                     ParagraphStyle.Body -> BlockType.Paragraph
                     ParagraphStyle.Bullet -> BlockType.Bullet
                 },
-                runs = listOf(Run(element.pieces.written(), marks)),
+                runs = element.pieces.runs(marks),
             )
             is PictureElement.Formula -> {
                 val size = equationSize(element.latex)
@@ -109,6 +111,33 @@ private fun PictureElement.Table.toTable(marks: Set<Mark>, textWidth: Float, pic
             })
         },
     ).withRecomputedWidth()
+}
+
+/**
+ * A paragraph's pieces as runs of [marks] (EM7): [written]'s text, with each stretch of words marked
+ * as it was on the page — underlined, highlighted — and the spaces between differently marked pieces
+ * plain. A space between two marked alike is theirs: [joinRows] and [emphasisedWords] have already
+ * made such words one piece.
+ */
+internal fun List<TextPiece>.runs(marks: Set<Mark>): List<Run> {
+    val runs = ArrayList<Run>()
+    fun add(text: String, own: Set<Mark>) {
+        if (text.isEmpty()) return
+        val last = runs.lastOrNull()
+        if (last != null && last.marks == own) runs[runs.lastIndex] = last.copy(text = last.text + text)
+        else runs += Run(text, own)
+    }
+    forEach { piece ->
+        val text = when (piece) {
+            is TextPiece.Words -> piece.text.replace(SPACES, " ").trim()
+            is TextPiece.Math -> "\\(${piece.latex}\\)"
+        }
+        if (text.isEmpty()) return@forEach
+        if (runs.isNotEmpty()) add(" ", marks)
+        val emphasis = (piece as? TextPiece.Words)?.emphasis ?: TextEmphasis.None
+        add(text, marks + listOfNotNull(Mark.Underline.takeIf { emphasis.underline }, emphasis.highlight?.let(Mark::Highlight)))
+    }
+    return runs.ifEmpty { listOf(Run("", marks)) }
 }
 
 /** A paragraph's pieces as typed text: words as read, inline formulas in `\(…\)`, single-spaced. */

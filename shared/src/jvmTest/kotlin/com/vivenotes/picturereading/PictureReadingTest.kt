@@ -227,6 +227,74 @@ class PictureReadingTest {
         assertEquals(listOf("Body: Let f be a function on"), document.summary())
     }
 
+    /**
+     * EM6: marks the recognizer told on the page stay with their words — through a heading, a bullet
+     * whose mark covers its bullet, and a highlight that runs on to the paragraph's next row.
+     */
+    @Test
+    fun `words keep the marks they had on the page, across bullets and rows`() = runBlocking {
+        val underlined = TextEmphasis(underline = true)
+        val yellow = TextEmphasis(highlight = PictureHighlights.YELLOW)
+        val pink = TextEmphasis(highlight = PictureHighlights.PINK)
+        val marks = mapOf(
+            "Human Brain" to marked("Human Brain", "Human Brain" to underlined),
+            "• Cerebellum: Coordination and balance" to
+                marked("• Cerebellum: Coordination and balance", "• Cerebellum:" to yellow),
+            "The brainstem connects" to marked("The brainstem connects", "connects" to pink),
+            "the brain to the spinal cord" to marked("the brain to the spinal cord", "the brain" to pink, "cord" to underlined),
+        )
+        val recognizer = TableRecognizer(lineTexts = listOf(
+            box(40, 20, 600, 90) to "Human Brain",
+            box(40, 120, 900, 160) to "• Cerebellum: Coordination and balance",
+            box(40, 220, 900, 260) to "The brainstem connects",
+            box(40, 270, 900, 310) to "the brain to the spinal cord",
+        ), emphasis = { marks[it] })
+
+        val document = readPicture(recognizer)
+
+        assertEquals(listOf(
+            listOf(TextPiece.Words("Human Brain", underlined)),
+            listOf(TextPiece.Words("Cerebellum:", yellow), words("Coordination and balance")),
+            listOf(words("The brainstem"), TextPiece.Words("connects the brain", pink), words("to the spinal"),
+                TextPiece.Words("cord", underlined)),
+        ), document.elements.map { (it as PictureElement.Paragraph).pieces })
+        assertEquals(listOf(ParagraphStyle.Heading, ParagraphStyle.Bullet, ParagraphStyle.Body),
+            document.elements.map { (it as PictureElement.Paragraph).style })
+    }
+
+    /** An inline formula cuts its line's words where it sits; their marks stay with them. */
+    @Test
+    fun `the words around an inline formula keep their marks`() = runBlocking {
+        val text = "Let  be a function on"
+        val recognizer = TableRecognizer(
+            lineTexts = listOf(box(10, 10, 990, 60) to text),
+            regions = listOf(
+                detection("text", 0.9f, box(0, 0, 1000, 100), rank = 1),
+                detection("inline_formula", 0.8f, box(150, 15, 260, 55), rank = 2),
+            ),
+            formula = { "f" },
+            emphasis = { marked(it, "function" to TextEmphasis(underline = true)) },
+        )
+
+        val paragraph = readPicture(recognizer).elements.single() as PictureElement.Paragraph
+
+        assertEquals(listOf(words("Let"), TextPiece.Math("f"), words("be a"), TextPiece.Words("function", TextEmphasis(underline = true)),
+            words("on")), paragraph.pieces)
+    }
+
+    /** Marks that are not one per character of the reading are no reading's: the line reads plain. */
+    @Test
+    fun `marks that do not fit their line are left out`() = runBlocking {
+        val recognizer = TableRecognizer(
+            lineTexts = listOf(box(10, 10, 990, 60) to "plain words"),
+            emphasis = { List(it.length - 1) { TextEmphasis(underline = true) } },
+        )
+
+        val paragraph = readPicture(recognizer).elements.single() as PictureElement.Paragraph
+
+        assertEquals(listOf(words("plain words")), paragraph.pieces)
+    }
+
     /** A denominator the layout box cut off, read on its own as a formula row, is part of the equation. */
     @Test
     fun `a formula row a taller formula took is not a second formula`() = runBlocking {

@@ -19,6 +19,8 @@ import org.jetbrains.skia.Color
 import org.jetbrains.skia.Font
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
+import org.jetbrains.skia.PaintMode
+import org.jetbrains.skia.Rect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -121,6 +123,74 @@ class DesktopPictureReaderTest {
             assertTrue(body, body.contains("classical problem", ignoreCase = true))
             assertTrue(body, body.contains("variations", ignoreCase = true))
             assertTrue(body, body.contains("minimizing", ignoreCase = true))
+        } finally {
+            image.close()
+            engine.close()
+            models.close()
+        }
+    }
+
+    /**
+     * EM1–EM8 end to end: the bundled recognizer reads a page whose title is underlined and whose
+     * paragraph has words highlighted, and the marks come back on those words.
+     */
+    @Test
+    fun `an underlined title and highlighted words keep their marks through the bundled recognizer`() = runBlocking {
+        val models = settledStore()
+        val engine = OnnxInkRecognitionEngine(models)
+        val image = markedPage()
+        try {
+            val document = withTimeout(60_000) { readPicture(DesktopPictureRecognizer(image, engine, formulasAvailable = false)) }
+
+            val paragraphs = document.elements.filterIsInstance<PictureElement.Paragraph>()
+            assertEquals(document.elements.toString(), 2, paragraphs.size)
+            val title = paragraphs[0].pieces.filterIsInstance<TextPiece.Words>()
+            assertTrue(title.toString(), title.isNotEmpty() && title.all { it.emphasis == TextEmphasis(underline = true) })
+            val body = paragraphs[1].pieces.filterIsInstance<TextPiece.Words>()
+            val highlighted = body.filter { it.emphasis.highlight == PictureHighlights.YELLOW }
+            assertEquals(body.toString(), 1, highlighted.size)
+            assertTrue(body.toString(), highlighted.single().text.contains("variations", ignoreCase = true))
+            assertTrue(body.toString(), body.first().text.startsWith("The classical", ignoreCase = true) && body.first().emphasis == TextEmphasis.None)
+            assertTrue(body.toString(), body.none { it.emphasis.underline })
+        } finally {
+            image.close()
+            engine.close()
+            models.close()
+        }
+    }
+
+    /**
+     * EM9: PaddleOCR-VL's lines — boxes off their letters, text without character edges — are measured
+     * on the picture's own pixels, and the marks land on the words that carry them.
+     */
+    @Test
+    fun `PaddleOCR-VL's lines are measured for marks on the picture's pixels`() = runBlocking {
+        val models = settledStore()
+        val engine = OnnxInkRecognitionEngine(models)
+        val image = markedPage()
+        // Each line's box, the letters' own pushed up by a fifth of its height, on the 0–1000 grid.
+        fun spotted(text: String, box: PixelBox): String {
+            val shift = box.height * 0.2f
+            val x0 = (box.left * 1000 / image.width).toInt()
+            val x1 = (box.right * 1000 / image.width).toInt()
+            val y0 = ((box.top - shift) * 1000 / image.height).toInt()
+            val y1 = ((box.bottom - shift) * 1000 / image.height).toInt()
+            return text + listOf(x0, y0, x1, y0, x1, y1, x0, y1).joinToString("") { "<|LOC_$it|>" }
+        }
+        val model = PictureVlModel { _, prompt, _ ->
+            VlAnswer(if (prompt == "Spotting:") markedLines().joinToString("\n") { (text, box) -> spotted(text, box) } else "", false)
+        }
+        try {
+            val local = DesktopPictureRecognizer(image, engine, formulasAvailable = false)
+            val document = withTimeout(60_000) { readPicture(VlPictureRecognizer(local, image, model)) }
+
+            val pieces = document.elements.filterIsInstance<PictureElement.Paragraph>().flatMap { it.pieces }.filterIsInstance<TextPiece.Words>()
+            assertEquals(pieces.toString(), listOf(
+                TextPiece.Words("Reading Pictures", TextEmphasis(underline = true)),
+                TextPiece.Words("The classical problem of the"),
+                TextPiece.Words("calculus of variations", TextEmphasis(highlight = PictureHighlights.YELLOW)),
+                TextPiece.Words("is that of finding a function on an interval minimizing"),
+            ), pieces)
         } finally {
             image.close()
             engine.close()
@@ -311,6 +381,43 @@ class DesktopPictureReaderTest {
                 "that of finding a function on an interval minimizing",
                 "a functional of the form shown below.",
             ).forEachIndexed { index, text -> canvas.drawString(text, 60f, 230f + index * 56f, body, paint) }
+        }
+    }
+
+    /** The marked page's lines: each text, its font, and its baseline, from x = 60. */
+    private fun markedText(): List<Triple<String, Font, Float>> {
+        val typeface = textTypeface()
+        return listOf(
+            Triple("Reading Pictures", Font(typeface, 60f), 110f),
+            Triple("The classical problem of the calculus of variations is", Font(typeface, 34f), 230f),
+            Triple("that of finding a function on an interval minimizing", Font(typeface, 34f), 286f),
+        )
+    }
+
+    /** The marked page's lines and the boxes round their letters, from the capitals' tops to the descenders'. */
+    private fun markedLines(): List<Pair<String, PixelBox>> = markedText().map { (text, font, baseline) ->
+        text to PixelBox(58f, baseline - font.metrics.capHeight - 4f, 62f + font.measureTextWidth(text), baseline + font.metrics.descent + 2f)
+    }
+
+    /** [markedText] printed: the title underlined in pen, "calculus of variations" gone over with a yellow highlighter. */
+    private fun markedPage(): Image {
+        val paint = Paint().apply {
+            color = Color.BLACK
+            isAntiAlias = true
+        }
+        val (heading, first, second) = markedText()
+        val highlightFrom = 60f + first.second.measureTextWidth(first.first.substringBefore("calculus"))
+        val highlightTo = highlightFrom + first.second.measureTextWidth("calculus of variations")
+        return raster(1200, 420) { canvas ->
+            canvas.clear(Color.WHITE)
+            canvas.drawRect(Rect(highlightFrom - 6f, first.third - 27f, highlightTo + 6f, first.third + 6f), Paint().apply { color = 0xFFFFF176.toInt() })
+            canvas.drawLine(56f, heading.third + 18f, 64f + heading.second.measureTextWidth(heading.first), heading.third + 18f, Paint().apply {
+                color = 0xFF202040.toInt()
+                mode = PaintMode.STROKE
+                strokeWidth = 3.5f
+                isAntiAlias = true
+            })
+            listOf(heading, first, second).forEach { (text, font, baseline) -> canvas.drawString(text, 60f, baseline, font, paint) }
         }
     }
 

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
@@ -25,13 +26,16 @@ import com.vivenotes.ai.FormulaEngine
 import com.vivenotes.data.ImportedPicture
 import com.vivenotes.data.PictureLibrary
 import com.vivenotes.model.BlockType
+import com.vivenotes.model.Mark
 import com.vivenotes.model.Outline
 import com.vivenotes.picturereading.ParagraphStyle
 import com.vivenotes.picturereading.PictureDocument
 import com.vivenotes.picturereading.PictureElement
+import com.vivenotes.picturereading.PictureHighlights
 import com.vivenotes.picturereading.PictureReader
 import com.vivenotes.picturereading.PictureReadingProgress
 import com.vivenotes.picturereading.PixelBox
+import com.vivenotes.picturereading.TextEmphasis
 import com.vivenotes.picturereading.TextPiece
 import com.vivenotes.ui.ribbon.document.PictureObjectTags
 import com.vivenotes.ui.shell.WorkspaceScreen
@@ -69,17 +73,22 @@ class PictureConversionUiTest {
 
     private val reading = CompletableDeferred<Unit>()
     private var reads = 0
+
+    /** What the picture reads as: a heading, a paragraph with a formula in it, and an equation. */
+    private var read = { box: PixelBox ->
+        PictureDocument(400, 300, listOf(
+            PictureElement.Paragraph(ParagraphStyle.Heading, listOf(TextPiece.Words("Lecture six")), box),
+            PictureElement.Paragraph(ParagraphStyle.Body,
+                listOf(TextPiece.Words("Let"), TextPiece.Math("f"), TextPiece.Words("be smooth")), box),
+            PictureElement.Formula("x^{2}+1", box),
+        ))
+    }
     private val reader = object : PictureReader {
         override suspend fun read(bytes: ByteArray, onProgress: (PictureReadingProgress) -> Unit): PictureDocument {
             reads++
             onProgress(PictureReadingProgress.Text(2, 5))
             reading.await()
-            return PictureDocument(400, 300, listOf(
-                PictureElement.Paragraph(ParagraphStyle.Heading, listOf(TextPiece.Words("Lecture six")), box),
-                PictureElement.Paragraph(ParagraphStyle.Body,
-                    listOf(TextPiece.Words("Let"), TextPiece.Math("f"), TextPiece.Words("be smooth")), box),
-                PictureElement.Formula("x^{2}+1", box),
-            ))
+            return read(box)
         }
     }
     private val box = PixelBox(0f, 0f, 10f, 10f)
@@ -122,6 +131,35 @@ class PictureConversionUiTest {
         assertTrue(text.y >= picture.y + picture.height, "the text lands under the picture")
         assertTrue(equation.y > text.y, "the formula follows the text")
         assertEquals(1, reads)
+    }
+
+    /** EM7: words underlined and highlighted on the picture come out underlined and highlighted in the text box. */
+    @Test
+    fun aConvertedPictureKeepsItsUnderlinesAndHighlights() = runDesktopComposeUiTest(width = 1400, height = 1000) {
+        read = { box ->
+            PictureDocument(400, 300, listOf(
+                PictureElement.Paragraph(ParagraphStyle.Heading, listOf(TextPiece.Words("Human Brain", TextEmphasis(underline = true))), box),
+                PictureElement.Paragraph(ParagraphStyle.Bullet, listOf(
+                    TextPiece.Words("Cerebellum:", TextEmphasis(highlight = PictureHighlights.YELLOW)),
+                    TextPiece.Words("Coordination and balance"),
+                ), box),
+            ))
+        }
+        var observed = start
+        setWorkspace(Models(AiModelInstallState.Installed)) { observed = it }
+
+        onNodeWithTag(WorkspaceTestTags.primeObject(picture.id)).performClick()
+        onNodeWithTag(PictureConversionTags.Convert).assertIsDisplayed().performClick()
+        reading.complete(Unit)
+        waitUntil(timeoutMillis = 10_000) { added(observed).size == 1 }
+
+        val text = added(observed).filterIsInstance<Outline.Text>().single()
+        assertEquals(listOf(BlockType.Heading2, BlockType.Bullet), text.blocks.map { it.type })
+        assertEquals(listOf("Human Brain"), text.blocks[0].runs.filter { Mark.Underline in it.marks }.map { it.text })
+        assertEquals(listOf("Cerebellum:"), text.blocks[1].runs.filter { Mark.Highlight(PictureHighlights.YELLOW) in it.marks }.map { it.text })
+        assertTrue(text.blocks[1].runs.none { Mark.Underline in it.marks }, "the bullet's words are not underlined")
+        // The text box shows them: the words are on the page under the picture.
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Human Brain", substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test

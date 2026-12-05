@@ -5,6 +5,8 @@ import com.vivenotes.model.Align
 import com.vivenotes.model.BlockType
 import com.vivenotes.model.Mark
 import com.vivenotes.model.Outline
+import com.vivenotes.model.Run
+import com.vivenotes.workspace.EditorDefaults
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -105,6 +107,43 @@ class PictureOutlinesTest {
         assertEquals("a \\(x_{1}\\) b \\(y\\)",
             listOf(TextPiece.Words("a"), TextPiece.Math("x_{1}"), TextPiece.Words("b"), TextPiece.Math("y")).written())
         assertEquals("cells\tapart", listOf(TextPiece.Words("cells\tapart")).written())
+    }
+
+    /** EM7: underlined and highlighted words keep their marks; the spaces between unlike pieces are plain. */
+    @Test
+    fun `words marked on the page are underlined and highlighted in the text box`() {
+        val underlined = TextEmphasis(underline = true)
+        val yellow = TextEmphasis(highlight = PictureHighlights.YELLOW)
+        val document = PictureDocument(1000, 1000, listOf(
+            paragraph(ParagraphStyle.Heading, TextPiece.Words("Human Brain", underlined)),
+            paragraph(ParagraphStyle.Bullet, TextPiece.Words("Cerebellum:", yellow), TextPiece.Words("Coordination and  balance")),
+            paragraph(ParagraphStyle.Body, TextPiece.Words("Let"), TextPiece.Math("f"), TextPiece.Words("be", underlined),
+                TextPiece.Words("smooth", TextEmphasis(underline = true, highlight = PictureHighlights.PINK))),
+        ))
+
+        val blocks = (document.toOutlines(marks, emptyMap(), equationSize = { null }).single() as Outline.Text).blocks
+
+        assertEquals(listOf(Run("Human Brain", marks + Mark.Underline)), blocks[0].runs)
+        assertEquals(listOf(
+            Run("Cerebellum:", marks + Mark.Highlight(PictureHighlights.YELLOW)),
+            Run(" Coordination and balance", marks),
+        ), blocks[1].runs)
+        assertEquals(listOf(
+            Run("Let \\(f\\) ", marks),
+            Run("be", marks + Mark.Underline),
+            Run(" ", marks),
+            Run("smooth", marks + Mark.Underline + Mark.Highlight(PictureHighlights.PINK)),
+        ), blocks[2].runs)
+        assertEquals("Let \\(f\\) be smooth", blocks[2].text)
+    }
+
+    /** The marks a picture's highlights become are the editor's own highlighter inks. */
+    @Test
+    fun `every highlight read off a picture is one of the editor's highlighter inks`() {
+        val inks = listOf(PictureHighlights.YELLOW, PictureHighlights.GREEN, PictureHighlights.BLUE,
+            PictureHighlights.PINK, PictureHighlights.ORANGE, PictureHighlights.PURPLE)
+        assertTrue(EditorDefaults.SUPPORTED_HIGHLIGHTS.containsAll(inks))
+        assertEquals(inks.size, inks.toSet().size)
     }
 
     @Test

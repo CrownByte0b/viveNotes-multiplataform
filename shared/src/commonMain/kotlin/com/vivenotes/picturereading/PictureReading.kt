@@ -42,9 +42,9 @@ sealed interface PictureElement {
 
 enum class ParagraphStyle { Title, Heading, Body, Bullet }
 
-/** A stretch of a paragraph: words as written, or a formula among them. */
+/** A stretch of a paragraph: words as written, with how they were marked on the page, or a formula among them. */
 sealed interface TextPiece {
-    data class Words(val text: String) : TextPiece
+    data class Words(val text: String, val emphasis: TextEmphasis = TextEmphasis.None) : TextPiece
     data class Math(val latex: String) : TextPiece
 }
 
@@ -57,8 +57,11 @@ sealed interface PictureReadingProgress {
     data class Formulas(val done: Int, val total: Int) : PictureReadingProgress
 }
 
-/** One line as the text recognizer read it: trimmed text, and its character edges along the strip. */
-class LineText(val text: String, val confidence: Float, val edges: FloatArray)
+/**
+ * One line as the text recognizer read it: trimmed text, and its character edges along the strip —
+ * where the recognizer saw them, or, without [edgesMeasured], only spread over the line.
+ */
+class LineText(val text: String, val confidence: Float, val edges: FloatArray, val edgesMeasured: Boolean = true)
 
 /**
  * The recognition one picture's reading needs, in that picture's pixels. The desktop runs it on ONNX
@@ -85,6 +88,13 @@ interface PictureRecognizer {
 
     /** The formula in [box], as LaTeX; blank when the model made nothing of it. */
     suspend fun readFormula(box: PixelBox): String
+
+    /**
+     * How each character of [readings] was marked on the page — underlined, highlighted (EM2) — one
+     * entry per character of each reading's text; null for a line it cannot tell. A recognizer
+     * without the picture's pixels tells none.
+     */
+    suspend fun emphasis(lines: List<PictureLine>, readings: List<LineText?>): List<List<TextEmphasis>?> = lines.map { null }
 
     /**
      * The table in [box] read whole, row by row and cell by cell (VL2): a reader that reads tables
@@ -156,6 +166,14 @@ suspend fun readPicture(
     val textOf = HashMap<Int, LineText>()
     textLines.zip(readings).forEach { (line, reading) ->
         if (reading != null && reading.text.isNotBlank()) textOf[line.index] = reading
+    }
+    currentCoroutineContext().ensureActive()
+    // Underlines and highlights, measured on the picture around each line read; a line they cannot be
+    // told on reads plain.
+    val emphasisOf = HashMap<Int, List<TextEmphasis>>()
+    recognizer.emphasis(textLines, readings).forEachIndexed { index, marks ->
+        val reading = readings.getOrNull(index)
+        if (marks != null && reading != null && marks.size == reading.text.length) emphasisOf[textLines[index].index] = marks
     }
     currentCoroutineContext().ensureActive()
 
@@ -266,7 +284,7 @@ suspend fun readPicture(
     val elements = ArrayList<PictureElement>()
     blocks.sortedWith(compareBy<Block> { it.order }.thenBy { it.top }).forEach { block ->
         when (block) {
-            is Block.Lines -> elements += paragraphs(block, textOf, inlineReadings)
+            is Block.Lines -> elements += paragraphs(block, textOf, inlineReadings, emphasisOf)
             is Block.Formula -> {
                 val latex = block.latex
                 val crop = block.crop ?: block.seed
@@ -280,7 +298,7 @@ suspend fun readPicture(
                 // Cells the page's table cannot hold: the table's rows, as a table is read without them.
                 if (table != null) elements += table
                 else elements += paragraphs(Block.Lines(LayoutKind.Table, pictureRows(block.own), block.order, block.box),
-                    textOf, inlineReadings)
+                    textOf, inlineReadings, emphasisOf)
             }
         }
     }
@@ -404,9 +422,10 @@ private fun paragraphs(
     block: Block.Lines,
     textOf: Map<Int, LineText>,
     inline: Map<LayoutRegion, String>,
+    emphasisOf: Map<Int, List<TextEmphasis>>,
 ): List<PictureElement.Paragraph> {
     val rows = block.rows.mapNotNull { row ->
-        val pieces = row.flatMap { line -> textOf[line.index]?.let { piecesOf(line, it, inline) }.orEmpty() }
+        val pieces = row.flatMap { line -> textOf[line.index]?.let { piecesOf(line, it, inline, emphasisOf[line.index]) }.orEmpty() }
         if (pieces.isEmpty()) null else row to pieces
     }
     if (rows.isEmpty()) return emptyList()
@@ -428,11 +447,12 @@ private fun paragraphs(
                 current = ArrayList()
             }
             rows.forEach { (row, pieces) ->
-                val bullet = (pieces.first() as? TextPiece.Words)?.text?.let(::bulletless)
+                val first = pieces.first() as? TextPiece.Words
+                val bullet = first?.text?.let(::bulletless)
                 if (bullet != null) {
                     flush()
                     style = ParagraphStyle.Bullet
-                    current += row to (if (bullet.isEmpty()) pieces.drop(1) else listOf(TextPiece.Words(bullet)) + pieces.drop(1))
+                    current += row to (if (bullet.isEmpty()) pieces.drop(1) else listOf(first.copy(text = bullet)) + pieces.drop(1))
                 } else {
                     if (style == ParagraphStyle.Bullet && current.isEmpty()) style = ParagraphStyle.Body
                     current += row to pieces
@@ -446,25 +466,32 @@ private fun paragraphs(
 
 /**
  * A line's reading with the inline formulas inside it put back (PR8): each at the character boundary
- * nearest its centre along the line, the masked gap the recognizer read as blank.
+ * nearest its centre along the line, the masked gap the recognizer read as blank. Its words carry
+ * [emphasis], one per character of the reading, cut where it changes (EM6).
  */
-private fun piecesOf(line: PictureLine, reading: LineText, inline: Map<LayoutRegion, String>): List<TextPiece> {
-    val text = reading.text.trim()
+private fun piecesOf(
+    line: PictureLine,
+    reading: LineText,
+    inline: Map<LayoutRegion, String>,
+    emphasis: List<TextEmphasis>?,
+): List<TextPiece> {
+    val text = reading.text
+    fun words(from: Int, to: Int) = emphasisedWords(text.substring(from, to), emphasis?.subList(from, to))
     val inside = inline.entries
         .filter { (region, _) -> region.box.centerY in line.box.top..line.box.bottom &&
             region.box.centerX in line.box.left..line.box.right }
         .map { (region, latex) -> alongLine(line, region.box.centerX, region.box.centerY) to latex }
         .sortedBy { it.first }
-    if (inside.isEmpty()) return if (text.isEmpty()) emptyList() else listOf(TextPiece.Words(text))
+    if (inside.isEmpty()) return words(0, text.length)
     val pieces = ArrayList<TextPiece>()
     var from = 0
     inside.forEach { (fraction, latex) ->
         val at = boundaryNearest(reading.edges, fraction, text.length).coerceAtLeast(from)
-        text.substring(from, at).trim().takeIf { it.isNotEmpty() }?.let { pieces += TextPiece.Words(it) }
+        pieces += words(from, at)
         pieces += TextPiece.Math(latex)
         from = at
     }
-    text.substring(from).trim().takeIf { it.isNotEmpty() }?.let { pieces += TextPiece.Words(it) }
+    pieces += words(from, text.length)
     return pieces
 }
 
@@ -488,17 +515,20 @@ private fun boundaryNearest(edges: FloatArray, fraction: Float, length: Int): In
     return best
 }
 
-/** Rows of one paragraph joined: a word broken with a hyphen at a line's end is mended. */
+/**
+ * Rows of one paragraph joined: a word broken with a hyphen at a line's end is mended, and words
+ * marked alike on both sides of a break are one stretch — a highlight running on to the next line
+ * stays one highlight.
+ */
 internal fun joinRows(rows: List<List<TextPiece>>): List<TextPiece> {
     val joined = ArrayList<TextPiece>()
     rows.forEach { row ->
         row.forEach { piece ->
             val last = joined.lastOrNull()
-            if (piece is TextPiece.Words && last is TextPiece.Words) {
+            if (piece is TextPiece.Words && last is TextPiece.Words && piece.emphasis == last.emphasis) {
                 val mended = last.text.endsWith("-") && last.text.length > 1 && last.text[last.text.length - 2].isLetter() &&
                     piece.text.firstOrNull()?.isLowerCase() == true
-                joined[joined.lastIndex] = TextPiece.Words(
-                    if (mended) last.text.dropLast(1) + piece.text else last.text + " " + piece.text)
+                joined[joined.lastIndex] = last.copy(text = if (mended) last.text.dropLast(1) + piece.text else last.text + " " + piece.text)
             } else joined += piece
         }
     }
