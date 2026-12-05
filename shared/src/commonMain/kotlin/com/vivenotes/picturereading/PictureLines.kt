@@ -154,8 +154,10 @@ fun withoutNumbering(latex: String): String = latex
     .replace(NO_NUMBER, "")
     .trim()
 
-private val TRAILING_NUMBER = Regex("\\\\l?eqno\\b.*$", RegexOption.DOT_MATCHES_ALL)
-private val TAG_OR_LABEL = Regex("\\\\(?:tag\\*?|label)\\s*\\{[^{}]*}")
+// commonMain also builds for the web: `[\s\S]` rather than `.` with DOT_MATCHES_ALL, which only the
+// JVM has, and every brace escaped, since Kotlin/JS compiles with the `u` flag that rejects a lone `}`.
+private val TRAILING_NUMBER = Regex("\\\\l?eqno\\b[\\s\\S]*$")
+private val TAG_OR_LABEL = Regex("\\\\(?:tag\\*?|label)\\s*\\{[^{}]*\\}")
 private val NO_NUMBER = Regex("\\\\(?:nonumber|notag)\\b")
 
 private const val PROSE_WORDS = 3

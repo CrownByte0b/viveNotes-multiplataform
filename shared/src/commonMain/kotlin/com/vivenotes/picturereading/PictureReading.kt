@@ -186,7 +186,7 @@ suspend fun readPicture(
     // formula when its reading is nothing but one formula. The detector's symbol count would take a
     // truth table's rows of T and F, or a sentence with a formula in it, for equations.
     val formulaRow: (String, Float) -> Boolean = if (recognizer.inlineMathInText) {
-        { text, _ -> WHOLE_FORMULA.matches(text.trim()) }
+        { text, _ -> isWholeFormula(text) }
     } else ::isFormulaRow
 
     // Regions, in the model's reading order.
@@ -546,8 +546,11 @@ private fun bulletless(text: String): String? {
 
 private fun List<Float>.median(): Float? = if (isEmpty()) null else sorted()[size / 2]
 
-/** A reading that is one formula and nothing else: `\(…\)` around the whole line. */
-private val WHOLE_FORMULA = Regex("^\\\\\\((?:(?!\\\\\\)).)*\\\\\\)$", RegexOption.DOT_MATCHES_ALL)
+/** Whether [text] is one formula and nothing else: `\(…\)` around the whole line. */
+internal fun isWholeFormula(text: String): Boolean = WHOLE_FORMULA.matches(text.trim())
+
+// `[\s\S]` rather than `.` with DOT_MATCHES_ALL, which only the JVM has: commonMain also builds for the web.
+private val WHOLE_FORMULA = Regex("^\\\\\\((?:(?!\\\\\\))[\\s\\S])*\\\\\\)$")
 
 /** How much of a region has to lie inside a table with a grid for the table to hold it. */
 private const val TABLE_HOLDS = 0.75f

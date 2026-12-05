@@ -99,4 +99,7 @@ class PdfExportException(message: String, cause: Throwable? = null) : Exception(
 
 /** A title is whatever the writer typed, and a file name is not. */
 internal fun String.sanitisedForFileName(): String =
-    trim().replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "-").take(80).ifBlank { Strings.notes }
+    trim().replace(FILE_NAME_UNSAFE, "-").take(80).ifBlank { Strings.notes }
+
+// Control characters spelled out: Java's `\p{Cntrl}` is a syntax error in a JavaScript RegExp.
+private val FILE_NAME_UNSAFE = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F\\u007F]")
