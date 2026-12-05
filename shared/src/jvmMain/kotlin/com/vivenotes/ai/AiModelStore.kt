@@ -116,7 +116,7 @@ class AiModelStore internal constructor(
         bundled: BundledModelFiles = BundledModelFiles.Classpath,
         log: DebugLog = DebugLog(),
         autoDownload: Boolean = false,
-    ) : this(modelsRoot, preferences, ioDispatcher, bundled, log, autoDownload, VerifiedArtifactDownloader())
+    ) : this(modelsRoot, preferences, ioDispatcher, bundled, log, autoDownload, VerifiedArtifactDownloader(log = log))
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val packages: Map<FormulaEngine, ModelPackage> = FormulaEngine.entries.associateWith { engine ->
@@ -279,6 +279,7 @@ class AiModelStore internal constructor(
     private suspend fun fetch(key: PackageKey, formulaPackage: ModelPackage) {
         val staging = File(modelsRoot, ".${formulaPackage.directory.name}-${System.nanoTime()}.part")
         val completedBytes = AtomicLong()
+        val started = System.nanoTime()
         try {
             log.event("ai") { "${formulaPackage.name} download started" }
             modelsRoot.mkdirsOrThrow()
@@ -336,7 +337,10 @@ class AiModelStore internal constructor(
                     formulaEngine = formulaEngineInUse(chosenFormulaEngine, next.installedFormulaEngines),
                 ) else next
             }
-            log.event("ai") { "${formulaPackage.name} installed; in use=${_state.value.formulaEngine.name}" }
+            log.event("ai") {
+                "${formulaPackage.name} installed in ${(System.nanoTime() - started) / 1_000_000_000} s; " +
+                    "in use=${_state.value.formulaEngine.name}"
+            }
         } catch (cancelled: CancellationException) {
             staging.deleteRecursively()
             _state.update { it.withPackage(key, AiModelInstallState.NotInstalled).launchDownloadEnded(key) }
