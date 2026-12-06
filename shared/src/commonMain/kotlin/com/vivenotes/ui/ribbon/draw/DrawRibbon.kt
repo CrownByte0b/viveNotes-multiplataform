@@ -57,8 +57,7 @@ internal fun DrawRibbon(
     onToggleCalculator: () -> Unit = {},
 ) {
     var kit by remember(state.selectedPageId) { mutableStateOf<String?>(null) }
-    val enabled = state.selectedPage?.let { it.editable && it.inkReady } == true &&
-        !state.notebookTransfer.running && !state.filePane.busy
+    val enabled = state.drawToolsEnabled
     fun settings(value: InkSettings) {
         val normalized = value.normalized()
         onStateChange { it.setInkSettings(normalized) }

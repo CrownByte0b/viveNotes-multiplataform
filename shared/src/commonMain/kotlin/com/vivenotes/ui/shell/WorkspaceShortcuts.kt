@@ -2,6 +2,7 @@ package com.vivenotes.ui.shell
 
 import com.vivenotes.model.Mark
 import com.vivenotes.ui.canvas.TextClipboardActions
+import com.vivenotes.ui.ribbon.draw.pickUpDrawTool
 import com.vivenotes.ui.ribbon.view.ViewActions
 import com.vivenotes.workspace.NavigationActions
 import com.vivenotes.workspace.ShortcutAction
@@ -70,6 +71,14 @@ internal class WorkspaceShortcuts(
             ShortcutAction.ActualSize -> view.setZoom(1f)
             ShortcutAction.SelectTool -> onStateChange { it.selectPointer() }
             ShortcutAction.TextTool -> onStateChange { it.toggleTextTool() }
+            // With no page to draw on, the key is left to whatever else wants it.
+            ShortcutAction.PenOrEraser, ShortcutAction.NextPen, ShortcutAction.Pen1, ShortcutAction.Pen2,
+            ShortcutAction.Pen3, ShortcutAction.Highlighter, ShortcutAction.LaserPointer, ShortcutAction.Eraser,
+            ShortcutAction.Lasso, ShortcutAction.InsertSpace, ShortcutAction.Shape, ShortcutAction.Table,
+            ShortcutAction.Ruler -> {
+                current.pickUpDrawTool(action) ?: return false
+                onStateChange { it.pickUpDrawTool(action) ?: it }
+            }
             ShortcutAction.Bold -> onEditorCommand { it.toggleSelectedMark(Mark.Bold) }
             ShortcutAction.Italic -> onEditorCommand { it.toggleSelectedMark(Mark.Italic) }
             ShortcutAction.Underline -> onEditorCommand { it.toggleSelectedMark(Mark.Underline) }

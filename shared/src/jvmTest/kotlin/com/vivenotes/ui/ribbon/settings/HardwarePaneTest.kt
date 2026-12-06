@@ -239,6 +239,32 @@ class HardwarePaneTest {
         runOnIdle { assertTrue(observed.textToolArmed) }
     }
 
+    /**
+     * Issue #34: a Draw tool listed under Draw takes whatever key a tablet's express key sends, a
+     * letter alone included, and the canvas answers the new key at once and the old one no more.
+     */
+    @Test
+    fun aDrawToolTakesTheKeyAnExpressKeySends() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        var observed = WorkspaceState.demo()
+        setWorkspace { observed = it }
+        openHardware()
+        onNodeWithTag(HardwareTags.shortcut(ShortcutAction.Eraser)).performScrollTo()
+            .assertTextContains("Eraser").assertTextContains("E").performClick()
+        press(listOf(Key.Q))
+        onNodeWithTag(ShortcutDialogTags.Capture).assertDoesNotExist()
+        runOnIdle { assertEquals(KeyChord(ShortcutKey.Q), reported!!.primary(ShortcutAction.Eraser)) }
+        onNodeWithTag(HardwareTags.shortcut(ShortcutAction.Eraser)).assertTextContains("Q")
+
+        onNodeWithTag(WorkspaceTestTags.PageCanvas).performMouseInput { click(Offset(700f, 500f)) }
+        press(listOf(Key.E))
+        runOnIdle { assertNull(observed.inkTool, "E still picked up the eraser after it moved to Q") }
+        press(listOf(Key.Q))
+        runOnIdle {
+            assertEquals(InkTool.Eraser, observed.inkTool)
+            assertEquals(RibbonTab.Draw, observed.activeTab)
+        }
+    }
+
     @Test
     fun resetAllAsksAndThenRestoresEveryDefault() = runDesktopComposeUiTest(width = 1600, height = 900) {
         val custom = KeyBindings.Default.rebind(ShortcutAction.Undo, KeyChord(ShortcutKey.U, ctrl = true))

@@ -112,13 +112,14 @@ enum class ShortcutScope {
 }
 
 private enum class ShortcutGroup {
-    Pages, Edit, View, Tools, Formatting, Paragraph;
+    Pages, Edit, View, Tools, Draw, Formatting, Paragraph;
 
     val label: String get() = when (this) {
         Pages -> Strings.pages
         Edit -> Strings.edit
         View -> Strings.view
         Tools -> Strings.tools
+        Draw -> Strings.draw_tab
         Formatting -> Strings.formatting
         Paragraph -> Strings.paragraph
     }
@@ -126,6 +127,7 @@ private enum class ShortcutGroup {
 
 private fun ctrl(key: ShortcutKey) = KeyChord(key, ctrl = true)
 private fun ctrlShift(key: ShortcutKey) = KeyChord(key, ctrl = true, shift = true)
+private fun bare(key: ShortcutKey) = KeyChord(key)
 
 /**
  * Every keyboard shortcut: what the Hardware pane lists and what the workspace dispatches, from one
@@ -170,6 +172,26 @@ enum class ShortcutAction(
     // The Document tab's Text button. A bare letter, so it can only run where it would type nothing.
     TextTool({ Strings.text_box_tool }, ShortcutGroup.Tools, ShortcutScope.OutsideText, false, KeyChord(ShortcutKey.I)),
 
+    // The Draw tab's tools, on bare keys like the Text box tool's: a drawing tablet's express keys
+    // send keys like these. Pen / eraser, Next pen, the pens, Highlighter, Eraser and Lasso select
+    // are Android's stylus button actions (`StylusAction`); the rest are the desktop ribbon's.
+    PenOrEraser({ Strings.pen_or_eraser }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.X)),
+    NextPen({ Strings.next_pen }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.C)),
+    Pen1({ Strings.pen_value(1) }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.Digit1),
+        bare(ShortcutKey.NumPad1)),
+    Pen2({ Strings.pen_value(2) }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.Digit2),
+        bare(ShortcutKey.NumPad2)),
+    Pen3({ Strings.pen_value(3) }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.Digit3),
+        bare(ShortcutKey.NumPad3)),
+    Highlighter({ Strings.highlighter }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.H)),
+    LaserPointer({ Strings.laser_pointer }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.K)),
+    Eraser({ Strings.eraser }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.E)),
+    Lasso({ Strings.lasso_select }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.L)),
+    InsertSpace({ Strings.insert_space }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.V)),
+    Shape({ Strings.shape }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.S)),
+    Table({ Strings.table }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.G)),
+    Ruler({ Strings.ruler }, ShortcutGroup.Draw, ShortcutScope.OutsideText, false, bare(ShortcutKey.R)),
+
     Bold({ Strings.bold }, ShortcutGroup.Formatting, ShortcutScope.TextBox, false, ctrl(ShortcutKey.B)),
     Italic({ Strings.italic }, ShortcutGroup.Formatting, ShortcutScope.TextBox, false, ctrl(ShortcutKey.I)),
     Underline({ Strings.underline }, ShortcutGroup.Formatting, ShortcutScope.TextBox, false, ctrl(ShortcutKey.U)),
@@ -182,6 +204,9 @@ enum class ShortcutAction(
 
     val label: String get() = labelText()
     val group: String get() = shortcutGroup.label
+
+    /** One of the Draw tab's tools: it picks that tool up and shows the Draw tab. */
+    val isDrawTool: Boolean get() = shortcutGroup == ShortcutGroup.Draw
 
     val defaults: List<KeyChord> = chords.toList()
 

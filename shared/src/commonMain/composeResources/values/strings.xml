@@ -661,6 +661,9 @@
     <string name="select_tool">Select tool</string>
     <string name="text_box_tool">Text box tool</string>
     <string name="tools">Tools</string>
+    <string name="pen_or_eraser">Pen / eraser</string>
+    <string name="next_pen">Next pen</string>
+    <string name="lasso_select">Lasso select</string>
     <string name="formatting">Formatting</string>
     <string name="indent">Indent</string>
     <string name="paragraph">Paragraph</string>
