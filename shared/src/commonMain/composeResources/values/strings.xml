@@ -664,6 +664,8 @@
     <string name="pen_or_eraser">Pen / eraser</string>
     <string name="next_pen">Next pen</string>
     <string name="lasso_select">Lasso select</string>
+    <string name="search_shortcuts">Search shortcuts</string>
+    <string name="clear_search">Clear search</string>
     <string name="formatting">Formatting</string>
     <string name="indent">Indent</string>
     <string name="paragraph">Paragraph</string>

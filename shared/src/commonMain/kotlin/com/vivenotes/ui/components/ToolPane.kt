@@ -122,12 +122,16 @@ internal fun ToolPane(
     }
 }
 
-/** A named group of settings as one boxed list, the way GNOME preference pages group them. */
+/**
+ * A named group of settings as one boxed list, the way GNOME preference pages group them. Without a
+ * [title] it is the box alone, as GNOME lists search results.
+ */
 @Composable
-internal fun ColumnScope.PaneGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+internal fun ColumnScope.PaneGroup(title: String?, content: @Composable ColumnScope.() -> Unit) {
+    if (title != null) Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp))
+    else Spacer(Modifier.height(12.dp))
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth()) {
         Column(content = content)

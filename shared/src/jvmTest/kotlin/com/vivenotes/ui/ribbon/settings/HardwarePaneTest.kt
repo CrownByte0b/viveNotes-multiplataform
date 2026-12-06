@@ -35,7 +35,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
@@ -263,6 +266,78 @@ class HardwarePaneTest {
             assertEquals(InkTool.Eraser, observed.inkTool)
             assertEquals(RibbonTab.Draw, observed.activeTab)
         }
+    }
+
+    /**
+     * The search narrows the list to what the query finds, best first, each result naming its group;
+     * clearing it brings the groups back, and a query that finds nothing says so.
+     */
+    @Test
+    fun theSearchFiltersAndRanksTheShortcuts() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        setWorkspace()
+        openHardware()
+        onNodeWithTag(HardwareTags.ClearSearch).assertDoesNotExist()
+        onNodeWithTag(HardwareTags.Search).performTextInput("eras")
+
+        val eraser = onNodeWithTag(HardwareTags.shortcut(ShortcutAction.Eraser))
+            .assertTextContains("Eraser").assertTextContains("Draw").assertTextContains("E")
+        val penOrEraser = onNodeWithTag(HardwareTags.shortcut(ShortcutAction.PenOrEraser)).assertTextContains("Pen / eraser")
+        assertTrue(eraser.fetchSemanticsNode().boundsInRoot.top < penOrEraser.fetchSemanticsNode().boundsInRoot.top,
+            "Eraser is the closer match and comes first")
+        ShortcutAction.entries.filter { it != ShortcutAction.Eraser && it != ShortcutAction.PenOrEraser }.forEach {
+            onNodeWithTag(HardwareTags.shortcut(it)).assertDoesNotExist()
+        }
+
+        // A key typed as printed finds its shortcut first.
+        onNodeWithTag(HardwareTags.ClearSearch).performClick()
+        onNodeWithTag(HardwareTags.Search).assertTextEquals("")
+        onNodeWithTag(HardwareTags.Search).performTextInput("ctrl z")
+        val undo = onNodeWithTag(HardwareTags.shortcut(ShortcutAction.Undo)).assertTextContains("Ctrl+Z")
+        onNodeWithTag(HardwareTags.shortcut(ShortcutAction.ZoomIn)).assertExists()
+        assertTrue(undo.fetchSemanticsNode().boundsInRoot.top <
+            onNodeWithTag(HardwareTags.shortcut(ShortcutAction.ZoomIn)).fetchSemanticsNode().boundsInRoot.top)
+
+        onNodeWithTag(HardwareTags.ClearSearch).performClick()
+        onNodeWithTag(HardwareTags.ClearSearch).assertDoesNotExist()
+        ShortcutAction.entries.forEach { onNodeWithTag(HardwareTags.shortcut(it)).assertExists() }
+        onNodeWithTag(HardwareTags.NoMatches).assertDoesNotExist()
+
+        onNodeWithTag(HardwareTags.Search).performTextInput("qqqq")
+        onNodeWithTag(HardwareTags.NoMatches).assertTextEquals("No matches")
+        ShortcutAction.entries.forEach { onNodeWithTag(HardwareTags.shortcut(it)).assertDoesNotExist() }
+    }
+
+    /**
+     * Letters typed into the search are the query, not the Draw tab's keys, and a row the search
+     * found changes its shortcut as it does in its group.
+     */
+    @Test
+    fun keysTypedInTheSearchAreTheQuery() = runDesktopComposeUiTest(width = 1600, height = 900) {
+        // As setWorkspace opens it: a key that ran nothing leaves it so.
+        var observed = WorkspaceState.demo().copy(activeTab = RibbonTab.Settings)
+        setWorkspace { observed = it }
+        openHardware()
+        onNodeWithTag(HardwareTags.Search).performClick().assertIsFocused()
+        press(listOf(Key.L))
+        press(listOf(Key.A))
+        press(listOf(Key.S))
+        runOnIdle {
+            assertNull(observed.inkTool, "a letter typed in the search picked up a tool")
+            assertFalse(observed.objectLassoArmed, "L typed in the search armed the lasso")
+            assertEquals(RibbonTab.Settings, observed.activeTab)
+        }
+        // The test's key presses carry no typed character, so the query itself is entered as text.
+        onNodeWithTag(HardwareTags.Search).performTextInput("las")
+        onNodeWithTag(HardwareTags.shortcut(ShortcutAction.Lasso)).assertExists()
+        onNodeWithTag(HardwareTags.shortcut(ShortcutAction.Undo)).assertDoesNotExist()
+
+        onNodeWithTag(HardwareTags.shortcut(ShortcutAction.LaserPointer)).assertTextContains("K").performClick()
+        onNodeWithTag(ShortcutDialogTags.Capture).assertExists()
+        press(listOf(Key.F9))
+        onNodeWithTag(ShortcutDialogTags.Capture).assertDoesNotExist()
+        runOnIdle { assertEquals(KeyChord(ShortcutKey.F9), reported!!.primary(ShortcutAction.LaserPointer)) }
+        onNodeWithTag(HardwareTags.shortcut(ShortcutAction.LaserPointer)).assertTextContains("F9")
+        onNodeWithTag(HardwareTags.reset(ShortcutAction.LaserPointer)).assertExists()
     }
 
     @Test

@@ -37,12 +37,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.vivenotes.model.search.MatchSpan
+import com.vivenotes.ui.components.BoundTextField
 import com.vivenotes.ui.components.PaneGroup
 import com.vivenotes.ui.components.ToolPane
 import com.vivenotes.ui.components.TooltipIconButton
 import com.vivenotes.ui.icons.SettingsSymbols
+import com.vivenotes.ui.icons.ShellSymbols
+import com.vivenotes.ui.icons.ViewSymbols
 import com.vivenotes.ui.theme.LocalDesktopColors
 import com.vivenotes.workspace.InputSettings
 import com.vivenotes.workspace.KeyBindings
@@ -53,6 +64,9 @@ import com.vivenotes.workspace.ShortcutAction
 object HardwareTags {
     const val Open = "settings-hardware-open"
     const val Shortcuts = "hardware-shortcuts"
+    const val Search = "hardware-shortcuts-search"
+    const val ClearSearch = "hardware-shortcuts-search-clear"
+    const val NoMatches = "hardware-shortcuts-no-matches"
     const val ResetAll = "hardware-shortcuts-reset-all"
     const val FingerDraws = "hardware-stylus-finger-draws"
     fun kind(kind: HardwareKind): String = "hardware-${kind.name.lowercase()}"
@@ -71,8 +85,9 @@ enum class HardwareKind(private val labelText: () -> String) {
 /**
  * Settings → Hardware, docked beside the canvas as Android's pane is: the device picker, then that
  * device's settings. Stylus holds whether a finger draws. Keyboard lists the shortcuts in their
- * groups; a row opens the shortcut's key capture, a changed shortcut has its own reset, and Reset
- * All asks first. It opens on Keyboard, the device every desktop has.
+ * groups, or those a search finds, best first; a row opens the shortcut's key capture, a changed
+ * shortcut has its own reset, and Reset All asks first. It opens on Keyboard, the device every
+ * desktop has.
  */
 @Composable
 internal fun HardwarePane(
@@ -128,23 +143,33 @@ private fun ColumnScope.KeyboardSettings(
     onReset: (ShortcutAction) -> Unit,
     onResetAll: () -> Unit,
 ) {
+    var query by remember { mutableStateOf("") }
+    ShortcutSearchField(query, onQueryChange = { query = it })
     Text(Strings.click_a_shortcut_to_change_it, style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 4.dp, top = 12.dp))
+    val hits = searchShortcuts(query, bindings)
     Column(Modifier.fillMaxWidth().testTag(HardwareTags.Shortcuts)) {
-        ShortcutAction.groups.forEach { (group, actions) ->
-            PaneGroup(group) {
-                actions.forEachIndexed { index, action ->
-                    ShortcutRow(
-                        action = action,
-                        chord = bindings.primary(action),
-                        customized = bindings.isCustomized(action),
-                        first = index == 0,
-                        onEdit = { onEdit(action) },
-                        onReset = { onReset(action) },
-                    )
-                }
+        @Composable
+        fun row(action: ShortcutAction, first: Boolean, hit: ShortcutHit? = null) = ShortcutRow(
+            action = action,
+            chord = bindings.primary(action),
+            customized = bindings.isCustomized(action),
+            first = first,
+            onEdit = { onEdit(action) },
+            onReset = { onReset(action) },
+            nameSpans = hit?.nameSpans.orEmpty(),
+            // Out of its group, a row says which one it is from.
+            group = if (hit != null) action.group else null,
+        )
+        when {
+            hits == null -> ShortcutAction.groups.forEach { (group, actions) ->
+                PaneGroup(group) { actions.forEachIndexed { index, action -> row(action, first = index == 0) } }
             }
+            hits.isEmpty() -> Text(Strings.no_matches, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, top = 16.dp).testTag(HardwareTags.NoMatches))
+            else -> PaneGroup(null) { hits.forEachIndexed { index, hit -> row(hit.action, first = index == 0, hit) } }
         }
     }
     OutlinedButton(
@@ -185,7 +210,54 @@ private fun HardwareKindPicker(selected: HardwareKind, onSelect: (HardwareKind) 
     }
 }
 
-/** One shortcut: its name, its keys (or Disabled), and a reset once it has been changed. */
+/**
+ * A search entry as GTK draws one: a magnifier, the query, and a clear button once there is one.
+ * Not focused on opening, so the canvas keeps the keys that pick up tools until it is clicked.
+ */
+@Composable
+private fun ShortcutSearchField(query: String, onQueryChange: (String) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(34.dp)
+            .clip(MaterialTheme.shapes.small)
+            .background(colors.surfaceContainerHighest)
+            .border(if (focused) 2.dp else 1.dp, if (focused) colors.primary else colors.outlineVariant,
+                MaterialTheme.shapes.small)
+            .padding(start = 10.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(ShellSymbols.Search, contentDescription = null, tint = colors.onSurfaceVariant,
+            modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) Text(Strings.search_shortcuts, style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant, maxLines = 1)
+            BoundTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                    .semantics { contentDescription = Strings.search_shortcuts }
+                    .testTag(HardwareTags.Search),
+            )
+        }
+        if (query.isNotEmpty()) {
+            TooltipIconButton(Strings.clear_search, onClick = { onQueryChange("") },
+                modifier = Modifier.size(30.dp).testTag(HardwareTags.ClearSearch)) {
+                Icon(ViewSymbols.Close, contentDescription = null, tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp))
+            }
+        } else Spacer(Modifier.width(8.dp))
+    }
+}
+
+/**
+ * One shortcut: its name, its keys (or Disabled), and a reset once it has been changed. As a search
+ * result, the part of the name the query matched stands out, and its [group] is the line below.
+ */
 @Composable
 private fun ShortcutRow(
     action: ShortcutAction,
@@ -194,6 +266,8 @@ private fun ShortcutRow(
     first: Boolean,
     onEdit: () -> Unit,
     onReset: () -> Unit,
+    nameSpans: List<MatchSpan> = emptyList(),
+    group: String? = null,
 ) {
     if (!first) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(
@@ -203,8 +277,15 @@ private fun ShortcutRow(
             .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(action.label, style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            val emphasis = MaterialTheme.colorScheme.primary
+            Text(buildAnnotatedString {
+                append(action.label)
+                nameSpans.forEach { addStyle(SpanStyle(color = emphasis, fontWeight = FontWeight.Bold), it.start, it.end) }
+            }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            if (group != null) Text(group, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (chord != null) {
             Keycap(chord.label)
         } else {
