@@ -227,15 +227,29 @@ class FlathubConverterTest(unittest.TestCase):
         return [s for s in module("vivenotes")["sources"] if isinstance(s, dict) and s["type"] == "archive"
                 and "vive-converter" in s["url"]]
 
+    def parser_checkout(self):
+        dest = str(Path(gradle_flag("viveConverterDir")).parent / "onenote.rs")
+        return next((s for s in module("vivenotes")["sources"]
+                     if isinstance(s, dict) and s["type"] == "git" and s.get("dest") == dest), None)
+
     def test_gradle_packages_the_released_library_with_the_tagged_sources_licences(self):
-        directory = Path(gradle_flag("viveConverterDir"))
         self.assertEqual("https://github.com/CrownByte0b/vive-converter.git", self.converter()["url"])
-        # The converter's build expects the parser checkout beside it (its Cargo.toml, its licence).
-        parser = git_source("vivenotes", str(directory.parent / "onenote.rs"))
-        self.assertEqual("https://github.com/msiemens/onenote.rs.git", parser["url"])
         library = Path(gradle_flag("viveConverterLibrary"))
         self.assertEqual("libvive_converter.so", library.name)
         self.assertEqual({str(library.parent)}, {s["dest"] for s in self.libraries()})
+
+    def test_parser_is_checked_out_only_while_the_applications_build_copies_its_licence(self):
+        # The converter takes onenote_parser from crates.io; only older application tags' Gradle
+        # scripts still copy the licence of an onenote.rs checkout beside the converter.
+        application = git_source("vivenotes")
+        script = subprocess.run(["git", "-C", str(ROOT), "show", f"{application['commit']}:gradle/onenote-converter.gradle.kts"],
+                                capture_output=True, text=True)
+        if script.returncode:
+            self.skipTest(f"this checkout lacks {application['tag']}")
+        parser = self.parser_checkout()
+        self.assertEqual("onenote.rs/LICENSE" in script.stdout, parser is not None)
+        if parser is not None:
+            self.assertEqual("https://github.com/msiemens/onenote.rs.git", parser["url"])
 
     def test_every_architecture_gets_exactly_its_own_release_library(self):
         version = self.converter()["tag"].removeprefix("v")
@@ -250,11 +264,12 @@ class FlathubConverterTest(unittest.TestCase):
         self.assertEqual({arch: f"{release}vive-converter-{version}-{RUST_TARGETS[arch]}.zip"
                           for arch in architectures()}, found)
 
-    def test_parser_is_the_revision_the_desktop_ci_builds_the_converter_with(self):
+    def test_converter_is_the_revision_the_desktop_ci_builds(self):
         action = (ROOT / ".github/actions/one-note-converter/action.yml").read_text()
-        parser_ref = re.search(r"repository: msiemens/onenote\.rs\n\s+ref: ([0-9a-f]{40})", action)[1]
-        parser = git_source("vivenotes", str(Path(gradle_flag("viveConverterDir")).parent / "onenote.rs"))
-        self.assertEqual(parser_ref, parser["commit"])
+        checkout = re.search(r"repository: CrownByte0b/vive-converter\n\s+ref: ([0-9a-f]{40})", action)
+        self.assertIsNotNone(checkout, "the CI action checks out CrownByte0b/vive-converter at a full commit")
+        self.assertEqual(checkout[1], self.converter()["commit"])
+        self.assertNotIn("onenote.rs", action, "the converter's parser comes from crates.io")
 
     @unittest.skipUnless((CONVERTER / ".git").exists(), "needs the vive-converter checkout")
     def test_converter_tag_names_the_pinned_commit_and_its_version(self):
@@ -264,6 +279,15 @@ class FlathubConverterTest(unittest.TestCase):
         cargo = tomllib.loads(subprocess.check_output(
             ["git", "-C", str(CONVERTER), "show", f"{source['commit']}:Cargo.toml"], text=True))
         self.assertEqual(source["tag"].removeprefix("v"), cargo["package"]["version"])
+
+    @unittest.skipUnless((CONVERTER / ".git").exists(), "needs the vive-converter checkout")
+    def test_converter_licence_file_is_the_licence_its_cargo_manifest_declares(self):
+        # v1.1.1 declared MPL-2.0 in Cargo.toml but its LICENSE (copied into the app) was GPL-3.0.
+        commit = self.converter()["commit"]
+        cargo = tomllib.loads(subprocess.check_output(["git", "-C", str(CONVERTER), "show", f"{commit}:Cargo.toml"], text=True))
+        licence = subprocess.check_output(["git", "-C", str(CONVERTER), "show", f"{commit}:LICENSE"], text=True)
+        self.assertEqual("MPL-2.0", cargo["package"]["license"])
+        self.assertEqual("Mozilla Public License, version 2.0", licence.splitlines()[0].strip())
 
 
 class FlathubApplicationSourceTest(unittest.TestCase):

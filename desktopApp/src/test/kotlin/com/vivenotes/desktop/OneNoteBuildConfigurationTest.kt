@@ -56,6 +56,16 @@ class OneNoteBuildConfigurationTest {
         assertContains(notice, "https://crates.io/crates/onenote_parser")
     }
 
+    @Test
+    fun theBundledNoticeTellsUsersTheConverterLicenseAndWhereItsSourceIs() {
+        // vive-converter v1.1.2 ships MPL-2.0 text in its LICENSE, matching its Cargo.toml.
+        val project = File(System.getProperty("vivenotes.test.projectRoot"))
+        val notice = File(project, "shared/src/jvmMain/resources/onenote/NOTICE").readText()
+        assertContains(notice, "vive-converter is licensed under the Mozilla Public License 2.0")
+        assertContains(notice, "https://github.com/CrownByte0b/vive-converter")
+        assertTrue("AquilaIgnis" !in notice, "the converter's repository moved to CrownByte0b")
+    }
+
     private fun runGradle(fixture: File) {
         val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
         val gradle = File(System.getProperty("vivenotes.test.gradleHome"), "bin/gradle${if (windows) ".bat" else ""}")

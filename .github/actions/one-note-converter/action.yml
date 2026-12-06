@@ -1,19 +1,14 @@
 name: Set up the desktop OneNote converter
-description: Check out pinned converter sources and their parser for the JNI library build
+description: Check out the pinned converter sources for the JNI library build
 runs:
   using: composite
   steps:
+    # v1.1.2. Its onenote_parser comes from crates.io (Cargo.lock), so no parser checkout sits beside it.
     - uses: actions/checkout@v7
       with:
-        repository: AquilaIgnis/vive-converter
-        ref: 1f660e2a09ab577894dbf97d8352902b410a36e9
+        repository: CrownByte0b/vive-converter
+        ref: cc968f7a37052dc03fa0cfbae51429cefee6f99f
         path: .gradle/onenote/vive-converter
-        persist-credentials: false
-    - uses: actions/checkout@v7
-      with:
-        repository: msiemens/onenote.rs
-        ref: fa4d7a044324af3bfe68727704a9789a08b36a3c
-        path: .gradle/onenote/onenote.rs
         persist-credentials: false
     - name: Select stable Rust
       shell: bash

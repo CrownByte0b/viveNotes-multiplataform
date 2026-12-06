@@ -181,12 +181,13 @@ modules:
         commit: 3f34dba14f073ffbf758f9c93c3214267bd4d05a
         dest: byteink
       # File ▸ Import ▸ Notebook: the OneNote converter's JNI library from its release, built from
-      # this tag with the parser revision below (its BUILD-INFO.json). The build copies the library
-      # and both projects' licences into the app.
+      # this tag with onenote_parser 2.1.0 from crates.io (its BUILD-INFO.json). The build copies the
+      # library and the converter's licence into the app. The v1.2.1 application's Gradle script also
+      # copies the licence of an onenote.rs checkout beside the converter; v1.2.2 and later do not.
       - type: git
         url: https://github.com/CrownByte0b/vive-converter.git
-        tag: v1.1.1
-        commit: ae843a4c3e2ccfc964b61ddcc272f3fd3dc1e535
+        tag: v1.1.2
+        commit: cc968f7a37052dc03fa0cfbae51429cefee6f99f
         dest: onenote/vive-converter
       - type: git
         url: https://github.com/msiemens/onenote.rs.git
@@ -195,15 +196,15 @@ modules:
       - type: archive
         only-arches:
           - x86_64
-        url: https://github.com/CrownByte0b/vive-converter/releases/download/v1.1.1/vive-converter-1.1.1-x86_64-unknown-linux-gnu.zip
-        sha256: 4d2bab6afa64c4ae7324142f5f0613a3fa5ac18ca4ac6eace7b2676281c56b6d
+        url: https://github.com/CrownByte0b/vive-converter/releases/download/v1.1.2/vive-converter-1.1.2-x86_64-unknown-linux-gnu.zip
+        sha256: 66cfb90fa632e231bb68f3aecd3a88ce85fc724be1c56dd73826ebf6289c62ff
         strip-components: 0
         dest: onenote/library
       - type: archive
         only-arches:
           - aarch64
-        url: https://github.com/CrownByte0b/vive-converter/releases/download/v1.1.1/vive-converter-1.1.1-aarch64-unknown-linux-gnu.zip
-        sha256: 32909370a29db0d5e78c6d1c0ead423c753c75e453b0761df9e43d7246b92124
+        url: https://github.com/CrownByte0b/vive-converter/releases/download/v1.1.2/vive-converter-1.1.2-aarch64-unknown-linux-gnu.zip
+        sha256: 9d546299448fac1aa5da0047bdd651d15501bb6c8c4b0970ada58d039badc8ae
         strip-components: 0
         dest: onenote/library
       - type: archive
