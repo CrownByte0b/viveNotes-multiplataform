@@ -33,7 +33,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -41,6 +40,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextRange
+import com.vivenotes.ui.ribbon.ribbonCommand
 import com.vivenotes.data.ImportedPicture
 import com.vivenotes.data.PictureLibrary
 import com.vivenotes.model.BlockType
@@ -104,7 +104,7 @@ class DocumentTabTest {
         setWorkspace(document) { observed = it }
         assertFalse(editorImage().hasColorIn(accent, xs = 0 until 24), "a plain paragraph has no marker")
 
-        onNodeWithTag(DocumentRibbonTags.blockType(BlockType.Bullet)).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.blockType(BlockType.Bullet)).performClick()
 
         runOnIdle { assertEquals(BlockType.Bullet, observed.richText!!.currentBlock.type) }
         assertTrue(editorImage().hasColorIn(accent, xs = 0 until 24), "the bullet was not drawn")
@@ -120,7 +120,7 @@ class DocumentTabTest {
         var observed = document
         setWorkspace(document) { observed = it }
 
-        onNodeWithTag(DocumentRibbonTags.blockType(BlockType.Numbered)).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.blockType(BlockType.Numbered)).performClick()
         val image = editorImage()
         assertTrue(image.hasInkIn(xs = 4 until 20), "the ordinal was not drawn in the margin")
         assertFalse(image.hasColorIn(accent, xs = 0 until 24), "a numbered item has no bullet")
@@ -142,7 +142,7 @@ class DocumentTabTest {
         onNodeWithTag(WorkspaceTestTags.BodyEditor).performClick().performTextInputSelection(TextRange(3))
         val before = firstInkColumn(editorImage())
 
-        onNodeWithTag(DocumentRibbonTags.IncreaseIndent).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.IncreaseIndent).performClick()
         runOnIdle { assertEquals(1, observed.richText!!.currentBlock.indent) }
         val after = firstInkColumn(editorImage())
         assertTrue(after - before >= 20, "an indent step moves the text right: $before -> $after")
@@ -174,7 +174,7 @@ class DocumentTabTest {
         val intoSecond = TextRange(0, paragraphs.richText!!.text.indexOf("Second") + 3)
         onNodeWithTag(WorkspaceTestTags.BodyEditor).performTextInputSelection(intoSecond)
 
-        onNodeWithTag(DocumentRibbonTags.LineSpacing).performScrollTo().assertIsEnabled().performClick()
+        ribbonCommand(DocumentRibbonTags.LineSpacing).assertIsEnabled().performClick()
         onNodeWithTag(DocumentRibbonTags.lineSpacing(1f)).assertIsSelected()
         onNodeWithTag(DocumentRibbonTags.lineSpacing(2f)).assertIsNotSelected().performClick()
         runOnIdle {
@@ -197,7 +197,7 @@ class DocumentTabTest {
     fun clickingAToDoBoxTicksItAndClickingTheTextDoesNot() = runDesktopComposeUiTest(width = 1400, height = 900) {
         var observed = document
         setWorkspace(document) { observed = it }
-        onNodeWithTag(DocumentRibbonTags.blockType(BlockType.Todo)).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.blockType(BlockType.Todo)).performClick()
         val text = observed.richText!!.text
 
         onNodeWithTag(WorkspaceTestTags.BodyEditor).performMouseInput { click(Offset(120f, 10f)) }
@@ -217,7 +217,7 @@ class DocumentTabTest {
         setWorkspace(document) { observed = it }
         onNodeWithTag(WorkspaceTestTags.BodyEditor).performTextInputSelection(TextRange(0, 6))
 
-        onNodeWithTag(DocumentRibbonTags.Link).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.Link).performClick()
         onNodeWithTag(DocumentRibbonTags.LinkPanel).assertIsDisplayed()
         onNodeWithText("Insert link").assertExists()
         onNodeWithTag(DocumentRibbonTags.LinkText).assertTextContains("Review")
@@ -240,7 +240,7 @@ class DocumentTabTest {
     fun linkPanelFieldsAcceptClicksAndTyping() = runDesktopComposeUiTest(width = 1400, height = 900) {
         var observed = document
         setWorkspace(document) { observed = it }
-        onNodeWithTag(DocumentRibbonTags.Link).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.Link).performClick()
         val backdrop = onNodeWithTag("document-link-backdrop").fetchSemanticsNode().boundsInRoot
         assertTrue(backdrop.width >= 1399f && backdrop.height >= 899f,
             "The link form must share the workspace window: $backdrop")
@@ -265,7 +265,7 @@ class DocumentTabTest {
         var observed = linked
         setWorkspace(linked) { observed = it }
 
-        onNodeWithTag(DocumentRibbonTags.Link).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.Link).performClick()
         onNodeWithText("Edit link").assertExists()
         onNodeWithTag(DocumentRibbonTags.LinkAddress).assertTextContains("https://example.com")
         onNodeWithTag(DocumentRibbonTags.LinkCancel).performClick()
@@ -318,7 +318,7 @@ class DocumentTabTest {
         setWorkspace(initial, pictures = library) { observed = it }
 
         // Android 35e7147: the button opens a menu of sources, and "On device" is the file dialog.
-        onNodeWithTag(DocumentRibbonTags.Picture).performScrollTo().assertIsEnabled().performClick()
+        ribbonCommand(DocumentRibbonTags.Picture).assertIsEnabled().performClick()
         onNodeWithTag(DocumentRibbonTags.PictureDevice).performClick()
         waitUntil(timeoutMillis = 5_000) { observed.selectedPage!!.document.outlines.any { it is Outline.Image } }
         val image = observed.selectedPage!!.document.outlines.filterIsInstance<Outline.Image>().single()
@@ -384,7 +384,7 @@ class DocumentTabTest {
         var observed = document
         setWorkspace(document, pictures = library) { observed = it }
 
-        onNodeWithTag(DocumentRibbonTags.Picture).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.Picture).performClick()
         onNodeWithTag(DocumentRibbonTags.PictureDevice).performClick()
         waitUntil(timeoutMillis = 5_000) { library.chosen == 1 }
         runOnIdle { assertEquals(document.selectedPage!!.document, observed.selectedPage!!.document) }

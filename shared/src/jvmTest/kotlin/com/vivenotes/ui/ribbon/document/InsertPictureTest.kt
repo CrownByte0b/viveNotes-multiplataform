@@ -28,11 +28,11 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
+import com.vivenotes.ui.ribbon.ribbonCommand
 import com.vivenotes.data.CameraDevice
 import com.vivenotes.data.CameraFrame
 import com.vivenotes.data.ImageSource
@@ -108,7 +108,7 @@ class InsertPictureTest {
         }
         setWorkspace(pictures)
 
-        onNodeWithTag(DocumentRibbonTags.Picture).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.Picture).performClick()
         onNodeWithTag(DocumentRibbonTags.PictureDevice).assertIsDisplayed()
         onNodeWithTag(DocumentRibbonTags.PictureOnline).assertIsDisplayed()
         onAllNodesWithTag(DocumentRibbonTags.PictureCamera).assertCountEquals(0)
@@ -124,7 +124,7 @@ class InsertPictureTest {
     fun withNeitherSearchNorCameraTheMenuIsTheFileDialogAlone() = runDesktopComposeUiTest(width = 1400, height = 900) {
         setWorkspace(FakePictures())
 
-        onNodeWithTag(DocumentRibbonTags.Picture).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.Picture).performClick()
         onNodeWithTag(DocumentRibbonTags.PictureDevice).assertIsDisplayed()
         onAllNodesWithTag(DocumentRibbonTags.PictureOnline).assertCountEquals(0)
         onAllNodesWithTag(DocumentRibbonTags.PictureCamera).assertCountEquals(0)
@@ -296,7 +296,7 @@ class InsertPictureTest {
             override val online: OnlineImages = FakeImages(hits = 60)
         }
         setWorkspace(pictures)
-        onNodeWithTag(DocumentRibbonTags.Picture).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.Picture).performClick()
         onNodeWithTag(DocumentRibbonTags.PictureOnline).performClick()
         onNodeWithTag(OnlineImageTags.QUERY).performTextInput("fox")
         onNodeWithTag(OnlineImageTags.QUERY).performImeAction()
@@ -326,7 +326,7 @@ class InsertPictureTest {
         var observed = document
         setWorkspace(pictures) { observed = it }
 
-        onNodeWithTag(DocumentRibbonTags.Picture).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.Picture).performClick()
         onNodeWithTag(DocumentRibbonTags.PictureOnline).performClick()
         onNodeWithTag(OnlineImageTags.QUERY).performTextInput("fox")
         onRoot().performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
@@ -350,7 +350,7 @@ class InsertPictureTest {
         var observed = document
         setWorkspace(pictures) { observed = it }
 
-        onNodeWithTag(DocumentRibbonTags.Picture).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.Picture).performClick()
         onNodeWithTag(DocumentRibbonTags.PictureCamera).performClick()
         waitUntil { onAllNodesWithTag(CameraTags.PREVIEW).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag(CameraTags.SHUTTER).performClick()

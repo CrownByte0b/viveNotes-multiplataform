@@ -14,6 +14,7 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -57,6 +58,14 @@ internal class DelayedTooltipState(private val delegate: TooltipState) : Tooltip
             if (value) dismiss()
         }
 
+    /** The caller's own switch, apart from [suppressed]: a ribbon command's label is its tooltip only while hidden. */
+    internal var enabled = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) dismiss()
+        }
+
     /** A finger is down on the control. */
     var touching = false
     private var focusedByTap = false
@@ -66,7 +75,7 @@ internal class DelayedTooltipState(private val delegate: TooltipState) : Tooltip
     }
 
     override suspend fun show(mutatePriority: MutatePriority) {
-        if (suppressed) return
+        if (suppressed || !enabled) return
         if (mutatePriority == MutatePriority.PreventUserInput && focusedByTap) {
             focusedByTap = false
             return
@@ -114,6 +123,8 @@ fun HoverTooltip(
     label: String,
     modifier: Modifier = Modifier,
     position: TooltipAnchorPosition = TooltipAnchorPosition.Below,
+    /** False keeps the tooltip from showing without changing what is composed. */
+    enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val contentDensity = LocalDensity.current
@@ -123,6 +134,7 @@ fun HoverTooltip(
     val motionScheme = MaterialTheme.motionScheme
     val tooltipMotion = remember(motionScheme) { ImmediatePopupMotionScheme(motionScheme) }
     val state = remember(materialState) { DelayedTooltipState(materialState) }
+    SideEffect { state.enabled = enabled }
     val dismissals = LocalTooltipDismissals.current
     val owner = LocalTooltipOwner.current
     DisposableEffect(dismissals, state, owner) {

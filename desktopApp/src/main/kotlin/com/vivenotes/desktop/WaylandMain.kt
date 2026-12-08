@@ -49,8 +49,7 @@ internal fun launchWayland(notes: DesktopNotes, profile: DesktopProfile, log: De
         val updates = DesktopUpdates.forThisInstallation(profile, log, closeApp = { onClosed, onKeptOpen ->
             notes.close(done = { onClosed(); frame.dispose() }, keptOpen = onKeptOpen)
         }, arguments = arguments)
-        frame.minimumSize = Dimension(720.coerceAtMost(monitor.workArea.width),
-            540.coerceAtMost(monitor.workArea.height))
+        frame.minimumSize = minimumWindowSize(monitor)
         frame.size = initialSize
         frame.setLocation(monitor.workArea.x + (monitor.workArea.width - initialSize.width) / 2,
             monitor.workArea.y + (monitor.workArea.height - initialSize.height) / 2)

@@ -97,8 +97,7 @@ private fun launchStandardWindow(notes: DesktopNotes, profile: DesktopProfile, l
             val systemDarkTheme = isSystemInDarkTheme()
             val titleBar = remember(window) { TitleBar(window, notes.interfaceSettings.darkTheme ?: systemDarkTheme, log) }
             LaunchedEffect(window) {
-                window.minimumSize = Dimension(720.coerceAtMost(monitor.workArea.width),
-                    540.coerceAtMost(monitor.workArea.height))
+                window.minimumSize = minimumWindowSize(monitor)
                 DesktopTouch.attachX11(window, log)
                 DesktopTouch.attachPointers(window, log)
                 CopyOnlyDrops.install(window, log)

@@ -72,6 +72,11 @@ object WorkspaceTestTags {
     const val FirstLaunchIndicator = "workspace-first-launch-indicator"
     const val NavigationToggle = "workspace-navigation-toggle"
     const val NavigationIcon = "workspace-navigation-icon"
+    /** The ribbon tabs as one menu, in a window too narrow to show them side by side. */
+    const val RibbonTabMenu = "workspace-ribbon-tab-menu"
+    /** The notebook and page panes laid over the page, in a window too narrow to keep them beside it. */
+    const val NavigationOverlay = "workspace-navigation-overlay"
+    const val NavigationScrim = "workspace-navigation-scrim"
     const val NotebookPane = "workspace-notebook-pane"
     const val PagePane = "workspace-page-pane"
     const val NotebookDivider = "workspace-notebook-divider"

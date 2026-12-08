@@ -53,6 +53,8 @@ internal class DocumentCommands(
     val copy: (TextSelection?) -> Unit,
     val cut: (TextSelection?) -> Unit,
     val paste: (TextSelection?) -> Unit,
+    /** Gives the editor back its range after a press that was not a command, such as More commands. */
+    val keepSelection: (TextSelection) -> Unit = {},
     val insertLink: (label: String, url: String, TextSelection?) -> Unit,
     /** Null when pictures cannot be inserted: no picture storage, or a page that may not change. */
     val insertPicture: ((PictureSource) -> Unit)?,
@@ -171,6 +173,7 @@ internal fun DocumentTab(
             toggleTextTool = { onStateChange { it.toggleTextTool() } },
             canChooseFont = state.selectedPage?.editable == true,
             toggleMark = { mark, selection -> edit(selection) { toggleSelectedMark(mark) } },
+            keepSelection = { selection -> edit(selection) { this } },
             setMark = { mark, selection -> edit(selection) { setSelectedMark(mark) } },
             chooseFontFamily = { family, selection ->
                 if (state.richText != null) edit(selection) { chooseFontFamily(family) }

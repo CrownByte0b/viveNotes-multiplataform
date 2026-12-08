@@ -182,7 +182,7 @@ private fun ZoomPicker(zoom: Float, onPick: (Float) -> Unit) {
     Box {
         HoverTooltip(Strings.zoom_level) {
             RibbonCommand(Strings.value((zoom * 100).roundToInt()), onClick = { open = true },
-                dropdown = true, modifier = Modifier.testTag(ViewRibbonTags.Zoom)
+                dropdown = true, describeWhenCompact = false, modifier = Modifier.testTag(ViewRibbonTags.Zoom)
                     .semantics { contentDescription = Strings.zoom_level })
         }
         ScaledDropdownMenu(expanded = open, onDismissRequest = { open = false }) {

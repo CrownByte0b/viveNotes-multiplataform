@@ -18,6 +18,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import com.vivenotes.ui.ribbon.ribbonCommand
 import com.vivenotes.data.TextClipboard
 import com.vivenotes.data.LocalTextClipboard
 import androidx.compose.ui.text.AnnotatedString
@@ -473,13 +474,13 @@ class WorkspaceScreenTest {
             runOnIdle { assertTrue(Mark.Highlight(yellow) in
                 observed.richText!!.blocks.first().runs.first().marks) }
 
-            onNodeWithTag(DocumentRibbonTags.blockType(BlockType.Bullet)).performScrollTo().performClick()
-            onNodeWithTag(DocumentRibbonTags.IncreaseIndent).performScrollTo().performClick()
+            ribbonCommand(DocumentRibbonTags.blockType(BlockType.Bullet)).performClick()
+            ribbonCommand(DocumentRibbonTags.IncreaseIndent).performClick()
             runOnIdle {
                 assertEquals(BlockType.Bullet, observed.richText!!.currentBlock.type)
                 assertEquals(1, observed.richText!!.currentBlock.indent)
             }
-            onNodeWithTag(DocumentRibbonTags.Styles).performScrollTo().performClick()
+            ribbonCommand(DocumentRibbonTags.Styles).performClick()
             onNodeWithTag(DocumentRibbonTags.blockType(BlockType.Heading1)).performClick()
             runOnIdle {
                 assertEquals(BlockType.Heading1, observed.richText!!.currentBlock.type)
@@ -496,8 +497,7 @@ class WorkspaceScreenTest {
             }
             onNodeWithTag(WorkspaceTestTags.BodyEditor).performClick()
 
-            onNodeWithTag(DocumentRibbonTags.blockType(BlockType.Bullet))
-                .performScrollTo().performClick()
+            ribbonCommand(DocumentRibbonTags.blockType(BlockType.Bullet)).performClick()
 
             runOnIdle { assertEquals(BlockType.Bullet, observed.richText?.currentBlock?.type) }
         }

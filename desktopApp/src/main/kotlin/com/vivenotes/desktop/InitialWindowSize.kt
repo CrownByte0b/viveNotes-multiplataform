@@ -32,3 +32,17 @@ internal fun initialWindowSize(monitor: MonitorArea): Dimension = Dimension(
 
 private fun preferredLength(screen: Int, available: Int, minimum: Int): Int =
     (screen * 0.75f).roundToInt().coerceIn(minimum.coerceAtMost(available), available)
+
+/**
+ * The smallest the window may be made. Small enough for a tiling window manager's half or third of a
+ * laptop screen, and for GNOME's and KDE's half and quarter tiling, which refuse a window whose minimum
+ * is larger than the tile; the workspace adapts below its comfortable size (`navigationDocked`,
+ * `planRibbon`). Never larger than the work area.
+ */
+internal fun minimumWindowSize(monitor: MonitorArea): Dimension = Dimension(
+    MINIMUM_WINDOW_WIDTH.coerceAtMost(monitor.workArea.width),
+    MINIMUM_WINDOW_HEIGHT.coerceAtMost(monitor.workArea.height),
+)
+
+internal const val MINIMUM_WINDOW_WIDTH = 480
+internal const val MINIMUM_WINDOW_HEIGHT = 360

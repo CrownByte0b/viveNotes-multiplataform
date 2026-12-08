@@ -2,11 +2,15 @@ package com.vivenotes.ui.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.vivenotes.ai.AiModels
 import com.vivenotes.data.PictureLibrary
 import com.vivenotes.diagnostics.DebugLog
+import com.vivenotes.ui.ribbon.LocalRibbonExpansion
+import com.vivenotes.ui.ribbon.RibbonExpansion
 import com.vivenotes.ui.ribbon.document.DocumentColorSelection
 import com.vivenotes.ui.ribbon.document.DocumentTab
 import com.vivenotes.ui.ribbon.document.LinkEditorRequest
@@ -37,6 +41,50 @@ internal fun WorkspaceRibbon(
     /** File ▸ Import ▸ Text from image, also in the Document tab's Picture menu; null where nothing reads pictures. */
     onImportTextFromImage: (() -> Unit)? = null,
     textFromImageAvailable: Boolean = false,
+    onShapeSettingsChange: (ShapeToolSettings) -> Unit,
+    onInkSettingsChange: (InkSettings) -> Unit,
+    canvasDark: Boolean,
+    formulaReady: Boolean,
+    calculatorOpen: Boolean,
+    onToggleCalculator: () -> Unit,
+    applyEditorCommand: ((WorkspaceState) -> WorkspaceState) -> Unit,
+    pictures: PictureLibrary?,
+    canvasOrigin: CanvasOrigin,
+    documentColorSelection: DocumentColorSelection,
+    onLinkRequest: (LinkEditorRequest) -> Unit,
+    onEditorDefaultsChange: (EditorDefaults) -> Unit,
+    onPictureDialog: (PictureDialog) -> Unit,
+    debugLog: DebugLog,
+    view: ViewSettings,
+    viewActions: ViewActions,
+    onInterface: () -> Unit,
+    openPane: DockedPane?,
+    togglePane: (DockedPane) -> Unit,
+    onViewChange: (ViewSettings) -> Unit,
+    onAbout: () -> Unit,
+    aiModels: AiModels?,
+) {
+    // One More commands choice for every tab, so switching tabs does not fold the ribbon back.
+    val expansion = remember { RibbonExpansion() }
+    CompositionLocalProvider(LocalRibbonExpansion provides expansion) {
+        TabRibbon(state, onStateChange, fileActions, onNotebookConfirmation, onExportPdf, onImportFile,
+            onImportTextFromImage, textFromImageAvailable, onShapeSettingsChange, onInkSettingsChange, canvasDark,
+            formulaReady, calculatorOpen, onToggleCalculator, applyEditorCommand, pictures, canvasOrigin,
+            documentColorSelection, onLinkRequest, onEditorDefaultsChange, onPictureDialog, debugLog, view,
+            viewActions, onInterface, openPane, togglePane, onViewChange, onAbout, aiModels)
+    }
+}
+
+@Composable
+private fun TabRibbon(
+    state: WorkspaceState,
+    onStateChange: ((WorkspaceState) -> WorkspaceState) -> Unit,
+    fileActions: FileActions?,
+    onNotebookConfirmation: (String) -> Unit,
+    onExportPdf: () -> Unit,
+    onImportFile: () -> Unit,
+    onImportTextFromImage: (() -> Unit)?,
+    textFromImageAvailable: Boolean,
     onShapeSettingsChange: (ShapeToolSettings) -> Unit,
     onInkSettingsChange: (InkSettings) -> Unit,
     canvasDark: Boolean,
