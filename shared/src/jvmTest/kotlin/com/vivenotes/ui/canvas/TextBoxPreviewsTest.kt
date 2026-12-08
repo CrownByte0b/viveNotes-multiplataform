@@ -37,7 +37,9 @@ import com.vivenotes.richtext.RichTextBuffer
 import com.vivenotes.ui.theme.ViveNotesTheme
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -215,10 +217,13 @@ class TextBoxPreviewsTest {
             ImageIO.write(BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", stream)
         }.toByteArray()
         assertEquals(2, png.decodeToImageBitmap().width)
-        var loads = 0
+        // The thumbnail loads on Dispatchers.Default, which waitForIdle does not track; a slow
+        // source keeps the test on that path, as a loaded CI runner is.
+        val loads = AtomicInteger()
         val source = object : VideoThumbnailSource {
             override suspend fun load(videoId: String): ByteArray? {
-                loads++
+                delay(300)
+                loads.incrementAndGet()
                 return png.takeIf { videoId == id }
             }
         }
@@ -228,11 +233,10 @@ class TextBoxPreviewsTest {
             TextBoxPreviews(AnnotatedString("Watch $url later"), TextStyle(fontSize = 15.sp),
                 Color.Black, 340f, source, onEdit = { edits++ }, onOpenVideo = { opened = it })
         }
-        waitForIdle()
-        assertEquals(1, loads)
         waitUntil(timeoutMillis = 5_000) {
             runCatching { onNodeWithTag("video-preview-$id", useUnmergedTree = true).assertIsDisplayed(); true }.getOrDefault(false)
         }
+        assertEquals(1, loads.get())
         onNodeWithTag("video-play-$id", useUnmergedTree = true).performClick()
         assertEquals(url, opened)
         onNodeWithTag("video-preview-$id", useUnmergedTree = true)
