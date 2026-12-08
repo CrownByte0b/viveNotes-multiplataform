@@ -56,6 +56,7 @@ import com.vivenotes.ui.canvas.PictureContent
 import com.vivenotes.ui.canvas.RichTextColors
 import com.vivenotes.ui.canvas.detectObjectDrag
 import com.vivenotes.ui.canvas.drawDocumentShape
+import com.vivenotes.ui.canvas.handleMenu
 import com.vivenotes.ui.canvas.primeResizePointer
 import com.vivenotes.ui.components.onSecondaryPress
 import com.vivenotes.ui.ribbon.draw.*
@@ -181,6 +182,11 @@ internal fun CanvasPrimeObjects(
                 currentObjectMenu(outline.id, point, menuTable?.gridCellAt(menuRows, point))
             }
         }
+        // The same menu from one of the object's handles, at a page point. A handle is no cell, even
+        // the scale knob that laps the last one.
+        val handleMenuAt: (Offset) -> Unit = remember(outline.id) {
+            { point -> currentObjectMenu(outline.id, point, null) }
+        }
         // A typed table's cells open menus of their own, which carry the table's commands too.
         val cellMenus = outline is Outline.Table && tableCellMenus(outline, wordActions)
         Surface(
@@ -263,6 +269,7 @@ internal fun CanvasPrimeObjects(
                 Box(Modifier.offset((end.x - 7f).dp, (end.y - 7f).dp).size(14.dp)
                     .background(MaterialTheme.colorScheme.primary, CircleShape)
                     .testTag("workspace-shape-end-${outline.id}-${end.atEnd}")
+                    .handleMenu(end.atEnd, Offset(end.x - 7f, end.y - 7f), handleMenuAt)
                     .pointerInput(outline.id, end.atEnd, state.selectedObjectsLocked) {
                         if (!state.selectedObjectsLocked) {
                             var total = Offset.Zero
@@ -301,7 +308,8 @@ internal fun CanvasPrimeObjects(
                 onScale = { grid, first ->
                     if (outline.id !in workspaceState.value.selectedObjectIds) currentSelectObject(outline.id)
                     onTableEdit(TableEdit.Grid(outline.id, grid.columns, grid.rows.map { it.minHeight }, recordHistory = first))
-                })
+                },
+                onMenu = handleMenuAt)
         }
         if (selected && outline.lockGroup == null && groupBounds == null && state.selectedTextOutlineIds.isEmpty() &&
             outline !is Outline.Table && (outline !is Outline.Shape || !outline.kind.hasEnds && outline.kind != ShapeKind.Curve)) {
@@ -316,6 +324,7 @@ internal fun CanvasPrimeObjects(
                     .background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.small)
                     .testTag(WorkspaceTestTags.objectCorner(outline.id, index))
                     .semantics { contentDescription = Strings.resize_value(label) }
+                    .handleMenu(index, Offset((cx - 7.dp).value, (cy - 7.dp).value), handleMenuAt)
                     .primeResizePointer(index)
                     .pointerInput(outline.id, index, state.selectedObjectsLocked) {
                         if (!state.selectedObjectsLocked) {
@@ -356,6 +365,7 @@ internal fun CanvasPrimeObjects(
                 Box(Modifier.offset((arm.x - 5f).dp, (arm.y - 5f).dp).size(10.dp)
                     .background(MaterialTheme.colorScheme.secondary, CircleShape)
                     .testTag("workspace-shape-arm-${outline.id}-${arm.segmentId}-${arm.atEnd}")
+                    .handleMenu(arm.segmentId to arm.atEnd, Offset(arm.x - 5f, arm.y - 5f), handleMenuAt)
                     .pointerInput(outline.id, arm.segmentId, arm.atEnd) {
                         var total = Offset.Zero
                         var first = true

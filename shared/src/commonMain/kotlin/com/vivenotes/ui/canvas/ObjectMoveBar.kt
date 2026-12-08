@@ -14,6 +14,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -29,7 +30,8 @@ internal const val OBJECT_MOVE_BAR_DP = 16f
 
 /**
  * The bar along the top of a text box or a table that drags it: one look for both. [x], [top] and
- * [width] are page dp; [onMove] receives each step of a drag, the first one flagged for undo.
+ * [width] are page dp; [onMove] receives each step of a drag, the first one flagged for undo, and
+ * [onMenu] the page point of a right-click on the bar: the object's menu (see [handleMenu]).
  */
 @Composable
 internal fun ObjectMoveBar(
@@ -40,6 +42,7 @@ internal fun ObjectMoveBar(
     tag: String,
     label: String,
     key: Any?,
+    onMenu: ((Offset) -> Unit)? = null,
     onMove: (dx: Float, dy: Float, firstChange: Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -55,6 +58,7 @@ internal fun ObjectMoveBar(
             .border(1.dp, border, shape)
             .testTag(tag)
             .semantics { contentDescription = label }
+            .handleMenu(key, Offset(x, top), onMenu)
             .pointerInput(key) {
                 var firstChange = true
                 detectObjectDrag(grab,

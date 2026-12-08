@@ -98,10 +98,12 @@ import com.vivenotes.ui.canvas.caretAt
 import com.vivenotes.ui.canvas.drawBlockDecorations
 import com.vivenotes.ui.canvas.linkAtPoint
 import com.vivenotes.ui.canvas.linkSpanAtPoint
+import com.vivenotes.ui.canvas.handleMenu
 import com.vivenotes.ui.canvas.linkPointer
 import com.vivenotes.ui.canvas.scrollOnlyForTyping
 import com.vivenotes.ui.canvas.storedEquationPreviews
 import com.vivenotes.ui.canvas.textMenuAt
+import com.vivenotes.ui.canvas.textMenuOnHandle
 import com.vivenotes.ui.canvas.todoAt
 import com.vivenotes.ui.components.TooltipIconButton
 import com.vivenotes.ui.components.onSecondaryPress
@@ -155,6 +157,8 @@ internal fun CanvasTextBoxes(
     onTextCommand: ((WorkspaceState) -> WorkspaceState) -> Unit,
     onTextLinkRequest: (String, TextSelection, LinkTarget) -> Unit,
     onDeleteTextBox: (String) -> Unit,
+    /** The selection's menu at a page point, while a frame holds several things; null without one. */
+    onSelectionMenu: ((Offset) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val resolver = LocalFontFamilyResolver.current
@@ -304,6 +308,7 @@ internal fun CanvasTextBoxes(
                     onTextCommand = onTextCommand,
                     onTextLinkRequest = onTextLinkRequest,
                     onDeleteTextBox = onDeleteTextBox,
+                    selectionMenu = onSelectionMenu?.takeIf { selected },
                 )
             } else {
                 CanvasItemPlaceholder(WorkspaceTestTags.textBox(outline.id), outline.x.coerceAtLeast(0f),
@@ -359,6 +364,8 @@ private fun CanvasTextBox(
     onTextCommand: ((WorkspaceState) -> WorkspaceState) -> Unit,
     onTextLinkRequest: (String, TextSelection, LinkTarget) -> Unit,
     onDeleteTextBox: (String) -> Unit,
+    /** The menu of the selection whose frame lies over this box, at a page point; null when none does. */
+    selectionMenu: ((Offset) -> Unit)? = null,
 ) {
     var textMenu by menuState
     var keyboardTextBox by keyboardFocusState
@@ -429,9 +436,26 @@ private fun CanvasTextBox(
             }
         }
     }
+    // A right-click on the box's bar or its resize handle, at a page point, opens the menu a right-click
+    // on the box itself does: the selection's, whose frame lies over a box selected with other things,
+    // or else the box's own.
+    val currentSelectionMenu by rememberUpdatedState(selectionMenu)
+    val currentOpenTextMenu by rememberUpdatedState(onOpenTextMenu)
+    val boxCorner by rememberUpdatedState(Offset(x.value, y.value))
+    val handleMenuAt: (Offset) -> Unit = remember(outline.id, density) {
+        { point ->
+            val frameMenu = currentSelectionMenu
+            if (frameMenu != null) frameMenu(point) else {
+                val request = textMenuOnHandle(outline.id, (point - boxCorner) * density.density, workspaceState.value)
+                currentOpenTextMenu(outline.id, request.selection)
+                textMenu = request
+            }
+        }
+    }
     if (showMoveBar) {
         TextBoxMoveBar(outline,
             border = if (activeFrame) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            onMenu = handleMenuAt,
             onMove = { dx, dy, firstChange ->
                 if (lassoSelected) onMoveSelection(dx, dy, firstChange)
                 else onMoveTextBox(outline.id, dx, dy, firstChange)
@@ -643,6 +667,7 @@ private fun CanvasTextBox(
             .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.small)
             .testTag(WorkspaceTestTags.textResizeHandle(outline.id))
             .semantics { contentDescription = Strings.resize_text_box }
+            .handleMenu(outline.id, Offset((x + width - 12.dp).value, (y + renderedHeight - 12.dp).value), handleMenuAt)
             .pointerInput(outline.id) {
                 var total = Offset.Zero
                 var startWidth = 0f

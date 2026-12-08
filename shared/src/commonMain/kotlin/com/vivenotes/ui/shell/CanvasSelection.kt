@@ -53,6 +53,7 @@ import com.vivenotes.ui.canvas.LocalObjectGrab
 import com.vivenotes.ui.canvas.SelectionColorButton
 import com.vivenotes.ui.canvas.SelectionGroupButton
 import com.vivenotes.ui.canvas.detectObjectDrag
+import com.vivenotes.ui.canvas.handleMenu
 import com.vivenotes.ui.canvas.primeResizePointer
 import com.vivenotes.ui.canvas.selectedCanvasBounds
 import com.vivenotes.ui.components.TooltipIconButton
@@ -141,6 +142,8 @@ internal fun CanvasGroupSelection(
                         .border(1.5.dp, accent, CircleShape)
                         .testTag(WorkspaceTestTags.groupCorner(index))
                         .semantics { contentDescription = Strings.resize_selection }
+                        // A corner reaches past the frame, and lies over it: its right-click is the frame's.
+                        .handleMenu(index, Offset((cx - 7.dp).value, (cy - 7.dp).value), onSelectionMenu)
                         .primeResizePointer(index)
                         .pointerInput(index, state.selectedObjectIds, state.selectedObjectsLocked) {
                             var total = Offset.Zero

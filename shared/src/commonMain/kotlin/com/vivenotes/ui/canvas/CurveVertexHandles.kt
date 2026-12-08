@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -36,7 +37,10 @@ private class VertexCoordinates { var value: LayoutCoordinates? = null }
 
 internal fun curveVertexTag(id: String, index: Int) = "workspace-shape-vertex-$id-$index"
 
-/** Fixed-size viewport handles shared by a curve selected with the pointer or the lasso. */
+/**
+ * Fixed-size viewport handles shared by a curve selected with the pointer or the lasso. [pageScale]
+ * is the view's pixels per page dp; [onMenu] receives the page point of a right-click on a handle.
+ */
 @Composable
 internal fun CurveVertexHandles(
     curve: Outline.Shape,
@@ -44,10 +48,13 @@ internal fun CurveVertexHandles(
     pageScale: Float,
     onPreview: (Outline.Shape?) -> Unit,
     onMove: (String, Int, Float, Float) -> Unit,
+    onMenu: ((Offset) -> Unit)? = null,
 ) {
     val currentCurve = rememberUpdatedState(curve)
     val preview = rememberUpdatedState(onPreview)
     val commit = rememberUpdatedState(onMove)
+    // Half a handle, in page dp: the handle is centred on its vertex and keeps its size through zoom.
+    val half = with(LocalDensity.current) { 24.dp.toPx() } / pageScale
     Box(Modifier.fillMaxSize()) {
         curve.vertices().forEach { vertex ->
             val coordinates = remember(curve.id, vertex.index) { VertexCoordinates() }
@@ -57,6 +64,7 @@ internal fun CurveVertexHandles(
             }.size(48.dp).onGloballyPositioned { coordinates.value = it }
                 .testTag(curveVertexTag(curve.id, vertex.index))
                 .semantics { contentDescription = Strings.shape_vertex_point(vertex.index + 1) }
+                .handleMenu(vertex.index, Offset(vertex.x - half, vertex.y - half), onMenu, scale = pageScale)
                 .pointerInput(curve.id, vertex.index, pageScale) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)

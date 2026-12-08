@@ -105,13 +105,17 @@ internal fun Modifier.followTextBoxHover(key: Any?, hovered: MutableState<String
 internal fun textBoxUnderBarShape(): CornerBasedShape =
     MaterialTheme.shapes.small.copy(topStart = ZeroCornerSize, topEnd = ZeroCornerSize)
 
-/** A bar along a text box's top edge, outside the box so that its text stays where it is stored. */
+/**
+ * A bar along a text box's top edge, outside the box so that its text stays where it is stored.
+ * [onMenu] receives the page point of a right-click on it.
+ */
 @Composable
 internal fun TextBoxMoveBar(
     box: Outline.Text,
     border: Color,
+    onMenu: ((Offset) -> Unit)? = null,
     onMove: (dx: Float, dy: Float, firstChange: Boolean) -> Unit,
 ) {
     ObjectMoveBar(box.x.coerceAtLeast(0f), box.moveBarTop, box.width.coerceIn(120f, 2000f), border,
-        WorkspaceTestTags.textMoveBar(box.id), Strings.move_text_box, box.id, onMove)
+        WorkspaceTestTags.textMoveBar(box.id), Strings.move_text_box, box.id, onMenu, onMove)
 }

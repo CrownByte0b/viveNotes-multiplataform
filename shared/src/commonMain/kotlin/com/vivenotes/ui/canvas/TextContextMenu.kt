@@ -80,6 +80,15 @@ internal fun textMenuAt(
 }
 
 /**
+ * The menu a right-click on one of text box [outlineId]'s handles — its move bar or its resize
+ * handle — opens at [position], in the box's coordinates: the box's own menu, on the selection or
+ * caret the box already has. A handle is not on the text, so it names no place in it to move to.
+ */
+internal fun textMenuOnHandle(outlineId: String, position: Offset, state: WorkspaceState): TextMenuRequest =
+    TextMenuRequest(outlineId, position,
+        selectionForRightClick(state.editorSelection.takeIf { state.focusedTextOutlineId == outlineId }, clicked = null))
+
+/**
  * Where a right-click leaves the caret, as desktop editors do it: inside the current selection keeps
  * that selection, so Copy copies it; anywhere else puts the caret where it [clicked], so Paste pastes
  * there. [current] is null when the box is not being edited; [clicked] when the click was not read.

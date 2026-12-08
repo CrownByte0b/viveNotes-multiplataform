@@ -43,6 +43,7 @@ import com.vivenotes.model.Outline
 import com.vivenotes.model.scaledGrid
 import com.vivenotes.ui.canvas.OBJECT_MOVE_BAR_DP
 import com.vivenotes.ui.canvas.ObjectMoveBar
+import com.vivenotes.ui.canvas.handleMenu
 import com.vivenotes.ui.canvas.primeResizePointer
 import com.vivenotes.ui.shell.WorkspaceTestTags
 import com.vivenotes.workspace.TABLE_GUTTER
@@ -82,7 +83,8 @@ internal fun TableAxis?.heldIn(state: WorkspaceState): TableAxis? {
  * Each column has a bar in the top gutter and each row one in the left gutter: a click holds that
  * column or row (a second click lets go) and a drag sets its width or floor. A bar along the top, the
  * one a text box has, moves the table, and the grid's bottom-right corner scales it. A lock keeps the
- * row and column bars for holding but drops every drag, as on Android.
+ * row and column bars for holding but drops every drag, as on Android. A right-click on any of them
+ * gives [onMenu] its page point: the table's menu, as a right-click on the table opens it.
  */
 @Composable
 internal fun TableChrome(
@@ -96,6 +98,7 @@ internal fun TableChrome(
     onMove: (dx: Float, dy: Float, first: Boolean) -> Unit,
     /** A step of a drag on the scale corner: the whole grid as that step has it (see [scaledGrid]). */
     onScale: (grid: Outline.Table, first: Boolean) -> Unit,
+    onMenu: ((Offset) -> Unit)? = null,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val current by rememberUpdatedState(table)
@@ -109,7 +112,7 @@ internal fun TableChrome(
     if (grabbable) {
         // The bar a text box has, over the whole of the table's frame: its gutters and its grid.
         ObjectMoveBar(table.x, table.moveBarTop, TABLE_GUTTER + table.width, accent,
-            TableTags.Move, Strings.move_table, table.id) { dx, dy, first -> currentMove(dx, dy, first) }
+            TableTags.Move, Strings.move_table, table.id, onMenu) { dx, dy, first -> currentMove(dx, dy, first) }
     }
 
     var left = table.x + TABLE_GUTTER
@@ -117,7 +120,8 @@ internal fun TableChrome(
         val axis = TableAxis.Column(table.id, index)
         AxisHandle(
             modifier = Modifier.offset(left.dp, table.y.dp).size(width.dp, gutter)
-                .testTag(TableTags.columnHandle(table.id, index)),
+                .testTag(TableTags.columnHandle(table.id, index))
+                .handleMenu(axis, Offset(left, table.y), onMenu),
             label = Strings.table_column_value(index + 1),
             horizontal = true,
             held = held == axis,
@@ -134,7 +138,8 @@ internal fun TableChrome(
         val axis = TableAxis.Row(table.id, index)
         AxisHandle(
             modifier = Modifier.offset(table.x.dp, top.dp).size(gutter, height.dp)
-                .testTag(TableTags.rowHandle(table.id, index)),
+                .testTag(TableTags.rowHandle(table.id, index))
+                .handleMenu(axis, Offset(table.x, top), onMenu),
             label = Strings.table_row_value(index + 1),
             horizontal = false,
             held = held == axis,
@@ -160,7 +165,8 @@ internal fun TableChrome(
         // One scale handle, at the grid's bottom right: the top and left edges carry the gutters.
         val surface = MaterialTheme.colorScheme.surface
         val knob = remember { HandlePlacement() }
-        Box(Modifier.offset((table.x + TABLE_GUTTER + table.width).dp - 7.dp, (table.y + TABLE_GUTTER + gridHeight).dp - 7.dp)
+        val knobAt = Offset(table.x + TABLE_GUTTER + table.width - 7f, table.y + TABLE_GUTTER + gridHeight - 7f)
+        Box(Modifier.offset(knobAt.x.dp, knobAt.y.dp)
             .size(14.dp)
             .zIndex(1f)
             .clip(CircleShape)
@@ -168,6 +174,7 @@ internal fun TableChrome(
             .drawBehind { drawCircle(accent, size.minDimension / 2f - 0.75.dp.toPx(), style = Stroke(1.5.dp.toPx())) }
             .testTag(WorkspaceTestTags.objectCorner(table.id, 3))
             .semantics { contentDescription = Strings.resize_value(Strings.table) }
+            .handleMenu(table.id, knobAt, onMenu)
             .primeResizePointer(3)
             .onGloballyPositioned { knob.coordinates = it }
             .pointerInput(table.id) {
@@ -270,6 +277,9 @@ private fun AxisHandle(
                 while (true) {
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    // Taken before it reached the bar: by the menu a held finger opened (handleMenu),
+                    // or by a second finger's pinch. Either way neither a hold nor a resize.
+                    if (change.isConsumed) break
                     change.consume()
                     if (!change.pressed) {
                         if (!travelled) currentTap()

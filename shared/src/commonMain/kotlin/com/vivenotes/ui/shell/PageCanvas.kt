@@ -974,7 +974,10 @@ internal fun PageCanvas(
                         onFocusTextBox = onFocusTextBox,
                         onTextCommand = onTextCommand,
                         onTextLinkRequest = onTextLinkRequest,
-                        onDeleteTextBox = onDeleteTextBox
+                        onDeleteTextBox = onDeleteTextBox,
+                        // The frame CanvasGroupSelection draws, which a selected box's bar lies over.
+                        onSelectionMenu = if (groupBounds == null || state.selectedInk != null) null
+                            else { point -> openObjectMenu(null, point) },
                     )
                     CanvasPrimeObjects(
                         viewport = visiblePageWindow,
@@ -1085,7 +1088,8 @@ internal fun PageCanvas(
             }
             if (interaction.curveVertexEdit == null) CurveVertexHandles(drawn, pageToView,
                 zoom * density.density, onPreview = { interaction.curveVertexPreview = it },
-                onMove = { id, index, x, y -> onMoveShapeVertex(id, index, x, y, true) })
+                onMove = { id, index, x, y -> onMoveShapeVertex(id, index, x, y, true) },
+                onMenu = { point -> openObjectMenu(curve.id, point) })
             CurveVertexInsertionOverlay(curve = curve,
                 visible = interaction.curveVertexEdit?.shapeId == curve.id,
                 mode = interaction.curveVertexEdit?.mode ?: CurveVertexMode.Add,
