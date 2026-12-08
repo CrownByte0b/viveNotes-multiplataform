@@ -86,6 +86,29 @@ class AiModelCatalogTest {
         assertEquals(31_114_837L, AiModelCatalog.bundledTextBytes)
     }
 
+    /**
+     * PaddleOCR-VL is offered on x86-64 only: ARM computers almost never have the graphics card of its
+     * own it needs. Windows on ARM runs the x64 build, so it reports `amd64` and is offered it there.
+     */
+    @Test
+    fun paddleOcrVlIsOfferedOnX8664Only() {
+        val model = listOf(AiModelCatalog.PICTURE_READER_MODEL, AiModelCatalog.PICTURE_READER_PROJECTOR)
+        listOf("amd64", "x86_64", "AMD64").forEach { arch ->
+            assertEquals(model + AiModelCatalog.PICTURE_READER_RUNTIME_LINUX, AiModelCatalog.pictureReaderArtifacts(windows = false, arch), arch)
+            assertEquals(model + AiModelCatalog.PICTURE_READER_RUNTIME_WINDOWS, AiModelCatalog.pictureReaderArtifacts(windows = true, arch), arch)
+        }
+        assertEquals(
+            (model + AiModelCatalog.PICTURE_READER_RUNTIME_LINUX).sumOf(ModelArtifact::bytes),
+            AiModelCatalog.pictureReaderBytes(windows = false, arch = "amd64"),
+        )
+        listOf(false, true).forEach { windows ->
+            listOf("aarch64", "arm64", "riscv64", "x86").forEach { arch ->
+                assertEquals(emptyList(), AiModelCatalog.pictureReaderArtifacts(windows, arch), "$arch windows=$windows")
+                assertEquals(0L, AiModelCatalog.pictureReaderBytes(windows, arch), "$arch windows=$windows")
+            }
+        }
+    }
+
     /** The `onnxruntime-ep-webgpu` 0.6.0 wheels as PyPI lists them, one for each platform the app is built for. */
     @Test
     fun theGpuRuntimeIsOneWebGpuWheelForEachBuiltPlatform() {

@@ -142,14 +142,18 @@ class AiModelStore internal constructor(
     /**
      * PaddleOCR-VL and the llama.cpp runtime it runs on (VL6): the model's two files, and the
      * runtime's archive unpacked into `runtime/` before the package installs. Installed only when
-     * the server it starts is there to start.
+     * the server it starts is there to start. Null where it is not offered (off x86-64).
      */
-    private val readerPackage = ModelPackage(
-        directory = File(modelsRoot, PICTURE_READER_SLOT),
-        artifacts = AiModelCatalog.pictureReaderArtifacts(windows),
-        name = Strings.paddleocr_vl,
-        ready = { directory -> serverIn(File(directory, RUNTIME_DIRECTORY)) != null },
-    )
+    private val readerPackage: ModelPackage? = AiModelCatalog.pictureReaderArtifacts(windows, arch)
+        .takeIf { it.isNotEmpty() }
+        ?.let { artifacts ->
+            ModelPackage(
+                directory = File(modelsRoot, PICTURE_READER_SLOT),
+                artifacts = artifacts,
+                name = Strings.paddleocr_vl,
+                ready = { directory -> serverIn(File(directory, RUNTIME_DIRECTORY)) != null },
+            )
+        }
 
     /**
      * ONNX Runtime's WebGPU execution provider: its wheel, unpacked into `runtime/` before the
@@ -206,7 +210,7 @@ class AiModelStore internal constructor(
             val textState = verifyBundledTextModel()
             val formula = FormulaEngine.entries.associateWith { verifyInstalledPackage(packages.getValue(it)) }
             val layout = verifyInstalledPackage(layoutPackage)
-            val reader = verifyInstalledPackage(readerPackage)
+            val reader = readerPackage?.let(::verifyInstalledPackage) ?: AiModelInstallState.NotInstalled
             val gpu = gpuPackage?.let(::verifyInstalledPackage) ?: AiModelInstallState.NotInstalled
             val choices = runCatching { preferences.load() }
                 .onFailure { log.failure("ai", "model preferences read", it) }
@@ -234,7 +238,8 @@ class AiModelStore internal constructor(
             }
             log.event("ai") {
                 "models checked: ocr=${textState.label()}, installed=${installed.joinToString { it.name }}, " +
-                    "in use=${_state.value.formulaEngine.name}, layout=${layout.label()}, reader=${reader.label()}, " +
+                    "in use=${_state.value.formulaEngine.name}, layout=${layout.label()}, " +
+                    "reader=${if (readerPackage == null) "none for this platform" else reader.label()}, " +
                     "gpu=${if (gpuPackage == null) "none for this platform" else gpu.label()}" +
                     if (_state.value.graphicsCardEnabled) "" else " (turned off)"
             }
@@ -250,10 +255,12 @@ class AiModelStore internal constructor(
     /** Downloads the picture layout model. Repeated requests share the active job. */
     override fun downloadPictureLayout() = start(PackageKey.Layout)
 
-    override val pictureReaderBytes: Long get() = readerPackage.totalBytes
+    override val pictureReaderBytes: Long get() = readerPackage?.totalBytes ?: 0L
 
-    /** Downloads PaddleOCR-VL and its runtime. Repeated requests share the active job. */
-    override fun downloadPictureReader() = start(PackageKey.Reader)
+    /** Downloads PaddleOCR-VL and its runtime. Repeated requests share the active job; a platform without it has nothing to fetch. */
+    override fun downloadPictureReader() {
+        if (readerPackage != null) start(PackageKey.Reader)
+    }
 
     override val gpuRuntimeBytes: Long get() = gpuPackage?.totalBytes ?: 0L
 
@@ -272,7 +279,7 @@ class AiModelStore internal constructor(
     private fun packageFor(key: PackageKey): ModelPackage = when (key) {
         is PackageKey.Formula -> packages.getValue(key.engine)
         PackageKey.Layout -> layoutPackage
-        PackageKey.Reader -> readerPackage
+        PackageKey.Reader -> checkNotNull(readerPackage)
         PackageKey.Gpu -> checkNotNull(gpuPackage)
     }
 
@@ -485,6 +492,7 @@ class AiModelStore internal constructor(
      * a server already running keeps its files open until it stops. Never fetched unasked.
      */
     override fun deletePictureReader() {
+        val readerPackage = readerPackage ?: return
         if (_state.value.pictureReader != AiModelInstallState.Installed) return
         _state.update { it.copy(pictureReader = AiModelInstallState.NotInstalled) }
         log.event("ai") { "picture reader deleted" }
@@ -560,7 +568,7 @@ class AiModelStore internal constructor(
     /** PaddleOCR-VL's verified files and the runtime's server, or null until the package is installed. */
     fun installedPictureReader(): PictureReaderFiles? {
         if (_state.value.pictureReader != AiModelInstallState.Installed) return null
-        val directory = readerPackage.directory
+        val directory = (readerPackage ?: return null).directory
         val server = serverIn(File(directory, RUNTIME_DIRECTORY)) ?: return null
         return PictureReaderFiles(
             model = File(directory, AiModelCatalog.PICTURE_READER_MODEL.fileName),
@@ -720,7 +728,7 @@ class AiModelStore internal constructor(
 
     /** A process kill cannot run the coroutine's cleanup block, so discard its private staging dir. */
     private fun cleanupStaleDownloads() {
-        val prefixes = (packages.values + layoutPackage + readerPackage + listOfNotNull(gpuPackage)).map { ".${it.directory.name}-" }
+        val prefixes = (packages.values + layoutPackage + listOfNotNull(readerPackage, gpuPackage)).map { ".${it.directory.name}-" }
         modelsRoot.listFiles()
             ?.filter { file -> prefixes.any(file.name::startsWith) && file.name.endsWith(".part") }
             ?.forEach(File::deleteRecursively)

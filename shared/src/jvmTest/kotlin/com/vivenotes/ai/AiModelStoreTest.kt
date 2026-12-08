@@ -753,7 +753,7 @@ class AiModelStoreTest {
             assertEquals(AiModelInstallState.NotInstalled, settle(store).pictureReader)
             assertNull(store.installedPictureReader())
         }
-        assertTrue("fetched $attempted", AiModelCatalog.pictureReaderArtifacts(windows = false).none { it.fileName in attempted })
+        assertTrue("fetched $attempted", AiModelCatalog.pictureReaderArtifacts(windows = false, arch = "amd64").none { it.fileName in attempted })
     }
 
     @Test
@@ -770,9 +770,9 @@ class AiModelStoreTest {
             assertEquals(AiModelCatalog.PICTURE_READER_MODEL.bytes, files.model.length())
             assertEquals(File(slot, AiModelCatalog.PICTURE_READER_PROJECTOR.fileName), files.projector)
             assertEquals(File(slot, "runtime/llama-b12823/llama-server"), files.server)
-            assertEquals(AiModelCatalog.pictureReaderBytes(windows = false), store.pictureReaderBytes)
+            assertEquals(AiModelCatalog.pictureReaderBytes(windows = false, arch = "amd64"), store.pictureReaderBytes)
         }
-        assertEquals(AiModelCatalog.pictureReaderArtifacts(windows = false).map { it.fileName }.toSet(), attempted.toSet())
+        assertEquals(AiModelCatalog.pictureReaderArtifacts(windows = false, arch = "amd64").map { it.fileName }.toSet(), attempted.toSet())
         assertEquals(listOf(AiModelCatalog.PICTURE_READER_RUNTIME_LINUX.fileName), unpacked.toList())
 
         store(root).use { store -> assertEquals(AiModelInstallState.Installed, settle(store).pictureReader) }
@@ -782,9 +782,26 @@ class AiModelStoreTest {
     fun windowsDownloadsItsOwnRuntime() = runBlocking<Unit> {
         store(downloader = writing, windows = true).use { store ->
             settle(store)
-            assertEquals(AiModelCatalog.pictureReaderBytes(windows = true), store.pictureReaderBytes)
+            assertEquals(AiModelCatalog.pictureReaderBytes(windows = true, arch = "amd64"), store.pictureReaderBytes)
         }
-        assertTrue(AiModelCatalog.pictureReaderArtifacts(windows = true).contains(AiModelCatalog.PICTURE_READER_RUNTIME_WINDOWS))
+        assertTrue(AiModelCatalog.pictureReaderArtifacts(windows = true, arch = "amd64").contains(AiModelCatalog.PICTURE_READER_RUNTIME_WINDOWS))
+    }
+
+    /** PaddleOCR-VL is x86-64 only: an ARM computer has nothing to offer, fetch, find or delete. */
+    @Test
+    fun anArmComputerOffersNoPictureReader() = runBlocking<Unit> {
+        val lines = Collections.synchronizedList(mutableListOf<String>())
+        store(downloader = writing, arch = "aarch64", log = DebugLog(true) { lines += it }).use { store ->
+            assertEquals(AiModelInstallState.NotInstalled, settle(store).pictureReader)
+            assertEquals(0L, store.pictureReaderBytes)
+            store.downloadPictureReader()
+            store.deletePictureReader()
+            delay(SETTLE_GRACE_MS)
+            assertEquals(AiModelInstallState.NotInstalled, store.state.value.pictureReader)
+            assertNull(store.installedPictureReader())
+        }
+        assertEquals(emptyList<String>(), attempted.toList())
+        assertTrue(lines.toString(), lines.any { "reader=none for this platform" in it })
     }
 
     @Test
@@ -844,7 +861,7 @@ class AiModelStoreTest {
             assertTrue(artifact.url.endsWith(artifact.fileName))
             assertTrue(artifact.archive)
         }
-        (listOf(true, false).flatMap { AiModelCatalog.pictureReaderArtifacts(it) }).forEach { artifact ->
+        (listOf(true, false).flatMap { AiModelCatalog.pictureReaderArtifacts(it, arch = "amd64") }).forEach { artifact ->
             assertTrue(Regex("^[0-9a-f]{64}$").matches(artifact.sha256))
         }
     }

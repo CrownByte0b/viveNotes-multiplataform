@@ -418,14 +418,23 @@ object AiModelCatalog {
         archive = true,
     )
 
-    /** PaddleOCR-VL's package on this platform: the model, its projector and the runtime. */
-    fun pictureReaderArtifacts(windows: Boolean): List<ModelArtifact> = listOf(
-        PICTURE_READER_MODEL, PICTURE_READER_PROJECTOR,
-        if (windows) PICTURE_READER_RUNTIME_WINDOWS else PICTURE_READER_RUNTIME_LINUX,
-    )
+    /**
+     * PaddleOCR-VL's package on this platform, [arch] as the JVM's `os.arch` names it: the model, its
+     * projector and the runtime, on x86-64 only. ARM computers almost never have the graphics card of
+     * its own that PaddleOCR-VL needs, and no ARM build of the runtime has been tried with one, so
+     * there it is not offered. Windows on ARM runs the app's x64 build, which reports `amd64`.
+     */
+    fun pictureReaderArtifacts(windows: Boolean, arch: String): List<ModelArtifact> = when (arch.lowercase()) {
+        "amd64", "x86_64" -> listOf(
+            PICTURE_READER_MODEL, PICTURE_READER_PROJECTOR,
+            if (windows) PICTURE_READER_RUNTIME_WINDOWS else PICTURE_READER_RUNTIME_LINUX,
+        )
+        else -> emptyList()
+    }
 
-    /** PaddleOCR-VL's download on this platform, for its row in the Models pane. */
-    fun pictureReaderBytes(windows: Boolean): Long = pictureReaderArtifacts(windows).sumOf(ModelArtifact::bytes)
+    /** PaddleOCR-VL's download on this platform, for its row in the Models pane; zero where it is not offered. */
+    fun pictureReaderBytes(windows: Boolean, arch: String): Long =
+        pictureReaderArtifacts(windows, arch).sumOf(ModelArtifact::bytes)
 
     /**
      * ONNX Runtime's WebGPU execution provider, `onnxruntime-ep-webgpu` 0.6.0 (MIT), Microsoft's own
