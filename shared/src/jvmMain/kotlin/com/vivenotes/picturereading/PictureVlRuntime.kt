@@ -49,7 +49,10 @@ fun chooseVlDevice(listing: String): String? = vlDevices(listing)
     }.thenBy { it.memoryMib })
     ?.id
 
-/** The arguments llama-server is started with: loopback only, every layer on [device], special tokens kept. */
+/**
+ * The arguments llama-server is started with: loopback only, every layer on [device], special tokens
+ * kept, no prompt cache.
+ */
 fun vlServerCommand(files: AiModelStore.PictureReaderFiles, device: String, port: Int): List<String> = listOf(
     files.server.absolutePath,
     "-m", files.model.absolutePath,
@@ -60,6 +63,10 @@ fun vlServerCommand(files: AiModelStore.PictureReaderFiles, device: String, port
     "-ngl", "99",
     "-c", "16384",
     "-np", "4",
+    // Every picture is new, so the prompt cache never has a reading to reuse; on, as by default, it
+    // kept each one in the computer's memory up to 8 GiB: 3.6 GB after 48 pages, 1.7 GB without it,
+    // the same readings as fast (2026-12-08).
+    "--cache-ram", "0",
     "--temp", "0",
     // Without it the server drops `<|LOC_n|>` from Spotting's answer, and every line loses its place.
     "-sp",
@@ -184,6 +191,10 @@ object NativeVlServerLauncher : VlServerLauncher {
         if (!windows) {
             val existing = environment()["LD_LIBRARY_PATH"]
             environment()["LD_LIBRARY_PATH"] = if (existing.isNullOrBlank()) folder.path else folder.path + File.pathSeparator + existing
+            // glibc gives the server's threads memory pools of their own and seldom hands them back:
+            // with two pools it held 0.9 GB after 48 pages instead of 1.7 GB, as fast. A value set
+            // in the app's environment is kept.
+            environment().putIfAbsent("MALLOC_ARENA_MAX", "2")
         }
     }
 

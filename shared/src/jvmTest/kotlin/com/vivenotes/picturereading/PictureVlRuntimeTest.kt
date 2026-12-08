@@ -65,6 +65,30 @@ class PictureVlRuntimeTest {
         assertTrue("-sp" in command && "--offline" in command)
     }
 
+    /** Every picture is new, so the prompt cache only held memory: 3.6 GB after 48 pages, 1.7 GB without it. */
+    @Test
+    fun `the server keeps no prompt cache`() {
+        val command = vlServerCommand(files, "Vulkan0", 4321)
+
+        assertEquals("0", command[command.indexOf("--cache-ram") + 1])
+    }
+
+    /** glibc's per-thread memory pools held 1.7 GB of the server's memory where two pools held 0.9 GB. */
+    @Test
+    fun `on Linux the server runs with two memory pools beside its own libraries`() {
+        org.junit.Assume.assumeTrue(linux && System.getenv("MALLOC_ARENA_MAX") == null)
+        val log = File(temporary.root, "paddleocr-vl.log")
+        val process = NativeVlServerLauncher.start(listOf("/usr/bin/env"), log)
+        try {
+            val lines = waitFor { log.takeIf(File::isFile)?.readLines()?.takeIf { it.any { line -> line.startsWith("MALLOC_ARENA_MAX=") } } }
+
+            assertTrue(lines.toString(), "MALLOC_ARENA_MAX=2" in lines)
+            assertTrue(lines.toString(), lines.any { it.startsWith("LD_LIBRARY_PATH=/usr/bin") })
+        } finally {
+            process.stop()
+        }
+    }
+
     /** Starts a loopback health endpoint on the port it is told, as llama-server would. */
     private class FakeLauncher(private val listing: String?, private val answers: Boolean = true) : VlServerLauncher {
         val started = mutableListOf<List<String>>()
