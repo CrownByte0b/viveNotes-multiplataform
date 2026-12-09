@@ -171,9 +171,9 @@ data class WorkspaceState(
     val selectedPageId: String,
     /** Document first: the app opens ready for writing. */
     val activeTab: RibbonTab = RibbonTab.Document,
-    /** The notebook pane: the top bar's navigation button and a swipe left across it. */
+    /** The notebook pane: the top bar's navigation button, a swipe left across it, its divider. */
     val navigationVisible: Boolean = true,
-    /** The page list can also be closed by collapsing its divider. */
+    /** The page list: a swipe left across it or its divider; independent of the notebook pane. */
     val pageListVisible: Boolean = true,
     val notebookPaneWidth: Float = 232f,
     val pagePaneWidth: Float = 260f,

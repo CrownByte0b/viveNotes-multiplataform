@@ -347,10 +347,10 @@ class WorkspaceScreenTest {
 
         runOnIdle {
             assertFalse(observed.navigationVisible)
-            assertFalse(observed.pageListVisible)
+            assertTrue(observed.pageListVisible)
         }
         onNodeWithTag(WorkspaceTestTags.NotebookPane).assertDoesNotExist()
-        onNodeWithTag(WorkspaceTestTags.PagePane).assertDoesNotExist()
+        onNodeWithTag(WorkspaceTestTags.PagePane).assertIsDisplayed()
     }
 
     @Test

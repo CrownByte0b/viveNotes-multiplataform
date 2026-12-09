@@ -77,7 +77,7 @@ internal fun NotebookPane(
     requests: NavigationRequests,
     navigation: NavigationActions,
     onSelectSection: (String) -> Unit,
-    /** A finger swiped the pane away to the left. */
+    /** A finger or the mouse swiped the pane away to the left. */
     onSwipeAway: () -> Unit = {},
     width: Dp = NotebookPaneWidth,
 ) {

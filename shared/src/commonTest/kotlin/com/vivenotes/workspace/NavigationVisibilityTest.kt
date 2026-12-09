@@ -3,28 +3,29 @@ package com.vivenotes.workspace
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** Navigation closing rules, including the desktop's coupled notebook/page close action. */
+/** Navigation closing rules: the notebook pane and the page list close independently. */
 class NavigationVisibilityTest {
     private val shown = WorkspaceState.demo()
 
     @Test
-    fun closingTheNotebookPaneAlsoClosesThePageList() {
+    fun closingTheNotebookPaneLeavesThePageListOpen() {
         val hidden = shown.hideNotebookPane()
-        assertEquals(false to false, hidden.navigationVisible to hidden.pageListVisible)
+        assertEquals(false to true, hidden.navigationVisible to hidden.pageListVisible)
     }
 
     @Test
-    fun swipingThePageListAwayTakesBothPanesAndTheButtonBringsBothBack() {
-        val hidden = shown.hideNavigation()
-        assertEquals(false to false, hidden.navigationVisible to hidden.pageListVisible)
-        val back = hidden.toggleNavigation()
-        assertEquals(true to true, back.navigationVisible to back.pageListVisible)
+    fun swipingThePageListAwayLeavesTheNotebooksAndTheButtonBringsItBack() {
+        val hidden = shown.hidePageList()
+        assertEquals(true to false, hidden.navigationVisible to hidden.pageListVisible)
+        val notebooksClosed = hidden.toggleNavigation()
+        assertEquals(false to false, notebooksClosed.navigationVisible to notebooksClosed.pageListVisible)
+        assertEquals(shown, notebooksClosed.toggleNavigation())
     }
 
     @Test
-    fun theButtonClosesAndReopensBothPanes() {
+    fun theButtonClosesOnlyTheNotebooksAndReopensThem() {
         val toggled = shown.toggleNavigation()
-        assertEquals(false to false, toggled.navigationVisible to toggled.pageListVisible)
+        assertEquals(false to true, toggled.navigationVisible to toggled.pageListVisible)
         assertEquals(shown, toggled.toggleNavigation())
     }
 
@@ -35,11 +36,12 @@ class NavigationVisibilityTest {
     }
 
     @Test
-    fun collapsingNotebooksClosesBothAndRetainsTheirLastWidths() {
+    fun collapsingNotebooksLeavesPagesOpenAndRetainsBothWidths() {
         val resized = shown.resizeNotebookPane(410f).resizePagePane(320f)
         for (width in listOf(0f, -200f)) {
             val closed = resized.resizeNotebookPane(width)
-            assertEquals(false to false, closed.navigationVisible to closed.pageListVisible)
+            assertEquals(false to true, closed.navigationVisible to closed.pageListVisible)
+            assertEquals(410f to 320f, closed.notebookPaneWidth to closed.pagePaneWidth)
             assertEquals(resized, closed.toggleNavigation())
         }
     }
@@ -72,8 +74,9 @@ class NavigationVisibilityTest {
     }
 
     @Test
-    fun restoringAPreviouslyHiddenNotebookAlsoRestoresPages() {
-        val legacyPartial = shown.copy(navigationVisible = false, pageListVisible = true)
-        assertEquals(shown, legacyPartial.toggleNavigation())
+    fun reopeningTheNotebooksAlsoReopensAClosedPageList() {
+        for (pages in listOf(true, false)) {
+            assertEquals(shown, shown.copy(navigationVisible = false, pageListVisible = pages).toggleNavigation())
+        }
     }
 }

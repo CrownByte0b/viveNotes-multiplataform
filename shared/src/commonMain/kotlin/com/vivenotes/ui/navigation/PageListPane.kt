@@ -89,7 +89,7 @@ internal fun PageListPane(
     requests: NavigationRequests,
     navigation: NavigationActions,
     onSelectPage: (String) -> Unit,
-    /** A finger swiped the pane away to the left, taking the notebook pane with it. */
+    /** A finger or the mouse swiped the pane away to the left; the notebook pane stays. */
     onSwipeAway: () -> Unit = {},
     width: Dp = PagePaneWidth,
 ) {

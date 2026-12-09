@@ -57,14 +57,14 @@ class SectionTabsBarTest {
         onNodeWithTag(NavigationTestTags.sectionTab("chapter-2")).assertTextContains("Series")
     }
 
-    /** The header's navigation toggle hides the strip the way it hides the notebook pane. */
+    /** The header's navigation toggle hides the strip the way it hides the notebook pane; pages stay. */
     @Test
     fun theNavigationToggleHidesTheStrip() = runDesktopComposeUiTest(width = 1600, height = 900) {
         setWorkspace()
         onNodeWithTag(NavigationTestTags.SectionTabs).assertIsDisplayed()
         onNodeWithTag(WorkspaceTestTags.NavigationToggle).performClick()
         onNodeWithTag(NavigationTestTags.SectionTabs).assertDoesNotExist()
-        onNodeWithTag(WorkspaceTestTags.PagePane).assertDoesNotExist()
+        onNodeWithTag(WorkspaceTestTags.PagePane).assertIsDisplayed()
         onNodeWithTag(WorkspaceTestTags.NavigationToggle).performClick()
         onNodeWithTag(NavigationTestTags.SectionTabs).assertIsDisplayed()
         onNodeWithTag(WorkspaceTestTags.PagePane).assertIsDisplayed()

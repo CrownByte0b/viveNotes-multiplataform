@@ -4,13 +4,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipeLeft
@@ -31,30 +29,28 @@ import kotlin.test.assertEquals
 class PaneTouchTest {
 
     @Test
-    fun aFingerSwipesTheNotebookPaneAwayButAMouseDragDoesNot() = runDesktopComposeUiTest(width = 1400, height = 900) {
+    fun aFingerSwipesTheNotebookPaneAwayAndLeavesThePageList() = runDesktopComposeUiTest(width = 1400, height = 900) {
         var observed = WorkspaceState.demo()
         setWorkspace(observed) { observed = it }
 
-        onNodeWithTag(WorkspaceTestTags.NotebookPane).performMouseInput {
-            moveTo(centerRight - Offset(10f, 0f)); press(); moveTo(centerLeft + Offset(10f, 0f)); release(); exit()
-        }
-        onNodeWithTag(WorkspaceTestTags.NotebookPane).assertExists()
-
         onNodeWithTag(WorkspaceTestTags.NotebookPane).performTouchInput { swipeLeft() }
         onNodeWithTag(WorkspaceTestTags.NotebookPane).assertDoesNotExist()
-        onNodeWithTag(WorkspaceTestTags.PagePane).assertDoesNotExist()
-        runOnIdle { assertEquals(false to false, observed.navigationVisible to observed.pageListVisible) }
+        onNodeWithTag(WorkspaceTestTags.PagePane).assertExists()
+        runOnIdle { assertEquals(false to true, observed.navigationVisible to observed.pageListVisible) }
     }
 
     @Test
-    fun swipingThePageListAwayHidesBothAndTheNavigationButtonBringsThemBack() =
+    fun swipingThePageListAwayLeavesTheNotebooksAndTheNavigationButtonBringsItBack() =
         runDesktopComposeUiTest(width = 1400, height = 900) {
             setWorkspace(WorkspaceState.demo())
 
             onNodeWithTag(WorkspaceTestTags.PagePane).performTouchInput { swipeLeft() }
             onNodeWithTag(WorkspaceTestTags.PagePane).assertDoesNotExist()
-            onNodeWithTag(WorkspaceTestTags.NotebookPane).assertDoesNotExist()
+            onNodeWithTag(WorkspaceTestTags.NotebookPane).assertExists()
 
+            // The button puts the notebooks away too; pressed again it brings both back.
+            onNodeWithTag(WorkspaceTestTags.NavigationToggle).performClick()
+            onNodeWithTag(WorkspaceTestTags.NotebookPane).assertDoesNotExist()
             onNodeWithTag(WorkspaceTestTags.NavigationToggle).performClick()
             onNodeWithTag(WorkspaceTestTags.PagePane).assertExists()
             onNodeWithTag(WorkspaceTestTags.NotebookPane).assertExists()

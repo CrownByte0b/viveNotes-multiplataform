@@ -118,6 +118,24 @@ class AdaptiveWorkspaceTest {
     }
 
     @Test
+    fun aMouseSwipeLeftClosesTheOverlayAndLeavesTheDockedSettings() = runDesktopComposeUiTest(width = 1400, height = 800) {
+        val width = mutableStateOf(900)
+        var observed = WorkspaceState.demo()
+        workspace(width) { observed = it }
+
+        onNodeWithTag(WorkspaceTestTags.NavigationToggle).performClick()
+        onNodeWithTag(WorkspaceTestTags.NavigationOverlay).assertIsDisplayed()
+        onNodeWithTag(WorkspaceTestTags.NotebookPane).performMouseInput {
+            moveTo(centerRight - Offset(10f, 0f)); press()
+            repeat(12) { moveBy(Offset(-150f / 12, 0f)) }
+            release()
+        }
+
+        onNodeWithTag(WorkspaceTestTags.NavigationOverlay).assertDoesNotExist()
+        runOnIdle { assertTrue(observed.navigationVisible && observed.pageListVisible) }
+    }
+
+    @Test
     fun theOverlayFitsAWindowNarrowerThanBothPanes() = runDesktopComposeUiTest(width = 1400, height = 800) {
         val width = mutableStateOf(480)
         workspace(width)

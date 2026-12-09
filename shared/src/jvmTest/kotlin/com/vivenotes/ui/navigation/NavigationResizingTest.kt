@@ -49,7 +49,7 @@ class NavigationResizingTest {
     }
 
     @Test
-    fun menuOpenChangesToMenuWhenBothPanelsCloseAndReturnsOnReopen() =
+    fun menuOpenChangesToMenuWhenNotebooksCloseAndReturnsOnReopen() =
         runDesktopComposeUiTest(width = 1400, height = 900) {
             setWorkspace()
             val toggle = onNodeWithTag(WorkspaceTestTags.NavigationToggle)
@@ -57,7 +57,7 @@ class NavigationResizingTest {
             val openIcon = iconPixels()
             toggle.performClick().assertIsNotSelected()
             onNodeWithTag(WorkspaceTestTags.NotebookPane).assertDoesNotExist()
-            onNodeWithTag(WorkspaceTestTags.PagePane).assertDoesNotExist()
+            onNodeWithTag(WorkspaceTestTags.PagePane).assertIsDisplayed()
             assertTrue(openIcon != iconPixels(), "open and closed must paint different symbols")
             toggle.performClick().assertIsSelected()
             onNodeWithTag(WorkspaceTestTags.NotebookPane).assertIsDisplayed()
@@ -101,7 +101,7 @@ class NavigationResizingTest {
         }
 
     @Test
-    fun collapsingNotebookDividerClosesBothAndCanBeReopened() =
+    fun collapsingNotebookDividerClosesOnlyNotebooksAndCanBeReopened() =
         runDesktopComposeUiTest(width = 1400, height = 900) {
             setWorkspace()
             val initialWidth = bounds(WorkspaceTestTags.NotebookPane).width
@@ -109,7 +109,7 @@ class NavigationResizingTest {
                 moveTo(center); press(); moveBy(Offset(-150f, 0f)); moveBy(Offset(-250f, 0f)); release()
             }
             onNodeWithTag(WorkspaceTestTags.NotebookPane).assertDoesNotExist()
-            onNodeWithTag(WorkspaceTestTags.PagePane).assertDoesNotExist()
+            onNodeWithTag(WorkspaceTestTags.PagePane).assertIsDisplayed()
             saveWorkspace("navigation-closed.png")
             onNodeWithTag(WorkspaceTestTags.NavigationToggle).assertIsNotSelected().performClick()
             onNodeWithTag(WorkspaceTestTags.NotebookPane).assertIsDisplayed()

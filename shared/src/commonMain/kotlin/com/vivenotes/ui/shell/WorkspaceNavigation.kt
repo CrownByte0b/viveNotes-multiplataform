@@ -24,8 +24,8 @@ import com.vivenotes.ui.navigation.PageListPane
 import com.vivenotes.ui.theme.LocalDesktopColors
 import com.vivenotes.workspace.NavigationActions
 import com.vivenotes.workspace.WorkspaceState
-import com.vivenotes.workspace.hideNavigation
 import com.vivenotes.workspace.hideNotebookPane
+import com.vivenotes.workspace.hidePageList
 import com.vivenotes.workspace.resizeNotebookPane
 import com.vivenotes.workspace.resizePagePane
 
@@ -48,7 +48,6 @@ internal fun RowScope.WorkspaceNavigation(
     onCloseOverlay: (() -> Unit)? = null,
 ) {
     val currentState by rememberUpdatedState(state)
-    val hide: () -> Unit = onCloseOverlay ?: { onStateChange { it.hideNavigation() } }
     AnimatedVisibility(
         visible = showNotebookPane,
         enter = expandHorizontally(animationSpec = paneMotion),
@@ -94,7 +93,7 @@ internal fun RowScope.WorkspaceNavigation(
                     onStateChange { it.selectPage(id) }
                     onCloseOverlay?.invoke()
                 },
-                onSwipeAway = hide,
+                onSwipeAway = onCloseOverlay ?: { onStateChange { it.hidePageList() } },
                 width = widths.pages.dp,
             )
             NavigationDivider(
