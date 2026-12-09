@@ -156,6 +156,8 @@ internal fun WorkspaceContent(
             search.pictureHighlights(pagePictures, searchQuery.trim()).collect { pictureHighlights.value = it }
         }
     }
+    /** The navigation panes lying over the page, in a window too narrow to dock them. */
+    var navigationOverlay by remember { mutableStateOf(false) }
     var notebookConfirmation by remember { mutableStateOf<String?>(null) }
     var confirmRevision by remember { mutableStateOf(false) }
     fun togglePane(pane: DockedPane) {
@@ -246,11 +248,18 @@ internal fun WorkspaceContent(
             openPane = DockedPane.Search
             searchFocusTick++
         } })
+    LaunchedEffect(navigationOverlay) {
+        if (navigationOverlay) debugLog.event("navigation") { "panes opened over the page" }
+    }
     LaunchedEffect(state.navigationVisible, state.pageListVisible) {
         debugLog.event("navigation") { "visibility notebooks=${state.navigationVisible} pages=${state.pageListVisible}" }
     }
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val notebookNavigationAvailable = horizontalTabs || maxWidth >= 1040.dp
+        val docked = navigationDocked(maxWidth, horizontalTabs)
+        LaunchedEffect(docked) {
+            if (docked && navigationOverlay) navigationOverlay = false
+            debugLog.event("navigation") { "panes ${if (docked) "docked" else "over the page"} width=${maxWidth.value.toInt()}dp" }
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -259,7 +268,10 @@ internal fun WorkspaceContent(
                 // here ahead of the focused control, after it below, and in the text box being edited.
                 .onPreviewKeyEvent { event ->
                     shortcutKeys.dismiss(event) {
-                        if (state.filePane.docked && fileActions != null) {
+                        if (navigationOverlay) {
+                            navigationOverlay = false
+                            true
+                        } else if (state.filePane.docked && fileActions != null) {
                             fileActions.closePane()
                             // A File pane may be covering a previously selected settings/search pane.
                             openPane = null
@@ -281,8 +293,11 @@ internal fun WorkspaceContent(
         ) {
             TopNavigation(
                 activeTab = state.activeTab,
-                navigationVisible = state.navigationVisible && notebookNavigationAvailable,
-                onToggleNavigation = { onStateChange { it.toggleNavigation() } },
+                navigationVisible = if (docked) state.navigationVisible else navigationOverlay,
+                onToggleNavigation = {
+                    if (docked) onStateChange { it.toggleNavigation() }
+                    else navigationOverlay = !navigationOverlay
+                },
                 onTabPress = { tabTextSelection = state.focusedTextOutlineId?.let { it to state.editorSelection } },
                 onSelectTab = { tab ->
                     val captured = tabTextSelection
@@ -358,8 +373,8 @@ internal fun WorkspaceContent(
             }
 
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val showNotebookPane = maxWidth >= 1040.dp && state.navigationVisible && !horizontalTabs
-                val showPagePane = maxWidth >= 760.dp && state.pageListVisible
+                val showNotebookPane = docked && state.navigationVisible && !horizontalTabs
+                val showPagePane = docked && state.pageListVisible
                 val paneMotion = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
                 val dockedWidth = when {
                     state.filePane.docked && fileActions != null -> ToolPaneWidth + 1.dp
@@ -485,6 +500,17 @@ internal fun WorkspaceContent(
                     )
 
                 }
+                if (!docked) NavigationOverlay(
+                    visible = navigationOverlay,
+                    onDismiss = { navigationOverlay = false },
+                    state = state,
+                    onStateChange = onStateChange,
+                    horizontalTabs = horizontalTabs,
+                    paneMotion = paneMotion,
+                    navigationRequests = navigationRequests,
+                    navigation = navigation,
+                    debugLog = debugLog,
+                )
             }
         }
         if (calculatorOpen && formulaReady && drawMath != null) FloatingCalculator(state.inkSettings,

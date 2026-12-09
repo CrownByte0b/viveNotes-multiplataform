@@ -600,6 +600,10 @@
     <string name="content_hit_from_handwriting">Read from handwriting</string>
     <string name="hide_notebook_navigation">Hide notebook navigation</string>
     <string name="show_notebook_navigation">Show notebook navigation</string>
+    <string name="close_notebook_navigation">Close notebook navigation</string>
+    <string name="ribbon_tabs_menu">Ribbon tab: %1$s</string>
+    <string name="more_ribbon_commands">More commands</string>
+    <string name="fewer_ribbon_commands">Fewer commands</string>
     <string name="resize_notebook_panel">Resize notebook panel</string>
     <string name="resize_pages_panel">Resize pages panel</string>
     <string name="vivenotes">ViveNotes</string>

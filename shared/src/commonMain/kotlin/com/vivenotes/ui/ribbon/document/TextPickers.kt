@@ -110,6 +110,7 @@ internal fun RibbonPicker(
                     .semantics { contentDescription = label },
                 enabled = enabled,
                 dropdown = true,
+                describeWhenCompact = false,
                 onClick = {
                         if (selectionAtOpen == null) selectionAtOpen = selection
                         expanded = true
@@ -280,6 +281,7 @@ internal fun StylesPicker(
                 active = current != BlockType.Paragraph,
                 enabled = enabled,
                 dropdown = true,
+                describeWhenCompact = false,
             ) {
                 Icon(icon, contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(18.dp))
             }

@@ -1,16 +1,8 @@
 package com.vivenotes.ui.shell
 
 import com.vivenotes.localization.Strings
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
@@ -20,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -66,7 +57,6 @@ internal fun TopNavigation(
     /** Whether the first launch's setup is running in the background: shows [FirstLaunchBadge]. */
     firstLaunchRunning: Boolean = false,
 ) {
-    val currentTabPress by rememberUpdatedState(onTabPress)
     Surface(modifier = Modifier.testTag(WorkspaceTestTags.HeaderBar),
         color = LocalDesktopColors.current.headerBar, shadowElevation = 1.dp) {
         Row(
@@ -95,37 +85,7 @@ internal fun TopNavigation(
                 modifier = Modifier.testTag(WorkspaceTestTags.StructuralRedo)) {
                 Icon(ShellSymbols.Redo, contentDescription = null, modifier = Modifier.size(18.dp))
             }
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()).pointerInput(Unit) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            currentTabPress()
-                            waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                        }
-                    },
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    RibbonTab.entries.forEach { tab ->
-                        val isSelected = activeTab == tab
-                        Surface(
-                            onClick = { onSelectTab(tab) },
-                            color = if (isSelected) LocalDesktopColors.current.selection
-                                else LocalDesktopColors.current.headerBar,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier
-                                .testTag(WorkspaceTestTags.ribbonTab(tab))
-                                .semantics { selected = isSelected },
-                        ) {
-                            Text(
-                                tab.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-                }
-            }
+            TopTabs(activeTab, onSelectTab, onTabPress, Modifier.weight(1f))
             // After the tabs, before Search: the tabs centre in what is left beside it.
             if (firstLaunchRunning) FirstLaunchBadge()
             TooltipIconButton(Strings.search_notebook, onClick = onSearch, enabled = searchAvailable,

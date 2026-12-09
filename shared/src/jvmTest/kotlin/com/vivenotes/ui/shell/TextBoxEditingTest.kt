@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
+import com.vivenotes.ui.ribbon.ribbonCommand
 import com.vivenotes.data.TextClipboard
 import com.vivenotes.data.LocalTextClipboard
 import androidx.compose.ui.semantics.SemanticsActions
@@ -30,7 +31,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
@@ -304,7 +304,7 @@ class TextBoxEditingTest {
         assertPasted("Ctrl+V", formatted)
 
         newLine()
-        onNodeWithTag(DocumentRibbonTags.Paste).performScrollTo().performClick()
+        ribbonCommand(DocumentRibbonTags.Paste).performClick()
         assertPasted("ribbon Paste", formatted)
 
         newLine()

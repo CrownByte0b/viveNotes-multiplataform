@@ -40,8 +40,15 @@ internal fun RowScope.WorkspaceNavigation(
     navigationRequests: NavigationRequests,
     navigation: NavigationActions,
     debugLog: DebugLog,
+    /**
+     * Set while the panes lie over the page in a narrow window ([NavigationOverlay]): choosing a
+     * page, swiping the panes away or dragging one shut calls it to close them, rather than putting
+     * the docked panes away.
+     */
+    onCloseOverlay: (() -> Unit)? = null,
 ) {
     val currentState by rememberUpdatedState(state)
+    val hide: () -> Unit = onCloseOverlay ?: { onStateChange { it.hideNavigation() } }
     AnimatedVisibility(
         visible = showNotebookPane,
         enter = expandHorizontally(animationSpec = paneMotion),
@@ -53,7 +60,7 @@ internal fun RowScope.WorkspaceNavigation(
                 requests = navigationRequests,
                 navigation = navigation,
                 onSelectSection = { id -> onStateChange { it.selectSection(id) } },
-                onSwipeAway = { onStateChange { it.hideNotebookPane() } },
+                onSwipeAway = onCloseOverlay ?: { onStateChange { it.hideNotebookPane() } },
                 width = widths.notebook.dp,
             )
             NavigationDivider(
@@ -62,7 +69,10 @@ internal fun RowScope.WorkspaceNavigation(
                 background = LocalDesktopColors.current.sidebar,
                 label = Strings.resize_notebook_panel,
                 tag = WorkspaceTestTags.NotebookDivider,
-                onResize = { width, restore -> onStateChange { it.resizeNotebookPane(width, restore) } },
+                onResize = { width, restore ->
+                    if (onCloseOverlay != null && width <= 0f) onCloseOverlay()
+                    else onStateChange { it.resizeNotebookPane(width, restore) }
+                },
                 onResizeFinished = {
                     debugLog.event("navigation") { "notebooks resized width=${currentState.notebookPaneWidth} open=${currentState.navigationVisible}" }
                 },
@@ -80,8 +90,11 @@ internal fun RowScope.WorkspaceNavigation(
                 selectedPageId = state.selectedPageId,
                 requests = navigationRequests,
                 navigation = navigation,
-                onSelectPage = { id -> onStateChange { it.selectPage(id) } },
-                onSwipeAway = { onStateChange { it.hideNavigation() } },
+                onSelectPage = { id ->
+                    onStateChange { it.selectPage(id) }
+                    onCloseOverlay?.invoke()
+                },
+                onSwipeAway = hide,
                 width = widths.pages.dp,
             )
             NavigationDivider(
@@ -90,7 +103,10 @@ internal fun RowScope.WorkspaceNavigation(
                 background = MaterialTheme.colorScheme.surfaceContainerHigh,
                 label = Strings.resize_pages_panel,
                 tag = WorkspaceTestTags.PageDivider,
-                onResize = { width, restore -> onStateChange { it.resizePagePane(width, restore) } },
+                onResize = { width, restore ->
+                    if (onCloseOverlay != null && width <= 0f) onCloseOverlay()
+                    else onStateChange { it.resizePagePane(width, restore) }
+                },
                 onResizeFinished = {
                     debugLog.event("navigation") { "pages resized width=${currentState.pagePaneWidth} open=${currentState.pageListVisible}" }
                 },

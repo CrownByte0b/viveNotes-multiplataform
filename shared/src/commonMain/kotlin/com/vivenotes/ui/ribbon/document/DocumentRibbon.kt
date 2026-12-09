@@ -107,7 +107,7 @@ internal fun DocumentRibbon(
     RibbonBar(Modifier.captureSelectionOnPress(richText?.selection) {
         selectionAtPress = it
         onSelectionCaptured()
-    }) {
+    }, onOverflowToggle = { takeSelection()?.let(commands.keepSelection) }) {
         RibbonIcon(if (textToolArmed) active.insertText else idle.insertText, Strings.text,
             selected = textToolArmed, tag = DocumentRibbonTags.Text, twoTone = true,
             onClick = commands.toggleTextTool)
