@@ -87,6 +87,21 @@ class DrawToolkitReferenceTest {
     }
 
     @Test
+    fun stabilizationListsFiveMillisecondsFirstAndStoresItsLevel() = runDesktopComposeUiTest(width = 700, height = 1100) {
+        // Level 6 (5 ms) is lighter than level 1 (20 ms), so it is shown as 1 and level 1 as 2.
+        val state = mutableStateOf(InkSettings())
+        setContent { ViveNotesTheme { PenKit(0, state.value, Color.White) { state.value = it } } }
+        onNodeWithTag(InkControlsTags.Stabilization).assertTextEquals("2")
+        onNodeWithTag(InkControlsTags.Stabilization).performClick()
+        for ((position, level) in InkPenSettings.STABILIZATION_STEPS.withIndex())
+            onNodeWithTag("${InkControlsTags.Stabilization}-option-$level")
+                .assertTextEquals(if (position == 0) "Off" else position.toString())
+        onNodeWithTag("${InkControlsTags.Stabilization}-option-6").performClick()
+        onNodeWithTag(InkControlsTags.Stabilization).assertTextEquals("1")
+        runOnIdle { assertEquals(6, state.value.pen.stabilization) }
+    }
+
+    @Test
     fun tableMatchesTheReferenceAndItsCountAndFillPickersUpdateThePreview() = runDesktopComposeUiTest(width = 700, height = 1100) {
         val state = mutableStateOf(InkSettings())
         setContent {

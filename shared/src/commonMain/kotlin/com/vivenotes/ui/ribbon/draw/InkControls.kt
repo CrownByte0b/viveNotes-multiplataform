@@ -104,7 +104,8 @@ internal fun PenKit(index: Int, settings: InkSettings, canvasInk: Color, onChang
             Strings.how_much_harder_pressing_thickens_the_line_0_turns_off_pressure) {
             update(pen.copy(pressure = it))
         }
-        ToolkitNumberPicker(Strings.stabilization, pen.stabilization, 0..5, InkControlsTags.Stabilization,
+        ToolkitNumberPicker(Strings.stabilization, pen.stabilization, InkPenSettings.STABILIZATION_STEPS,
+            InkControlsTags.Stabilization,
             Strings.smooths_out_shake_a_little_goes_a_long_way_high_settings) { update(pen.copy(stabilization = it)) }
         Spacer(Modifier.height(2.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically,

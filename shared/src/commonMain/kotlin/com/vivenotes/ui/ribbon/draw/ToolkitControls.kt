@@ -121,19 +121,35 @@ internal fun ToolkitToggle(label: String, value: Boolean, tag: String, info: Str
 
 @Composable
 internal fun ToolkitNumberPicker(label: String, value: Int, range: IntRange, tag: String, info: String? = null,
-                                 onPick: (Int) -> Unit) {
+                                 onPick: (Int) -> Unit) =
+    ToolkitNumberPicker(label, value, range.toList(), { it }, tag, info, onPick)
+
+/**
+ * The same picker over stored values that are not in display order. Each value is shown as its
+ * position in [steps], and [onPick] receives the value itself; option tags name the value. Used by
+ * stabilization, where a lighter level added later took a higher number.
+ */
+@Composable
+internal fun ToolkitNumberPicker(label: String, value: Int, steps: List<Int>, tag: String, info: String? = null,
+                                 onPick: (Int) -> Unit) =
+    ToolkitNumberPicker(label, value, steps, { steps.indexOf(it).takeIf { i -> i >= 0 } ?: it }, tag, info, onPick)
+
+@Composable
+private fun ToolkitNumberPicker(label: String, value: Int, options: List<Int>, display: (Int) -> Int, tag: String,
+                                info: String?, onPick: (Int) -> Unit) {
     ToolkitSetting(label, info) {
         var open by remember { mutableStateOf(false) }
         Box {
             Box(Modifier.size(72.dp, 32.dp).clip(RoundedCornerShape(16.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 .clickable(role = Role.DropdownList) { open = true }.testTag(tag)
-                .semantics { contentDescription = label; stateDescription = value.toString() }, contentAlignment = Alignment.Center) {
-                Text(value.toString(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                .semantics { contentDescription = label; stateDescription = display(value).toString() }, contentAlignment = Alignment.Center) {
+                Text(display(value).toString(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             }
             ScaledDropdownMenu(open, { open = false }) {
-                range.forEach { option ->
-                    DropdownMenuItem(text = { Text(if (option == 0) Strings.off else option.toString()) },
+                options.forEach { option ->
+                    val shown = display(option)
+                    DropdownMenuItem(text = { Text(if (shown == 0) Strings.off else shown.toString()) },
                         modifier = Modifier.testTag("$tag-option-$option"),
                         onClick = { open = false; onPick(option) })
                 }

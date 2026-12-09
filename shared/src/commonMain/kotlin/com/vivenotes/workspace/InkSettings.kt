@@ -23,11 +23,23 @@ data class InkPenSettings(
     fun normalized(): InkPenSettings = copy(
         sizeDp = if (sizeDp.isFinite()) sizeDp.coerceIn(MIN_SIZE, MAX_SIZE) else 1.5f,
         colorArgb = colorArgb or 0xff000000.toInt(),
-        pressure = pressure.coerceIn(0, 5), stabilization = stabilization.coerceIn(0, 5),
+        pressure = pressure.coerceIn(0, 5), stabilization = stabilization.coerceIn(0, MAX_STABILIZATION),
     )
     companion object {
         const val MIN_SIZE = 1f
         const val MAX_SIZE = 8f
+
+        /** The highest stored stabilization level. It is not the strongest: see [STABILIZATION_STEPS]. */
+        const val MAX_STABILIZATION = 6
+
+        /**
+         * Stored stabilization levels in picker order, lightest first; ByteInk's
+         * `InkBrushCatalog.STABILIZATION_STEPS`, which common code cannot see. Level 6 (5 ms) is
+         * lighter than level 1 (20 ms) but came after 1–5 were stored on strokes, so it took the next
+         * number. The picker shows a position in this list and stores the level.
+         */
+        val STABILIZATION_STEPS = listOf(0, 6, 1, 2, 3, 4, 5)
+
         fun starting(index: Int) = InkPenSettings(
             colorArgb = listOf(0xff000000, 0xffe53935, 0xff1e88e5)[index.coerceIn(0, 2)].toInt(),
             colorFollowsTheme = index == 0,

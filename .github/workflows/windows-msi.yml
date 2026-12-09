@@ -24,7 +24,7 @@ jobs:
       packages: read
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      ORG_GRADLE_PROJECT_byteinkVersion: 0.2.1
+      ORG_GRADLE_PROJECT_byteinkVersion: 0.2.2
     defaults:
       run:
         shell: pwsh

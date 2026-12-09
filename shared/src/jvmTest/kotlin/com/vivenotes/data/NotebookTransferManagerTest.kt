@@ -845,6 +845,29 @@ class NotebookTransferManagerTest {
         assertEquals("The notebook contains invalid ink data.", failure.message)
     }
 
+    /** Level 6 (5 ms) is the lightest stabilization, numbered after 1–5; an archive carrying it imports. */
+    @Test
+    fun theFiveMillisecondStabilizationLevelImportsAndLevelsBeyondItAreRefused() = runBlocking<Unit> {
+        val notebookId = repository.createNotebook("Light")
+        val pageId = repository.createPage(repository.createSection(notebookId, "Section"), "Page")
+        val light = stroke(pageId, seq = 0, colorArgb = 0xFF000000.toInt()).copy(stabilization = 6)
+        db.inkStrokeDao().insert(light)
+
+        val destinationDb = openDatabase("light.db")
+        transfersFor(destinationDb, storeFor(destinationDb, "light"), "light")
+            .importNotebook(ByteArrayInputStream(export(notebookId)))
+        assertEquals(listOf(6), destinationDb.inkStrokeDao().byPage(pageId).map { it.stabilization })
+
+        db.inkStrokeDao().insert(stroke(pageId, seq = 1, colorArgb = 0xFF000000.toInt()).copy(stabilization = 7))
+        val refusedDb = openDatabase("beyond.db")
+        val failure = runCatching {
+            transfersFor(refusedDb, storeFor(refusedDb, "beyond"), "beyond")
+                .importNotebook(ByteArrayInputStream(export(notebookId)))
+        }.exceptionOrNull()
+        assertIs<NotebookTransferException>(failure)
+        assertEquals("The notebook contains invalid ink data.", failure.message)
+    }
+
     @Test
     fun inkRowsTravelByteForByte() = runBlocking<Unit> {
         val notebookId = repository.createNotebook("Ink")

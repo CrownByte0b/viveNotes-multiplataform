@@ -358,7 +358,8 @@ data class InkStrokeEntity(
     val colorFollowsTheme: Boolean? = null,
     val epsilon: Float,
     /**
-     * The pen's stabilization level when the stroke was drawn, 0–5.
+     * The pen's stabilization level when the stroke was drawn, 0–6. Level 6 is lighter than 1 —
+     * see `InkPenSettings.STABILIZATION_STEPS` for why it is numbered last.
      *
      * `InkCodec.inputModelFor` turns it into the `BrushFamily.InputModel` the stroke is rebuilt
      * through; a stroke's mesh is derived from its inputs via that model, so replaying with the

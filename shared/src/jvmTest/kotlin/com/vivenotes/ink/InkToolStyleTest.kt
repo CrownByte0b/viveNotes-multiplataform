@@ -25,6 +25,17 @@ class InkToolStyleTest {
     }
 
     @Test
+    fun stabilizationLevelsMatchTheCatalogAndLevelSixSurvivesNormalizing() {
+        // Common code keeps its own copy because it cannot see ByteInk; the two must not drift.
+        assertEquals(InkBrushCatalog.STABILIZATION_STEPS, InkPenSettings.STABILIZATION_STEPS)
+        assertEquals(InkBrushCatalog.MAX_STABILIZATION, InkPenSettings.MAX_STABILIZATION)
+        assertEquals(5, InkBrushCatalog.windowMillis(6))
+        assertEquals(6, InkPenSettings(stabilization = 6).normalized().stabilization)
+        assertEquals(6, InkPenSettings(stabilization = 9).normalized().stabilization)
+        assertEquals(6, InkSettings(pen = InkPenSettings(stabilization = 6)).inkToolStyle(InkTool.Pen, automatic).stabilization)
+    }
+
+    @Test
     fun aBrokenLineTypeDrawsTheDashedFamilyWhateverTheBrush() {
         for (brush in InkBrush.entries) for (type in LineType.entries.filter { it != LineType.Solid })
             assertEquals(InkBrushCatalog.DASHED_LINE,
@@ -38,7 +49,8 @@ class InkToolStyleTest {
         assertEquals(InkToolStyle(InkBrushCatalog.MARKER, 1.5f, automatic, true, 1), follows)
         val fixed = InkSettings(pen = InkPenSettings(sizeDp = 99f, colorArgb = 0x2200ff00, colorFollowsTheme = false,
             stabilization = 9)).inkToolStyle(InkTool.Pen, automatic)
-        assertEquals(InkToolStyle(InkBrushCatalog.MARKER, InkPenSettings.MAX_SIZE, 0xff00ff00.toInt(), false, 5), fixed,
+        assertEquals(InkToolStyle(InkBrushCatalog.MARKER, InkPenSettings.MAX_SIZE, 0xff00ff00.toInt(), false,
+            InkPenSettings.MAX_STABILIZATION), fixed,
             "settings are normalized: size and stabilization clamp, the pen colour is opaque")
     }
 
