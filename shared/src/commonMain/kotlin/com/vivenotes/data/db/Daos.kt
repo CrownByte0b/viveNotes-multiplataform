@@ -1095,8 +1095,16 @@ interface InkTextDao {
     suspend fun deleteFailed()
 
 
-    @Query("SELECT * FROM ink_text WHERE pageId IN (:pageIds)")
+    @Query("SELECT * FROM ink_text WHERE pageId IN (:pageIds) AND status != 'Stale'")
     suspend fun byPageIds(pageIds: List<String>): List<InkTextEntity>
+
+    /** The page's last reading whatever its status: a stale one still names the ink it read. */
+    @Query("SELECT * FROM ink_text WHERE pageId = :pageId")
+    suspend fun lastReading(pageId: String): InkTextEntity?
+
+    /** Keeps the readings of edited pages for their unchanged lines, but no longer as current. */
+    @Query("UPDATE ink_text SET status = 'Stale' WHERE pageId IN (:pageIds) AND status != 'Stale'")
+    suspend fun invalidate(pageIds: List<String>)
 
     @Upsert
     suspend fun upsert(row: InkTextEntity)
@@ -1110,7 +1118,7 @@ interface InkTextDao {
     )
     suspend fun bumpGeneration(pageId: String)
 
-    @Query("SELECT COUNT(*) FROM ink_text WHERE engine = :engine")
+    @Query("SELECT COUNT(*) FROM ink_text WHERE engine = :engine AND status != 'Stale'")
     suspend fun countForEngine(engine: String): Int
 
     @Query("DELETE FROM ink_text WHERE pageId = :pageId")

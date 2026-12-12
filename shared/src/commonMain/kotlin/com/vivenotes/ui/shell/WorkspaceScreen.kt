@@ -170,6 +170,8 @@ fun WorkspaceScreen(
     appVersion: String = Strings.development,
     search: ContentSearchService? = null,
     onOpenSearchPage: ((String, String) -> Unit)? = null,
+    /** Spell checking of handwriting and the personal dictionary; without it neither is offered. */
+    spelling: com.vivenotes.spelling.InkSpelling? = null,
     debugLog: DebugLog = remember { DebugLog() },
     developmentBuild: Boolean = false,
     /** Told whether the workspace shows its dark look, previews included, for the window frame. */
@@ -253,7 +255,7 @@ fun WorkspaceScreen(
                         onOpenAccount = { accountOpen = true },
                         onAbout = { aboutOpen = true }, aiModels = aiModels, drawMath = drawMath, pictureReader = pictureReader,
                         onExportPdf = { pdfExportOpen = true },
-                        search = search, onOpenSearchPage = onOpenSearchPage, shortcutKeys = shortcutKeys,
+                        search = search, onOpenSearchPage = onOpenSearchPage, spelling = spelling, shortcutKeys = shortcutKeys,
                         textInput = textInput, developmentBuild = developmentBuild, debugLog = debugLog,
                         firstLaunchRunning = firstLaunchRunning) }
                     if (closedNotebooksOpen && fileActions != null) ClosedNotebooksDestination(state.filePane, fileActions)

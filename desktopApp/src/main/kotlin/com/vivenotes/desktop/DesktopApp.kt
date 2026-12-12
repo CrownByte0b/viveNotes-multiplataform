@@ -32,7 +32,7 @@ internal fun DesktopApp(
         onShapeSettingsChange = notes::updateShapeSettings, onInkSettingsChange = notes::updateInkSettings,
         accountHost = notes.sync?.accountHost,
         aiModels = notes.aiModels, drawMath = notes.drawMath, pictureReader = notes.pictureReader,
-        search = notes.search,
+        search = notes.search, spelling = notes.spelling,
         appVersion = DesktopBuildInfo.version, debugLog = log, developmentBuild = developmentBuild,
         clipboardHtml = notes.clipboardHtml, onDarkThemeChange = onDarkThemeChange, updates = updates,
         firstLaunchTasks = notes.firstLaunchTasks)

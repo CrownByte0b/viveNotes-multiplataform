@@ -25,6 +25,7 @@ import com.vivenotes.model.ink.InkSample
 import com.vivenotes.model.ink.InkSelection
 import com.vivenotes.model.ink.Ruler
 import com.vivenotes.model.ink.RulerPoint
+import com.vivenotes.spelling.SpellingIssue
 import com.vivenotes.ui.canvas.ObjectGrab
 import com.vivenotes.ui.canvas.CanvasDoubleTap
 import com.vivenotes.ui.canvas.PageExtent
@@ -77,6 +78,9 @@ internal suspend fun PointerInputScope.detectCanvasSelectionGestures(
     currentPlaceEmptyTextBox: (String, Float, Float) -> Unit,
     currentClearCanvasFocus: () -> Unit,
     canPaste: () -> Boolean,
+    /** The underlined word at a page point, when a click there should open its suggestions. */
+    spellingAt: (Offset, WorkspaceState) -> SpellingIssue? = { _, _ -> null },
+    openSpelling: (SpellingIssue) -> Unit = {},
 ) {
     val currentState by workspaceState
     val currentRuler by rulerState
@@ -155,11 +159,20 @@ internal suspend fun PointerInputScope.detectCanvasSelectionGestures(
             else null
         val canMoveInk = currentState.selectedPage?.let { it.editable && it.inkReady } == true &&
             !currentState.notebookTransfer.running && !currentState.filePane.busy && !inkMoveBusy
-        if (inkHit != null) {
+        // A click on an underlined word opens its suggestions; a drag from it still moves its ink,
+        // which is selected only once the drag begins.
+        val spellingHit = if (start.y >= titleFloor && !onObjectToolbar && !currentState.objectLassoArmed &&
+            !currentState.textToolArmed && !currentState.shapeToolArmed && currentState.drawPlacement == null &&
+            !hitsSelectedTransform(start, currentState)) spellingAt(start, currentState) else null
+        var inkSelected = false
+        if (inkHit != null || spellingHit != null) {
             down.consume()
             focusManager.clearFocus()
             canvasFocusRequester.requestFocus()
+        }
+        if (inkHit != null && spellingHit == null) {
             currentSelectInk(inkHit)
+            inkSelected = true
         }
         // A finger drags these tools only when fingers may draw; otherwise its drag moves
         // the page (`canvasTouchGestures`), and on an empty page it never draws a marquee.
@@ -190,6 +203,10 @@ internal suspend fun PointerInputScope.detectCanvasSelectionGestures(
                 break
             }
             last = change
+            if (inkHit != null && !inkSelected && (change.position - down.position).getDistance() >= 12.dp.toPx()) {
+                currentSelectInk(inkHit)
+                inkSelected = true
+            }
             if (inkHit != null && canMoveInk && (change.position - down.position).getDistance() >= 12.dp.toPx()) {
                 change.consume()
                 objectGrab.hold(inkGrab, change)
@@ -222,6 +239,8 @@ internal suspend fun PointerInputScope.detectCanvasSelectionGestures(
             shapeDraft = null
             lasso = null
             inkDragOffset = Offset.Zero
+        } else if (spellingHit != null && distance < 12.dp.toPx()) {
+            openSpelling(spellingHit)
         } else if (inkHit != null) {
             if (distance >= 12.dp.toPx() && canMoveInk)
                 finishInkMove(inkHit, inkDragOffset)

@@ -63,6 +63,7 @@ internal fun WorkspaceRibbon(
     onViewChange: (ViewSettings) -> Unit,
     onAbout: () -> Unit,
     aiModels: AiModels?,
+    dictionaryAvailable: Boolean = false,
 ) {
     // One More commands choice for every tab, so switching tabs does not fold the ribbon back.
     val expansion = remember { RibbonExpansion() }
@@ -71,7 +72,7 @@ internal fun WorkspaceRibbon(
             onImportTextFromImage, textFromImageAvailable, onShapeSettingsChange, onInkSettingsChange, canvasDark,
             formulaReady, calculatorOpen, onToggleCalculator, applyEditorCommand, pictures, canvasOrigin,
             documentColorSelection, onLinkRequest, onEditorDefaultsChange, onPictureDialog, debugLog, view,
-            viewActions, onInterface, openPane, togglePane, onViewChange, onAbout, aiModels)
+            viewActions, onInterface, openPane, togglePane, onViewChange, onAbout, aiModels, dictionaryAvailable)
     }
 }
 
@@ -107,6 +108,7 @@ private fun TabRibbon(
     onViewChange: (ViewSettings) -> Unit,
     onAbout: () -> Unit,
     aiModels: AiModels?,
+    dictionaryAvailable: Boolean = false,
 ) {
     when (state.activeTab) {
         RibbonTab.File -> FileRibbon(notebookOpen = state.selectedSection != null,
@@ -134,6 +136,8 @@ private fun TabRibbon(
             onHardware = { togglePane(DockedPane.Hardware) }, linkPreviews = view.linkPreviews,
             onLinkPreviewsChange = { enabled -> onViewChange(view.copy(linkPreviews = enabled)) },
             onAbout = onAbout, modelsAvailable = aiModels != null,
-            modelsOpen = openPane == DockedPane.Models, onModels = { togglePane(DockedPane.Models) })
+            modelsOpen = openPane == DockedPane.Models, onModels = { togglePane(DockedPane.Models) },
+            dictionaryAvailable = dictionaryAvailable, dictionaryOpen = openPane == DockedPane.Dictionary,
+            onDictionary = { togglePane(DockedPane.Dictionary) })
     }
 }

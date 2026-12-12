@@ -11,6 +11,8 @@ class CtcReading internal constructor(
     val confidence: Float,
     private val firstColumn: IntArray,
     private val lastColumn: IntArray,
+    /** The recognizer's score for each UTF-16 unit of [text]: a multi-unit symbol repeats its score. */
+    val characterScores: List<Float> = emptyList(),
 ) {
 
     /**
@@ -98,6 +100,7 @@ object CtcDecoder {
         val text = StringBuilder()
         var first = IntArray(indices.size.coerceAtLeast(1))
         var last = IntArray(first.size)
+        val characterScores = ArrayList<Float>()
         var previous = 0
         var runOpen = false
         var confidence = 0f
@@ -113,6 +116,7 @@ object CtcDecoder {
                         last = last.copyOf(first.size)
                     }
                     for (unit in text.length until text.length + symbol.length) {
+                        characterScores.add(bestScore)
                         first[unit] = column
                         last[unit] = column
                     }
@@ -134,6 +138,7 @@ object CtcDecoder {
             confidence = if (charactersRead == 0) 0f else confidence / charactersRead,
             firstColumn = first,
             lastColumn = last,
+            characterScores = characterScores,
         )
     }
 }

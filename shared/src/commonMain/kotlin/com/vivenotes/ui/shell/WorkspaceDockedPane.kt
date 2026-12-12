@@ -15,6 +15,7 @@ import com.vivenotes.ui.ribbon.draw.*
 import com.vivenotes.ui.ribbon.file.FilePaneContent
 import com.vivenotes.ui.ribbon.settings.HardwarePane
 import com.vivenotes.ui.ribbon.settings.ModelsPane
+import com.vivenotes.ui.spelling.DictionaryPane
 import com.vivenotes.ui.ribbon.view.PaperSizePane
 import com.vivenotes.ui.ribbon.view.ViewActions
 import com.vivenotes.ui.ribbon.view.viewActions
@@ -60,6 +61,7 @@ internal fun WorkspaceDockedPane(
     onCloseInkMath: () -> Unit,
     aiModels: AiModels?,
     onOfferBestModel: (com.vivenotes.ai.HardwareReport) -> Unit = {},
+    spelling: com.vivenotes.spelling.InkSpelling? = null,
 ) {
     if (state.filePane.docked && fileActions != null) {
         VerticalDivider(modifier = Modifier.fillMaxHeight(),
@@ -123,7 +125,9 @@ internal fun WorkspaceDockedPane(
                 else if (inkMathValid) InkMathPane(request, math, showInterpretation = developmentBuild,
                     log = debugLog, onPlaceGraph = place, onClose = onCloseInkMath)
             }
-            DockedPane.Models -> ModelsPane(aiModels, search, onOfferBestModel = onOfferBestModel, onClose = onClosePane)
+            DockedPane.Models -> ModelsPane(aiModels, search, onOfferBestModel = onOfferBestModel, spelling = spelling,
+                onClose = onClosePane)
+            DockedPane.Dictionary -> spelling?.let { DictionaryPane(it, onClose = onClosePane) }
         }
     }
 }

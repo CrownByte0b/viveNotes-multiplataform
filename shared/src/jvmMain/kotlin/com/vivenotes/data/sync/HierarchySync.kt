@@ -1788,7 +1788,8 @@ class HierarchySync(
         Base64.getEncoder().encodeToString(points)
 
     /**
-     * Throws away what this device had read out of the pages remote ink just landed on.
+     * Marks what this device had read out of the pages remote ink just landed on as stale: no
+     * longer a current reading, though its unchanged lines are not read again.
      *
      * `ink_text` caches the handwriting on a page, keyed by a generation every local ink write bumps
      * through [com.vivenotes.data.NotesRepository]. Rows written here bypass that — they go to the
@@ -1801,7 +1802,7 @@ class HierarchySync(
      */
     private suspend fun invalidateInkText(pageIds: Collection<String>) {
         if (pageIds.isEmpty()) return
-        inkText.deleteForPages(pageIds.toList())
+        inkText.invalidate(pageIds.toList())
         pageIds.forEach { inkText.bumpGeneration(it) }
     }
 

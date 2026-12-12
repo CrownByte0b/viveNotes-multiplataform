@@ -88,6 +88,8 @@ internal fun WorkspacePage(
     onOpenEquationInMath: ((com.vivenotes.model.Outline.Equation) -> Unit)? = null,
     /** The picture toolkit's Convert to text; null where nothing reads pictures. */
     pictureConversion: com.vivenotes.ui.ribbon.PictureConversionActions? = null,
+    /** Handwriting spell checking on the page; none, no underlines. */
+    spelling: com.vivenotes.spelling.InkSpelling? = null,
 ) {
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
@@ -138,6 +140,7 @@ internal fun WorkspacePage(
     PageCanvas(
         debugLog = debugLog,
         fileDrops = fileDrops,
+        spelling = spelling,
         state = state,
         searchHit = searchHit,
         searchRevealTick = searchRevealTick,

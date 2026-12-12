@@ -1427,4 +1427,28 @@
     <string name="shape_remove_vertex">Remove vertex</string>
     <string name="shape_remove_vertex_point">Remove point %1$d</string>
     <string name="shape_vertex_point">Curve point %1$d</string>
+    <string name="spelling_section">Handwriting spelling</string>
+    <string name="spelling_enable">Check handwritten words (English, US)</string>
+    <string name="spelling_enable_detail">Possible misspellings are underlined in red</string>
+    <string name="spelling_word">Possible misspelling: %1$s</string>
+    <string name="spelling_suggestions_loading">Finding suggestions</string>
+    <string name="spelling_ignore">Ignore</string>
+    <string name="spelling_add">Add to dictionary</string>
+    <string name="spelling_dismiss_guide">Dismiss spelling guide</string>
+    <string name="settings_dictionary">Dictionary</string>
+    <string name="spelling_dictionary">Personal dictionary</string>
+    <string name="spelling_dictionary_search">Search words</string>
+    <string name="spelling_dictionary_empty">No words yet. Click an underlined word and choose Add to dictionary to keep it here.</string>
+    <string name="spelling_dictionary_no_match">No words match “%1$s”</string>
+    <string name="spelling_dictionary_remove">Remove %1$s from the dictionary</string>
+    <string name="spelling_dictionary_removed">Removed “%1$s”</string>
+    <string name="spelling_dictionary_loading">Reading the dictionary</string>
+    <plurals name="spelling_dictionary_count">
+        <item quantity="one">%1$d word</item>
+        <item quantity="other">%1$d words</item>
+    </plurals>
+    <plurals name="spelling_dictionary_matches">
+        <item quantity="one">%1$d match</item>
+        <item quantity="other">%1$d matches</item>
+    </plurals>
 </resources>

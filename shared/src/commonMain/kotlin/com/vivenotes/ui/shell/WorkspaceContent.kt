@@ -115,6 +115,8 @@ internal fun WorkspaceContent(
     debugLog: DebugLog,
     search: ContentSearchService?,
     onOpenSearchPage: ((String, String) -> Unit)?,
+    /** Spell checking of handwriting and the personal dictionary; without it neither is offered. */
+    spelling: com.vivenotes.spelling.InkSpelling? = null,
     shortcutKeys: ShortcutKeys,
     /** Whether a text field has the keyboard, which is when a letter is a letter and not a shortcut. */
     textInput: TextInputSessions,
@@ -353,7 +355,8 @@ internal fun WorkspaceContent(
                 togglePane = ::togglePane,
                 onViewChange = onViewChange,
                 onAbout = onAbout,
-                aiModels = aiModels
+                aiModels = aiModels,
+                dictionaryAvailable = spelling != null,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             // Horizontal Tabs Layout: the notebook pane's selection as a strip of section tabs.
@@ -453,6 +456,7 @@ internal fun WorkspaceContent(
                                 debugLog.event("math") { "equation opened in pane" }
                             },
                             pictureConversion = pictureConversionActions,
+                            spelling = spelling,
                         )
                     }
                     WorkspaceDockedPane(
@@ -497,6 +501,7 @@ internal fun WorkspaceContent(
                         onCloseInkMath = { inkMath = null; openPane = null },
                         aiModels = aiModels,
                         onOfferBestModel = { bestModelReport = it },
+                        spelling = spelling,
                     )
 
                 }
@@ -571,4 +576,4 @@ internal fun WorkspaceContent(
 }
 
 
-internal enum class DockedPane { PaperSize, Hardware, Models, Search, Math }
+internal enum class DockedPane { PaperSize, Hardware, Models, Search, Math, Dictionary }

@@ -55,6 +55,9 @@ internal interface CanvasTouchActions {
     /** One pinch sample: the fingers' centre was at [focus], moved by [pan], and spread by [zoomChange]. */
     fun pinch(focus: Offset, pan: Offset, zoomChange: Float)
 
+    /** A finger's quick tap in one place, while a tool that pans the page is armed. */
+    fun tap(position: Offset) {}
+
     /** A finger's second quick tap in one place, while a tool that pans the page is armed. */
     fun doubleTap(position: Offset)
 }
@@ -163,7 +166,7 @@ internal fun Modifier.canvasTouchGestures(actions: State<CanvasTouchActions>): M
                 val up = lastUp
                 if (taps.end(up.uptimeMillis, up.position)) {
                     handler.doubleTap(up.position)
-                }
+                } else handler.tap(up.position)
             } else taps.cancel()
         }
     }

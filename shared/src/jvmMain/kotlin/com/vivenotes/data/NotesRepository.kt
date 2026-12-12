@@ -255,6 +255,9 @@ class NotesRepository(
 
     suspend fun inkTextGeneration(pageId: String): Long = inkText.generation(pageId)
 
+    /** The page's last handwriting reading, stale or not: the lines it read that are unchanged need no new reading. */
+    suspend fun lastInkReading(pageId: String) = inkText.lastReading(pageId)
+
     suspend fun saveInkText(row: com.vivenotes.data.db.InkTextEntity, expectedGeneration: Long): Boolean = db.withTransaction {
         val page = pages.byId(row.pageId)
         if (page == null || page.deletedAt != null || inkText.generation(row.pageId) != expectedGeneration) false
@@ -867,7 +870,7 @@ class NotesRepository(
 
     /** Replaces the active ink view while retaining later rows as tombstoned history. */
     private suspend fun restoreInkLocked(pageId: String, snapshot: InkSnapshot, now: Long) {
-        inkText.deleteForPage(pageId)
+        inkText.invalidate(listOf(pageId))
         inkText.bumpGeneration(pageId)
         ink.softDeletePage(pageId, now)
         inkErases.softDeletePage(pageId, now)
@@ -1015,7 +1018,7 @@ class NotesRepository(
     suspend fun addStroke(stroke: InkStrokeEntity): InkStrokeEntity = checkpointTransaction(listOf(stroke.pageId)) {
         clearReplaceableStarter()
         checkpointBeforeInkMutation(stroke.pageId, clock())
-        inkText.deleteForPage(stroke.pageId)
+        inkText.invalidate(listOf(stroke.pageId))
         inkText.bumpGeneration(stroke.pageId)
         stroke.copy(seq = ink.nextSeq(stroke.pageId)).also { ink.insert(it) }
     }
@@ -1028,7 +1031,7 @@ class NotesRepository(
             val pageId = strokes.first().pageId
             require(strokes.all { it.pageId == pageId }) { "copied strokes span multiple pages" }
             checkpointBeforeInkMutation(pageId, clock())
-            inkText.deleteForPage(pageId)
+            inkText.invalidate(listOf(pageId))
             inkText.bumpGeneration(pageId)
             var sequence = ink.nextSeq(pageId)
             strokes.map { stroke -> stroke.copy(seq = sequence++).also { ink.insert(it) } }
@@ -1048,7 +1051,7 @@ class NotesRepository(
             clearReplaceableStarter()
             val pageIds = ink.pageIdsFor(ids)
             pageIds.forEach { checkpointBeforeInkMutation(it, now) }
-            pageIds.chunked(SQLITE_BIND_CHUNK).forEach { inkText.deleteForPages(it) }
+            pageIds.chunked(SQLITE_BIND_CHUNK).forEach { inkText.invalidate(it) }
             pageIds.forEach { inkText.bumpGeneration(it) }
             ink.softDelete(ids, now)
         }
@@ -1062,7 +1065,7 @@ class NotesRepository(
             clearReplaceableStarter()
             val pageIds = ink.pageIdsFor(ids)
             pageIds.forEach { checkpointBeforeInkMutation(it, now) }
-            pageIds.chunked(SQLITE_BIND_CHUNK).forEach { inkText.deleteForPages(it) }
+            pageIds.chunked(SQLITE_BIND_CHUNK).forEach { inkText.invalidate(it) }
             pageIds.forEach { inkText.bumpGeneration(it) }
             ink.restore(ids)
         }
@@ -1116,7 +1119,7 @@ class NotesRepository(
         checkpointTransaction(listOf(erase.pageId)) {
             clearReplaceableStarter()
             checkpointBeforeInkMutation(erase.pageId, clock())
-            inkText.deleteForPage(erase.pageId)
+            inkText.invalidate(listOf(erase.pageId))
             inkText.bumpGeneration(erase.pageId)
             inkErases.insert(erase)
             inkErases.insertTargets(strokeIds.distinct().map { InkEraseTargetEntity(erase.id, it) })
@@ -1177,7 +1180,7 @@ class NotesRepository(
             clearReplaceableStarter()
             inkErases.pageId(id)?.let {
                 checkpointBeforeInkMutation(it, now)
-                inkText.deleteForPage(it)
+                inkText.invalidate(listOf(it))
                 inkText.bumpGeneration(it)
             }
             inkErases.setDeletedAt(id, if (active) null else now)
@@ -1193,7 +1196,7 @@ class NotesRepository(
         checkpointTransaction(listOf(move.pageId)) {
             clearReplaceableStarter()
             checkpointBeforeInkMutation(move.pageId, clock())
-            inkText.deleteForPage(move.pageId)
+            inkText.invalidate(listOf(move.pageId))
             inkText.bumpGeneration(move.pageId)
             inkMoves.insert(move)
             inkMoves.insertTargets(strokeIds.distinct().map { InkMoveTargetEntity(move.id, it) })
@@ -1207,7 +1210,7 @@ class NotesRepository(
             clearReplaceableStarter()
             inkMoves.pageId(id)?.let {
                 checkpointBeforeInkMutation(it, now)
-                inkText.deleteForPage(it)
+                inkText.invalidate(listOf(it))
                 inkText.bumpGeneration(it)
             }
             inkMoves.setDeletedAt(id, if (active) null else now)

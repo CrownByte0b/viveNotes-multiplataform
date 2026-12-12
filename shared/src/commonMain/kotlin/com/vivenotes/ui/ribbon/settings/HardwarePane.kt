@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.vivenotes.model.search.MatchSpan
 import com.vivenotes.ui.components.BoundTextField
 import com.vivenotes.ui.components.PaneGroup
+import com.vivenotes.ui.components.PaneSearchField
 import com.vivenotes.ui.components.ToolPane
 import com.vivenotes.ui.components.TooltipIconButton
 import com.vivenotes.ui.icons.SettingsSymbols
@@ -215,44 +216,8 @@ private fun HardwareKindPicker(selected: HardwareKind, onSelect: (HardwareKind) 
  * Not focused on opening, so the canvas keeps the keys that pick up tools until it is clicked.
  */
 @Composable
-private fun ShortcutSearchField(query: String, onQueryChange: (String) -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(34.dp)
-            .clip(MaterialTheme.shapes.small)
-            .background(colors.surfaceContainerHighest)
-            .border(if (focused) 2.dp else 1.dp, if (focused) colors.primary else colors.outlineVariant,
-                MaterialTheme.shapes.small)
-            .padding(start = 10.dp, end = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(ShellSymbols.Search, contentDescription = null, tint = colors.onSurfaceVariant,
-            modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) Text(Strings.search_shortcuts, style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant, maxLines = 1)
-            BoundTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
-                cursorBrush = SolidColor(colors.primary),
-                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
-                    .semantics { contentDescription = Strings.search_shortcuts }
-                    .testTag(HardwareTags.Search),
-            )
-        }
-        if (query.isNotEmpty()) {
-            TooltipIconButton(Strings.clear_search, onClick = { onQueryChange("") },
-                modifier = Modifier.size(30.dp).testTag(HardwareTags.ClearSearch)) {
-                Icon(ViewSymbols.Close, contentDescription = null, tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp))
-            }
-        } else Spacer(Modifier.width(8.dp))
-    }
-}
+private fun ShortcutSearchField(query: String, onQueryChange: (String) -> Unit) =
+    PaneSearchField(query, onQueryChange, Strings.search_shortcuts, HardwareTags.Search, HardwareTags.ClearSearch)
 
 /**
  * One shortcut: its name, its keys (or Disabled), and a reset once it has been changed. As a search

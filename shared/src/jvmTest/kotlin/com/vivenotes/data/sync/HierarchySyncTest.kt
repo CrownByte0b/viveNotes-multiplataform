@@ -1161,6 +1161,9 @@ class HierarchySyncTest {
         // the handwriting the page held before another device drew on it.
         assertTrue(db.inkTextDao().byPageIds(listOf("p")).isEmpty())
         assertTrue(db.inkTextDao().generation("p") > 0)
+        // Kept as Stale, out of search, so the next reading reuses the words whose ink is unchanged.
+        assertEquals(InkTextStatus.Stale, db.inkTextDao().lastReading("p")?.status)
+        assertEquals(0, db.inkTextDao().countForEngine("test"))
     }
 
     @Test

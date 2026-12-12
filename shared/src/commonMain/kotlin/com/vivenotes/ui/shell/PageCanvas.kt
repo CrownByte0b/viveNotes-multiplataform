@@ -25,11 +25,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.collectAsState
+import com.vivenotes.spelling.SpellingIssue
+import com.vivenotes.spelling.at
+import com.vivenotes.ui.spelling.InkSpellingMarks
+import com.vivenotes.ui.spelling.SpellingGuide
+import com.vivenotes.ui.spelling.SpellingGuideBubble
+import com.vivenotes.ui.spelling.SpellingSuggestionMenu
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -252,6 +260,8 @@ internal fun PageCanvas(
     onBodyChange: (String, TextFieldValue) -> Unit,
     /** What the page takes when files are dropped on it from outside the app; none, no drops. */
     fileDrops: List<FileDropHandler> = emptyList(),
+    /** Handwriting spell checking: the red underlines, a word's suggestions and the spelling guide. */
+    spelling: com.vivenotes.spelling.InkSpelling? = null,
     debugLog: DebugLog = DebugLog(),
     modifier: Modifier = Modifier,
 ) {
@@ -279,6 +289,18 @@ internal fun PageCanvas(
     // Zoom is this device's View setting, kept across pages; read through this in pointer handlers,
     // which outlive the composition that created them.
     val zoomState = rememberUpdatedState(zoom)
+    // Handwriting spelling: the open page's flagged words, the word whose menu is open, and the
+    // spelling chosen for one, which stays where the word was while it is erased and written again.
+    val spellingEnabled = spelling?.enabled?.collectAsState()?.value == true
+    val spellingIssues = spelling?.issues?.collectAsState()?.value.orEmpty()
+        .takeIf { spellingEnabled }.orEmpty().filter { it.pageId == page?.id }
+    val spellingIssuesState = rememberUpdatedState(spellingIssues)
+    var spellingMenu by remember(page?.id, spellingEnabled) { mutableStateOf<SpellingIssue?>(null) }
+    LaunchedEffect(spellingIssues) { if (spellingMenu != null && spellingMenu !in spellingIssues) spellingMenu = null }
+    var spellingGuide by remember(page?.id, spellingEnabled) { mutableStateOf<SpellingGuide?>(null) }
+    // Only with nothing selected, as on Android: a click then acts on the selection first.
+    fun spellingAt(point: Offset, snapshot: WorkspaceState): SpellingIssue? =
+        if (snapshot.hasObjectSelection) null else spellingIssuesState.value.at(point.x, point.y, 5f / zoomState.value)
     val visiblePageWindow: () -> Rect = remember(horizontalScroll, verticalScroll, zoomState, interaction.viewportPxState, density) {
         {
             val scale = zoomState.value * density.density
@@ -716,6 +738,12 @@ internal fun PageCanvas(
         override fun stopFling() = touchViewport.stopFling()
         override fun pinch(focus: Offset, pan: Offset, zoomChange: Float) =
             touchViewport.pinch(focus, pan, zoomChange)
+        override fun tap(position: Offset) {
+            // The free hand's tap while the other holds a pen: a word's suggestions, as on Android.
+            val snapshot = currentState
+            if (snapshot.objectLassoArmed || snapshot.shapeToolArmed || snapshot.drawPlacement != null) return
+            spellingAt(toPage(position), snapshot)?.let { spellingMenu = it }
+        }
         override fun doubleTap(position: Offset) {
             val snapshot = currentState
             val point = toPage(position)
@@ -879,6 +907,8 @@ internal fun PageCanvas(
                     currentPlaceEmptyTextBox = { id, x, y -> currentPlaceEmptyTextBox(id, x, y) },
                     currentClearCanvasFocus = { currentClearCanvasFocus() },
                     canPaste = { canvasClipboard.canPaste() },
+                    spellingAt = ::spellingAt,
+                    openSpelling = { spellingMenu = it },
                 )
             },
     ) {
@@ -1033,6 +1063,7 @@ internal fun PageCanvas(
                             .border(1.5.dp, com.vivenotes.ui.search.SearchHighlightColor.copy(alpha = .72f))
                             .testTag(com.vivenotes.ui.search.SearchTags.InkHighlight))
                     }
+                    InkSpellingMarks(spellingIssues, zoom) { spellingMenu = it }
                     ruler?.let { RulerLayer(it, canvasSize, palette.ink, zoom) { value -> interaction.rulerPlacement = value } }
                     // Light rather than an object: it lands on the ruler as readily as on the page.
                     LaserLayer(canvasSize, zoom, active = inkEnabled && state.inkTool == InkTool.Laser)
@@ -1186,6 +1217,37 @@ internal fun PageCanvas(
             },
             onDismiss = { interaction.objectMenu = null },
         )
+        if (spelling != null) {
+            fun inView(x: Float, y: Float): Offset {
+                val scale = zoomState.value * density.density
+                return Offset(x * scale - horizontalScroll.value, y * scale - verticalScroll.value)
+            }
+            fun forget(issue: SpellingIssue) {
+                spellingMenu = null
+                if (spellingGuide?.word == issue.word) spellingGuide = null
+            }
+            SpellingSuggestionMenu(
+                issue = spellingMenu,
+                // Under the word, from its left edge, or above it near the window's foot: the menu
+                // leaves the word in sight.
+                anchor = spellingMenu?.let { inView(it.word.left, it.word.top) },
+                anchorHeight = spellingMenu?.let { (it.underline + 2f - it.word.top) * zoomState.value * density.density } ?: 0f,
+                suggestions = spelling::suggestions,
+                onChoose = { issue, choice ->
+                    spellingMenu = null
+                    spellingGuide = SpellingGuide(issue.word, choice)
+                    debugLog.event("spelling") { "suggestion chosen" }
+                },
+                onIgnore = { issue -> forget(issue); spelling.dismiss(issue, all = false) },
+                onAdd = { issue -> forget(issue); spelling.dismiss(issue, all = true) },
+                onDismiss = { spellingMenu = null },
+            )
+            spellingGuide?.let { guide ->
+                SpellingGuideBubble(guide, wordInView = { word ->
+                    Rect(inView(word.left, word.top), inView(word.right, word.bottom))
+                }, onDismiss = { spellingGuide = null })
+            }
+        }
         if (state.selectedInk == null) SideEffect { interaction.inkToolkitBoundsInView = null }
         if (page.content == PageContent.Unreadable) {
             StatusBanner(

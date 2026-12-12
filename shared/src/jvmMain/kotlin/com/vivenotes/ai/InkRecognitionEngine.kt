@@ -43,7 +43,14 @@ import kotlin.math.min
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-data class TextRecognitionResult(val text: String, val confidence: Float)
+data class TextRecognitionResult(
+    val text: String,
+    val confidence: Float,
+    /** Fractions along the raster for each boundary of trimmed text. */
+    val edges: List<Float> = emptyList(),
+    /** One score per UTF-16 unit of the original text. */
+    val scores: List<Float> = emptyList(),
+)
 data class FormulaRecognitionResult(val latex: String)
 
 /**
@@ -155,7 +162,12 @@ class OnnxInkRecognitionEngine(
     private var cardIdleClose: Job? = null
 
     override suspend fun recognizeText(image: Image): TextRecognitionResult =
-        withContext(inferenceDispatcher) { readLine(image).reading.let { TextRecognitionResult(it.text, it.confidence) } }
+        withContext(inferenceDispatcher) {
+            val line = readLine(image)
+            val reading = line.reading
+            TextRecognitionResult(reading.text, reading.confidence,
+                reading.edges(line.columnShare, line.lineShare).asList(), reading.characterScores)
+        }
 
     override suspend fun recognizeFormula(image: Image): FormulaRecognitionResult =
         when (val selected = formulaEngine()) {
