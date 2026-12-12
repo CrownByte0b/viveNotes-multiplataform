@@ -5,7 +5,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -109,11 +108,6 @@ fun ContextMenu(
     anchor: Offset?,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    /**
-     * How far below [anchor] the thing the menu is for reaches, in the same pixels: the menu opens
-     * under that, or above [anchor] when there is no room below, so it never covers it.
-     */
-    anchorHeight: Float = 0f,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val contentDensity = LocalDensity.current
@@ -122,14 +116,10 @@ fun ContextMenu(
     val layerDensity = LocalPopupLayerDensity.current ?: contentDensity
     // Where the menu is, kept through its closing animation after [anchor] has gone.
     var shownAt by remember { mutableStateOf(Offset.Zero) }
-    var shownHeight by remember { mutableStateOf(0f) }
-    if (anchor != null) {
-        shownAt = anchor
-        shownHeight = anchorHeight
-    }
+    if (anchor != null) shownAt = anchor
     // A point-sized anchor at the pointer: the menu opens from it, and flips at the window's edges.
     CompositionLocalProvider(LocalDensity provides layerDensity) {
-        Box(Modifier.offset { shownAt.round() }.height(with(layerDensity) { shownHeight.coerceAtLeast(0f).toDp() })) {
+        Box(Modifier.offset { shownAt.round() }) {
             DropdownMenuPopup(expanded = anchor != null, onDismissRequest = onDismiss) {
                 PopupTooltipScope("context menu") {
                     CompositionLocalProvider(LocalDensity provides contentDensity) {

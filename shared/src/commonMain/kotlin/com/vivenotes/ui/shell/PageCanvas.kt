@@ -35,9 +35,12 @@ import androidx.compose.runtime.collectAsState
 import com.vivenotes.spelling.SpellingIssue
 import com.vivenotes.spelling.at
 import com.vivenotes.ui.spelling.InkSpellingMarks
+import com.vivenotes.ui.spelling.SpellingBackdrop
 import com.vivenotes.ui.spelling.SpellingGuide
 import com.vivenotes.ui.spelling.SpellingGuideBubble
 import com.vivenotes.ui.spelling.SpellingSuggestionMenu
+import com.vivenotes.ui.spelling.recordSpellingBackdrop
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -50,6 +53,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -60,7 +64,9 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import com.vivenotes.data.rememberTextClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -72,6 +78,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.dp
 import com.vivenotes.data.PictureLibrary
 import com.vivenotes.data.VideoThumbnailSource
@@ -301,6 +309,14 @@ internal fun PageCanvas(
     val openSpellingMenu by rememberUpdatedState<(SpellingIssue) -> Unit> { spellingMenu = it }
     LaunchedEffect(spellingIssues) { if (spellingMenu != null && spellingMenu !in spellingIssues) spellingMenu = null }
     var spellingGuide by remember(page?.id, spellingEnabled) { mutableStateOf<SpellingGuide?>(null) }
+    // While the menu or the guide is up, the canvas keeps what it draws for them to blur, as Android
+    // records its page and ink: the page and its ink are one layer here.
+    var canvasInWindow by remember { mutableStateOf(IntRect.Zero) }
+    val canvasBackground = MaterialTheme.colorScheme.background
+    val spellingBackdrop = if (spelling != null && (spellingMenu != null || spellingGuide != null)) {
+        val layer = rememberGraphicsLayer()
+        remember(layer, canvasBackground) { SpellingBackdrop(layer, canvasBackground) { canvasInWindow } }
+    } else null
     // Only with nothing selected, as on Android: a click then acts on the selection first.
     /**
      * The underlined word at page [point]. A tap is the selection's while anything is selected; a
@@ -770,7 +786,8 @@ internal fun PageCanvas(
             .testTag(WorkspaceTestTags.PageCanvas)
             .then(fileDrop.modifier)
             .onSizeChanged { interaction.viewportPx = it }
-            .background(MaterialTheme.colorScheme.background)
+            .onGloballyPositioned { canvasInWindow = IntRect(it.positionInWindow().round(), it.size) }
+            .background(canvasBackground)
             .drawWithContent {
                 drawContent()
                 if (interaction.panActive) {
@@ -941,7 +958,7 @@ internal fun PageCanvas(
         if (page.content == PageContent.Unloaded) return@Box
         // Drags of what is on the page report here, for the grabbing cursor.
         CompositionLocalProvider(LocalObjectGrab provides objectGrab) {
-        Box(Modifier.fillMaxSize().horizontalScroll(horizontalScroll)
+        Box(Modifier.fillMaxSize().recordSpellingBackdrop(spellingBackdrop?.layer).horizontalScroll(horizontalScroll)
             .verticalScroll(verticalScroll)) {
             val pageExtent = extent ?: return@Box
             // The window onto the page, in page dp: what the viewport shows at this zoom.
@@ -1247,26 +1264,30 @@ internal fun PageCanvas(
                 spellingMenu = null
                 if (spellingGuide?.word == issue.word) spellingGuide = null
             }
-            SpellingSuggestionMenu(
-                issue = spellingMenu,
-                // Under the word, from its left edge, or above it near the window's foot: the menu
-                // leaves the word in sight.
-                anchor = spellingMenu?.let { inView(it.word.left, it.word.top) },
-                anchorHeight = spellingMenu?.let { (it.underline + 2f - it.word.top) * zoomState.value * density.density } ?: 0f,
-                suggestions = spelling::suggestions,
-                onChoose = { issue, choice ->
-                    spellingMenu = null
-                    spellingGuide = SpellingGuide(issue.word, choice)
-                    debugLog.event("spelling") { "suggestion chosen" }
-                },
-                onIgnore = { issue -> forget(issue); spelling.dismiss(issue, all = false) },
-                onAdd = { issue -> forget(issue); spelling.dismiss(issue, all = true) },
-                onDismiss = { spellingMenu = null },
-            )
+            spellingMenu?.let { issue ->
+                key(issue) {
+                    val choices by produceState<List<String>?>(null, issue) { value = spelling.suggestions(issue) }
+                    val w = issue.word
+                    SpellingSuggestionMenu(
+                        // The word down to its underline, as Android's tap target reaches.
+                        word = Rect(inView(w.left, w.top), inView(w.right, issue.underline + 5f / zoomState.value)),
+                        choices = choices,
+                        onDismiss = { spellingMenu = null },
+                        onChoose = { choice ->
+                            spellingMenu = null
+                            spellingGuide = SpellingGuide(w, choice)
+                            debugLog.event("spelling") { "suggestion chosen" }
+                        },
+                        onIgnore = { forget(issue); spelling.dismiss(issue, all = false) },
+                        onAdd = { forget(issue); spelling.dismiss(issue, all = true) },
+                        backdrop = spellingBackdrop,
+                    )
+                }
+            }
             spellingGuide?.let { guide ->
                 SpellingGuideBubble(guide, wordInView = { word ->
                     Rect(inView(word.left, word.top), inView(word.right, word.bottom))
-                }, onDismiss = { spellingGuide = null })
+                }, backdrop = spellingBackdrop, onDismiss = { spellingGuide = null })
             }
         }
         if (state.selectedInk == null) SideEffect { interaction.inkToolkitBoundsInView = null }

@@ -30,9 +30,6 @@ fun aboutGlyph(neutral: Color, accent: Color): ImageVector =
 fun dictionaryGlyph(neutral: Color, accent: Color): ImageVector =
     settingsMaterialGlyph("Dictionary", DictionaryBook, DictionaryLetter, neutral, accent)
 
-/** Material Symbols Rounded `dictionary` in one colour, for menus. */
-val DictionarySymbol: ImageVector by lazy { dictionaryGlyph(Color.Black, Color.Black) }
-
 /**
  * `dictionary`'s open book and the ruled lines on its right page, without the letter or the
  * symbol's empty `M280-499Z`. Google's export reaches the first page with a relative moveto from the

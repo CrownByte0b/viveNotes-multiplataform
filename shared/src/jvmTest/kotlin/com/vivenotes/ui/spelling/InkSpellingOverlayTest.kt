@@ -206,20 +206,32 @@ class InkSpellingOverlayTest {
         onNodeWithTag(SpellingTags.suggestion("receive")).assertDoesNotExist()
     }
 
-    @Test fun theMenuOpensUnderTheWordAndAboveItNearTheFootOfTheWindow() {
-        // A word low on the page: room below it in a tall window, none in a short one.
-        val low = SpellingIssue(pageId, InkWord("recieve", 10f, 330f, 110f, 352f, listOf("x"), false))
-        for ((height, below) in listOf(900 to true, 560 to false)) runDesktopComposeUiTest(width = 1500, height = height) {
-            editor(FakeInkSpelling(listOf(low)), mutableStateOf(workspace()))
-            rightClick(low)
+    @Test fun theMenuIsOneRowCentredAboveTheWordAndBelowAWordAtTheTopOfTheView() = runDesktopComposeUiTest(width = 1500, height = 900) {
+        // Android's placement: centred on the word, above it, or below it with no room above.
+        val low = SpellingIssue(pageId, InkWord("recieve", 400f, 330f, 500f, 352f, listOf("x"), false))
+        val high = SpellingIssue(pageId, InkWord("wierd", 400f, 12f, 500f, 30f, listOf("y"), false))
+        val state = mutableStateOf(workspace())
+        editor(FakeInkSpelling(listOf(low, high)) { listOf("receive") }, state)
+        for ((issue, above) in listOf(low to true, high to false)) {
+            rightClick(issue)
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(SpellingTags.suggestion("receive")).fetchSemanticsNodes().isNotEmpty() }
             waitForIdle()
             val menu = onNodeWithTag(SpellingTags.Menu).fetchSemanticsNode().boundsInWindow
-            val word = onNodeWithTag(SpellingTags.mark("recieve")).fetchSemanticsNode().boundsInWindow
-            // The mark reaches 5 units under the underline; the menu keeps clear of the letters.
-            if (below) assertTrue(menu.top >= word.bottom - 4f, "$height: menu $menu under word $word")
-            else assertTrue(menu.bottom <= word.top + 1f, "$height: menu $menu over word $word")
-            assertEquals(word.left, menu.left, 24f)
+            val word = onNodeWithTag(SpellingTags.mark(issue.word.text)).fetchSemanticsNode().boundsInWindow
+            if (above) assertEquals(word.top - 4f, menu.bottom, 1.5f, "menu $menu over word $word")
+            else assertEquals(word.bottom + 4f, menu.top, 1.5f, "menu $menu under word $word")
+            assertEquals(word.center.x, menu.center.x, 1.5f)
+            // One row: the suggestion and both commands side by side.
+            val suggestion = onNodeWithTag(SpellingTags.suggestion("receive")).getUnclippedBoundsInRoot()
+            val ignore = onNodeWithTag(SpellingTags.Ignore).getUnclippedBoundsInRoot()
+            val add = onNodeWithTag(SpellingTags.Add).getUnclippedBoundsInRoot()
+            assertEquals(suggestion.top.value, ignore.top.value, 1f)
+            assertEquals(ignore.top.value, add.top.value, 1f)
+            assertTrue(suggestion.right <= ignore.left && ignore.right <= add.left)
+            // A click outside closes it and does nothing else.
+            onNodeWithTag(INK_LAYER_TAG).performMouseInput { click(Offset(900f, 600f)) }
+            onNodeWithTag(SpellingTags.Menu).assertDoesNotExist()
+            runOnIdle { assertNull(state.value.selectedInk) }
         }
     }
 
