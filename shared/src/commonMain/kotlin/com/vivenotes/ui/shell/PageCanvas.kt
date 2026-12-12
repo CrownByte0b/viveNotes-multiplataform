@@ -296,11 +296,20 @@ internal fun PageCanvas(
         .takeIf { spellingEnabled }.orEmpty().filter { it.pageId == page?.id }
     val spellingIssuesState = rememberUpdatedState(spellingIssues)
     var spellingMenu by remember(page?.id, spellingEnabled) { mutableStateOf<SpellingIssue?>(null) }
+    // The pointer handlers outlive a spelling switch, which makes the state above anew: they open a
+    // word through this, so it lands in the menu state this composition shows.
+    val openSpellingMenu by rememberUpdatedState<(SpellingIssue) -> Unit> { spellingMenu = it }
     LaunchedEffect(spellingIssues) { if (spellingMenu != null && spellingMenu !in spellingIssues) spellingMenu = null }
     var spellingGuide by remember(page?.id, spellingEnabled) { mutableStateOf<SpellingGuide?>(null) }
     // Only with nothing selected, as on Android: a click then acts on the selection first.
-    fun spellingAt(point: Offset, snapshot: WorkspaceState): SpellingIssue? =
-        if (snapshot.hasObjectSelection) null else spellingIssuesState.value.at(point.x, point.y, 5f / zoomState.value)
+    /**
+     * The underlined word at page [point]. A tap is the selection's while anything is selected; a
+     * right-click [overSelectedInk] still opens the word, because a left click on it selects its ink.
+     */
+    fun spellingAt(point: Offset, snapshot: WorkspaceState, overSelectedInk: Boolean = false): SpellingIssue? =
+        if (snapshot.selectedObjectIds.isNotEmpty() || snapshot.selectedTextOutlineIds.isNotEmpty() ||
+            (!overSelectedInk && snapshot.selectedInk != null)) null
+        else spellingIssuesState.value.at(point.x, point.y, 5f / zoomState.value)
     val visiblePageWindow: () -> Rect = remember(horizontalScroll, verticalScroll, zoomState, interaction.viewportPxState, density) {
         {
             val scale = zoomState.value * density.density
@@ -846,6 +855,18 @@ internal fun PageCanvas(
                         if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed && !change.isConsumed) {
                             val point = toPage(change.position)
                             val snapshot = currentState
+                            // A right-click on an underlined word offers its suggestions; consumed
+                            // here, so a selection frame under it does not open its menu as well.
+                            val word = spellingAt(point, snapshot, overSelectedInk = true)
+                            if (word != null) {
+                                focusManager.clearFocus()
+                                canvasFocusRequester.requestFocus()
+                                interaction.objectMenu = null
+                                interaction.pastePoint = null
+                                openSpellingMenu(word)
+                                event.changes.forEach { it.consume() }
+                                continue
+                            }
                             val style = snapshot.selectedPage?.document?.style
                             if (style != null && !hitsContent(point, snapshot) &&
                                 !hitsSelectedTransform(point, snapshot) &&
@@ -908,7 +929,7 @@ internal fun PageCanvas(
                     currentClearCanvasFocus = { currentClearCanvasFocus() },
                     canPaste = { canvasClipboard.canPaste() },
                     spellingAt = ::spellingAt,
-                    openSpelling = { spellingMenu = it },
+                    openSpelling = { openSpellingMenu(it) },
                 )
             },
     ) {

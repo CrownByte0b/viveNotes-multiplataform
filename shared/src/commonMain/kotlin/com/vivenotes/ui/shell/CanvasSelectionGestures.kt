@@ -78,7 +78,7 @@ internal suspend fun PointerInputScope.detectCanvasSelectionGestures(
     currentPlaceEmptyTextBox: (String, Float, Float) -> Unit,
     currentClearCanvasFocus: () -> Unit,
     canPaste: () -> Boolean,
-    /** The underlined word at a page point, when a click there should open its suggestions. */
+    /** The underlined word at a page point, when a tap there should open its suggestions. */
     spellingAt: (Offset, WorkspaceState) -> SpellingIssue? = { _, _ -> null },
     openSpelling: (SpellingIssue) -> Unit = {},
 ) {
@@ -159,9 +159,10 @@ internal suspend fun PointerInputScope.detectCanvasSelectionGestures(
             else null
         val canMoveInk = currentState.selectedPage?.let { it.editable && it.inkReady } == true &&
             !currentState.notebookTransfer.running && !currentState.filePane.busy && !inkMoveBusy
-        // A click on an underlined word opens its suggestions; a drag from it still moves its ink,
-        // which is selected only once the drag begins.
-        val spellingHit = if (start.y >= titleFloor && !onObjectToolbar && !currentState.objectLassoArmed &&
+        // A finger's or pen's tap on an underlined word opens its suggestions; a drag from it still
+        // moves its ink, which is selected only once the drag begins. A mouse opens them with a
+        // right-click (the page's secondary press), so its left click is an ordinary click on ink.
+        val spellingHit = if (down.type != PointerType.Mouse && start.y >= titleFloor && !onObjectToolbar && !currentState.objectLassoArmed &&
             !currentState.textToolArmed && !currentState.shapeToolArmed && currentState.drawPlacement == null &&
             !hitsSelectedTransform(start, currentState)) spellingAt(start, currentState) else null
         var inkSelected = false

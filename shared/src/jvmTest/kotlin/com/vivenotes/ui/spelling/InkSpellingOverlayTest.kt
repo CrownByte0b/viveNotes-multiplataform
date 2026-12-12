@@ -65,30 +65,37 @@ class InkSpellingOverlayTest {
     private fun ComposeUiTest.editor(spelling: InkSpelling?, state: androidx.compose.runtime.MutableState<WorkspaceState>) =
         setContent { ViveNotesTheme { WorkspaceScreen(state.value, { state.value = it(state.value) }, spelling = spelling) } }
 
+    private fun SpellingIssue.middle() = Offset((word.left + word.right) / 2, (word.top + underline) / 2)
+
     private fun ComposeUiTest.click(issue: SpellingIssue) = onNodeWithTag(INK_LAYER_TAG).performMouseInput {
-        click(Offset((issue.word.left + issue.word.right) / 2, (issue.word.top + issue.underline) / 2))
+        click(issue.middle())
+    }
+
+    private fun ComposeUiTest.rightClick(issue: SpellingIssue) = onNodeWithTag(INK_LAYER_TAG).performMouseInput {
+        rightClick(issue.middle())
     }
 
     private fun ComposeUiTest.choose(issue: SpellingIssue, suggestion: String) {
-        click(issue)
+        rightClick(issue)
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(SpellingTags.suggestion(suggestion)).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag(SpellingTags.suggestion(suggestion)).performClick()
         onNodeWithTag(SpellingTags.Guide).assertIsDisplayed()
     }
 
-    @Test fun clickingAWordOffersItsSuggestionsAndTheChoiceStaysAboveTheWord() = runDesktopComposeUiTest(width = 1500, height = 900) {
+    @Test fun rightClickingAWordOffersItsSuggestionsAndTheChoiceStaysAboveTheWord() = runDesktopComposeUiTest(width = 1500, height = 900) {
         val spelling = FakeInkSpelling(listOf(recieve))
         val state = mutableStateOf(workspace())
         editor(spelling, state)
         onNodeWithTag(SpellingTags.mark("recieve")).assertExists()
             .assertContentDescriptionEquals("Possible misspelling: recieve")
-        click(recieve)
+        rightClick(recieve)
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(SpellingTags.suggestion("relieve")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag(SpellingTags.suggestion("receive")).assertIsDisplayed()
         onNodeWithTag(SpellingTags.Ignore).assertIsDisplayed()
         onNodeWithTag(SpellingTags.Add).assertIsDisplayed()
-        // The click opened the word, not a selection of the ink under it.
+        // The right-click opened the word, not a selection of the ink under it, nor the page's Paste.
         runOnIdle { assertNull(state.value.selectedInk) }
+        onNodeWithTag(com.vivenotes.ui.shell.WorkspaceTestTags.CanvasPaste).assertDoesNotExist()
 
         onNodeWithTag(SpellingTags.suggestion("receive")).performClick()
         onNodeWithTag(SpellingTags.Menu).assertDoesNotExist()
@@ -101,6 +108,27 @@ class InkSpellingOverlayTest {
         onNodeWithTag(SpellingTags.GuideClose).performClick()
         onNodeWithTag(SpellingTags.Guide).assertDoesNotExist()
         runOnIdle { assertTrue(spelling.dismissals.isEmpty()) }
+    }
+
+    @Test fun aLeftClickOnAWordSelectsItsInkAndARightClickStillOffersItsSuggestions() = runDesktopComposeUiTest(width = 1500, height = 900) {
+        val state = mutableStateOf(workspace())
+        editor(FakeInkSpelling(listOf(recieve)), state)
+        click(recieve)
+        onNodeWithTag(SpellingTags.Menu).assertDoesNotExist()
+        runOnIdle { assertNotNull(state.value.selectedInk) }
+
+        // Over the selected ink: the word's suggestions, and not the selection's own menu as well.
+        rightClick(recieve)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(SpellingTags.suggestion("receive")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag(com.vivenotes.ui.canvas.ObjectMenuTags.Cut).assertDoesNotExist()
+    }
+
+    @Test fun aFingerTapOnAWordOffersItsSuggestions() = runDesktopComposeUiTest(width = 1500, height = 900) {
+        val state = mutableStateOf(workspace())
+        editor(FakeInkSpelling(listOf(recieve)), state)
+        onNodeWithTag(INK_LAYER_TAG).performTouchInput { click(recieve.middle()) }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(SpellingTags.suggestion("receive")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { assertNull(state.value.selectedInk) }
     }
 
     @Test fun draggingFromAWordStillMovesItsInk() = runDesktopComposeUiTest(width = 1500, height = 900) {
@@ -122,13 +150,13 @@ class InkSpellingOverlayTest {
         val state = mutableStateOf(workspace())
         editor(spelling, state)
         choose(recieve, "receive")
-        click(recieve)
+        rightClick(recieve)
         onNodeWithTag(SpellingTags.Ignore).performClick()
         onNodeWithTag(SpellingTags.Menu).assertDoesNotExist()
         onNodeWithTag(SpellingTags.Guide).assertDoesNotExist()
         onNodeWithTag(SpellingTags.mark("recieve")).assertDoesNotExist()
 
-        click(wierd)
+        rightClick(wierd)
         onNodeWithTag(SpellingTags.Add).performClick()
         onNodeWithTag(SpellingTags.mark("wierd")).assertDoesNotExist()
         runOnIdle { assertEquals(listOf(recieve to false, wierd to true), spelling.dismissals) }
@@ -159,9 +187,12 @@ class InkSpellingOverlayTest {
         runOnIdle { spelling.setEnabled(true) }
         onNodeWithTag(SpellingTags.mark("recieve")).assertExists()
         onNodeWithTag(SpellingTags.Guide).assertDoesNotExist()
+        // Back on, without changing page, the word opens again.
+        rightClick(recieve)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(SpellingTags.suggestion("receive")).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    @Test fun aClickUnderADescenderOpensTheWordOnTheLineBelow() = runDesktopComposeUiTest(width = 1500, height = 900) {
+    @Test fun aRightClickUnderADescenderOpensTheWordOnTheLineBelow() = runDesktopComposeUiTest(width = 1500, height = 900) {
         // Closely spaced lines: the upper word's descender reaches to 240, so its underline sits under
         // its baseline at 222, and the next line's word starts at 228.
         val upper = SpellingIssue(pageId, InkWord("recieve", 150f, 200f, 250f, 240f, listOf("ink"), false), underline = 222f)
@@ -170,7 +201,7 @@ class InkSpellingOverlayTest {
             if (issue.word.text == "wierd") listOf("weird") else listOf("receive")
         }
         editor(spelling, mutableStateOf(workspace()))
-        onNodeWithTag(INK_LAYER_TAG).performMouseInput { click(Offset(200f, 235f)) }
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput { rightClick(Offset(200f, 235f)) }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(SpellingTags.suggestion("weird")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag(SpellingTags.suggestion("receive")).assertDoesNotExist()
     }
@@ -180,7 +211,7 @@ class InkSpellingOverlayTest {
         val low = SpellingIssue(pageId, InkWord("recieve", 10f, 330f, 110f, 352f, listOf("x"), false))
         for ((height, below) in listOf(900 to true, 560 to false)) runDesktopComposeUiTest(width = 1500, height = height) {
             editor(FakeInkSpelling(listOf(low)), mutableStateOf(workspace()))
-            click(low)
+            rightClick(low)
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(SpellingTags.suggestion("receive")).fetchSemanticsNodes().isNotEmpty() }
             waitForIdle()
             val menu = onNodeWithTag(SpellingTags.Menu).fetchSemanticsNode().boundsInWindow
@@ -196,7 +227,7 @@ class InkSpellingOverlayTest {
         val found = CompletableDeferred<List<String>>()
         val spelling = FakeInkSpelling(listOf(recieve)) { found.await() }
         editor(spelling, mutableStateOf(workspace()))
-        click(recieve)
+        rightClick(recieve)
         onNodeWithTag(SpellingTags.MenuLoading).assertIsDisplayed()
         onNodeWithTag(SpellingTags.Ignore).assertIsDisplayed()
         found.complete(listOf("receive"))
@@ -207,7 +238,7 @@ class InkSpellingOverlayTest {
     @Test fun withNoSuggestionsOnlyTheTwoCommandsAreOffered() = runDesktopComposeUiTest(width = 1500, height = 900) {
         val spelling = FakeInkSpelling(listOf(recieve)) { emptyList() }
         editor(spelling, mutableStateOf(workspace()))
-        click(recieve)
+        rightClick(recieve)
         onNodeWithTag(SpellingTags.Add).assertIsDisplayed()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(SpellingTags.MenuLoading).fetchSemanticsNodes().isEmpty() }
         onNodeWithTag(SpellingTags.Ignore).assertIsDisplayed()
@@ -220,6 +251,8 @@ class InkSpellingOverlayTest {
         click(recieve)
         onNodeWithTag(SpellingTags.Menu).assertDoesNotExist()
         runOnIdle { assertNotNull(state.value.selectedInk) }
+        rightClick(recieve)
+        onNodeWithTag(SpellingTags.Menu).assertDoesNotExist()
     }
 
     @Test fun scrollingMovesTheGuideBelowAWordAtTheTopAndHidesItOffscreen() = runDesktopComposeUiTest(width = 800, height = 600) {

@@ -61,6 +61,8 @@ fun Modifier.onSecondaryPress(key: Any?, onPress: (Offset) -> Unit): Modifier = 
             val event = awaitPointerEvent(PointerEventPass.Initial)
             if (event.type != PointerEventType.Press || !event.buttons.isSecondaryPressed) continue
             val change = event.changes.firstOrNull() ?: continue
+            // An ancestor already answered this press with a menu of its own.
+            if (change.isConsumed) continue
             event.changes.forEach { it.consume() }
             onPress(change.position)
         }
