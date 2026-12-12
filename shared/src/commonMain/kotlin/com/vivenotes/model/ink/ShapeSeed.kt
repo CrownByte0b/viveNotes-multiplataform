@@ -1,5 +1,6 @@
 package com.vivenotes.model.ink
 
+import com.vivenotes.model.Outline
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -46,6 +47,7 @@ fun seedSegments(
         // from where the drag began to where it ended, which is why `trace` takes a drag.
         ShapeKind.Line -> listOf(straight(startX, startY, endX, endY))
         ShapeKind.Curve -> seedCurve(left, top, right, bottom, nextId)
+        ShapeKind.Sine, ShapeKind.Cosine -> seedWave(kind, left, top, right, bottom, nextId)
 
         // The head is two more segments meeting at the tip, so its wings get handles of their own
         // and an arrowhead can be widened without redrawing the arrow.
@@ -272,3 +274,27 @@ private fun arc(id: String, x1: Float, y1: Float, x2: Float, y2: Float): ShapeSe
 private const val ELLIPSE_ARCS = 16
 
 private const val PI_F = 3.1415927f
+
+/**
+ * Replaces [this] shape's geometry with the variant [kind], keeping its identity, style and lock.
+ *
+ * Recognition produces one mother shape; the style menu lets the user pick the exact variant. The
+ * seeded geometry fills the current bounds, so a variant swap is an in-place replacement rather
+ * than a restyle of the same segments.
+ */
+fun Outline.Shape.reseedAs(kind: ShapeKind, nextId: () -> String): Outline.Shape {
+    if (this.kind == kind) return this
+    val (sx, sy, ex, ey) = if (kind.hasEnds) {
+        val shaft = segments.firstOrNull()
+        if (this.kind.hasEnds && shaft != null) {
+            floatArrayOf(shaft.x1, shaft.y1, shaft.x2, shaft.y2)
+        } else {
+            floatArrayOf(x, y, x + width, y + height)
+        }
+    } else {
+        floatArrayOf(x, y, x + width, y + height)
+    }
+    val seeded = seedSegments(kind, sx, sy, ex, ey, nextId = nextId)
+    val fill = fillArgb.takeUnless { kind.isCurvePath || kind == ShapeKind.Line || kind == ShapeKind.Arrow || kind == ShapeKind.L }
+    return copy(kind = kind, segments = seeded, fillArgb = fill).withRecomputedBounds()
+}

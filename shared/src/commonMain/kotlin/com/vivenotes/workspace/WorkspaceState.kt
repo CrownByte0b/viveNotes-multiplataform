@@ -26,8 +26,11 @@ import com.vivenotes.model.PageDoc
 import com.vivenotes.model.PageStyle
 import com.vivenotes.model.ink.InkPage
 import com.vivenotes.model.ink.LineType
+import com.vivenotes.model.ink.ShapeCandidate
+import com.vivenotes.model.ink.ShapeFit
 import com.vivenotes.model.ink.ShapeKind
 import com.vivenotes.model.ink.seedSegments
+import com.vivenotes.model.ink.reseedAs
 import com.vivenotes.model.ink.DEFAULT_SOLID_WALL_THICKNESS
 import com.vivenotes.model.ink.MIN_SOLID_WALL_THICKNESS
 import com.vivenotes.model.ink.MAX_SOLID_WALL_THICKNESS
@@ -188,6 +191,8 @@ data class WorkspaceState(
     val shapeToolArmed: Boolean = false,
     val inkTool: InkTool? = null,
     val inkSettings: InkSettings = InkSettings(),
+    /** Settings → Shape recognition: whether and which kinds a held ink stroke may become. */
+    val recognitionSettings: ShapeRecognitionSettings = ShapeRecognitionSettings.Default,
     val activePenIndex: Int = 0,
     val drawPlacement: DrawPlacementTool? = null,
     val pendingEquation: PendingDrawEquation? = null,
@@ -463,6 +468,9 @@ data class WorkspaceState(
         return copy(inkSettings = normalized, eraserMode = normalized.eraser.mode)
     }
 
+    fun setRecognitionSettings(settings: ShapeRecognitionSettings): WorkspaceState =
+        copy(recognitionSettings = settings.normalized())
+
     fun selectInkAt(x: Float, y: Float): WorkspaceState {
         val ink = selectedPage?.ink ?: return this
         val selection = ink.geometry?.selectAt(ink, x, y) ?: return this
@@ -581,8 +589,7 @@ data class WorkspaceState(
             borderArgb = settings.borderArgb, borderFollowsTheme = settings.colorFollowsTheme,
             borderWidth = settings.borderWidth.toFloat(), lineType = settings.lineType,
             fillArgb = settings.fillArgb.takeUnless {
-                settings.kind == ShapeKind.Line || settings.kind == ShapeKind.Arrow || settings.kind == ShapeKind.L ||
-                    settings.kind == ShapeKind.Curve
+                settings.kind.isCurvePath || settings.kind == ShapeKind.Line || settings.kind == ShapeKind.Arrow || settings.kind == ShapeKind.L
             },
         ).withRecomputedBounds()
         return editOutlines { it + shape }.copy(selectedObjectIds = setOf(shape.id),
@@ -591,7 +598,7 @@ data class WorkspaceState(
 
     fun createStraightLine(line: com.vivenotes.model.ink.StraightLine, pen: InkPenSettings): WorkspaceState {
         val page = editablePage ?: return this
-        if (inkTool != InkTool.Pen || line.startY < page.document.style.titleFloor ||
+        if (inkTool != InkTool.Pen || minOf(line.startY, line.endY) < page.document.style.titleFloor ||
             listOf(line.startX, line.startY, line.endX, line.endY).any { !it.isFinite() || it < 0f }) return this
         val settings = pen.normalized()
         val shape = Outline.Shape(id = newId(), kind = ShapeKind.Line,
@@ -599,6 +606,115 @@ data class WorkspaceState(
             borderArgb = settings.colorArgb, borderFollowsTheme = settings.colorFollowsTheme,
             borderWidth = settings.sizeDp, lineType = settings.lineType).withRecomputedBounds()
         return editOutlines { it + shape }
+    }
+
+    /** A shape recognized while the pen stroke is still held, before any raw ink was persisted. */
+    fun createRecognizedShape(candidate: ShapeCandidate, pen: InkPenSettings): WorkspaceState {
+        if (inkTool != InkTool.Pen) return this
+        val shape = buildRecognizedShape(candidate, pen) ?: return this
+        return editOutlines { it + shape }.copy(
+            selectedObjectIds = setOf(shape.id),
+            selectedTextOutlineIds = emptySet(),
+            focusedTextOutlineId = null,
+            wordSelections = null,
+        )
+    }
+
+    /**
+     * Replaces selected shapes with another variant of the same recognition family, keeping their
+     * place, style and lock. A variant change is a geometry replacement, not an in-place restyle.
+     */
+    fun setSelectedShapeKind(kind: ShapeKind): WorkspaceState = editOutlines { outlines ->
+        outlines.map { outline ->
+            if (outline.id !in selectedObjectIds || outline !is Outline.Shape ||
+                outline.lockGroup != null ||
+                ShapeRecognitionGroup.groupOf(outline.kind) != ShapeRecognitionGroup.groupOf(kind)) outline
+            else outline.reseedAs(kind, nextId = ::newId)
+        }
+    }
+
+    /**
+     * Converts a stroke the user already drew. "Force" ignores the automatic switch and the
+     * per-kind settings: the user asked for this stroke to become a shape now. Deleting the ink and
+     * placing the shape share one undo step, so neither can be left behind on its own.
+     */
+    fun forceShapeRecognition(selection: com.vivenotes.model.ink.InkSelection): WorkspaceState {
+        val page = editablePage ?: return this
+        if (!page.inkReady || notebookTransfer.running || filePane.busy ||
+            selectedInk !== selection || page.ink !== selection.page) return this
+        val points = selection.recognitionPoints() ?: return this
+        val candidate = ShapeFit.classify(points) ?: return this
+        val base = inkSettings.pen(activePenIndex).normalized()
+        val selectedStrokes = selection.page.strokes.filter { it.id in selection.targetIds }
+        val size = selectedStrokes.map { it.sizeDp }.distinct().singleOrNull()
+            ?.takeIf { it.isFinite() }?.coerceIn(InkPenSettings.MIN_SIZE, InkPenSettings.MAX_SIZE)
+        val color = selection.colorArgb
+        val pen = base.copy(
+            sizeDp = size ?: base.sizeDp,
+            colorArgb = color?.let { it or 0xff000000.toInt() } ?: base.colorArgb,
+            colorFollowsTheme = color?.let { selection.colorFollowsTheme } ?: base.colorFollowsTheme,
+        )
+        val shape = buildRecognizedShape(candidate, pen) ?: return this
+        val change = selection.delete() ?: return this
+        val document = page.document.copy(outlines = page.document.outlines + shape)
+        val history = InkHistoryChange(page.ink, change.after, change.undo, change.redo, document)
+        return updatePage(page.id) { it.withDocument(document).copy(ink = change.after) }.copy(
+            selectedInk = null,
+            selectedObjectIds = setOf(shape.id),
+            selectedTextOutlineIds = emptySet(),
+            focusedTextOutlineId = null,
+            wordSelections = null,
+            pendingInkEdits = pendingInkEdits.queueInk(change.edits.map { com.vivenotes.data.PendingInkEdit(newId(), page.id, it) }),
+            structuralUndo = (structuralUndo + StructuralSnapshot(page.id, page.document, history)).takeLast(100),
+            structuralRedo = emptyList(),
+        )
+    }
+
+    private fun buildRecognizedShape(candidate: ShapeCandidate, pen: InkPenSettings): Outline.Shape? {
+        val floor = editablePage?.document?.style?.titleFloor ?: return null
+        if (listOf(candidate.left, candidate.top, candidate.right, candidate.bottom,
+                candidate.startX, candidate.startY, candidate.endX, candidate.endY)
+                .any { !it.isFinite() || it < 0f } ||
+            minOf(candidate.top, candidate.startY, candidate.endY, candidate.bottom) < floor) return null
+        val settings = pen.normalized()
+        val keepDirection = candidate.kind == ShapeKind.Line || candidate.kind == ShapeKind.Arrow
+        val drawnCorners = candidate.vertices?.takeIf { it.size >= 3 }
+        val segments = if (drawnCorners != null) {
+            // Keep drawn/matched corners so recognition preserves orientation and drawn shape.
+            val closed = candidate.kind != ShapeKind.L && !candidate.kind.isCurvePath
+            val count = if (closed) drawnCorners.size else (drawnCorners.size - 1).coerceAtLeast(0)
+            (0 until count).map { index ->
+                val from = drawnCorners[index]
+                val to = if (closed) drawnCorners[(index + 1) % drawnCorners.size] else drawnCorners[index + 1]
+                com.vivenotes.model.ink.ShapeSegment.straight(
+                    newId(), from.first, from.second, to.first, to.second,
+                )
+            }
+        } else if (candidate.kind == ShapeKind.Sine || candidate.kind == ShapeKind.Cosine) {
+            val w = (candidate.right - candidate.left).coerceAtLeast(1f)
+            val h = (candidate.bottom - candidate.top).coerceAtLeast(1f)
+            val periods = ((w / (h * 1.2f)).toInt()).coerceIn(1, 8)
+            com.vivenotes.model.ink.seedWave(candidate.kind, candidate.left, candidate.top, candidate.right, candidate.bottom, ::newId, periods)
+        } else {
+            seedSegments(
+                candidate.kind,
+                if (keepDirection) candidate.startX else candidate.left,
+                if (keepDirection) candidate.startY else candidate.top,
+                if (keepDirection) candidate.endX else candidate.right,
+                if (keepDirection) candidate.endY else candidate.bottom,
+                wallThickness = shapeSettings.wallThickness,
+                nextId = ::newId,
+            )
+        }
+        return Outline.Shape(
+            id = newId(), kind = candidate.kind,
+            segments = segments,
+            borderArgb = settings.colorArgb,
+            borderFollowsTheme = settings.colorFollowsTheme,
+            borderWidth = settings.sizeDp,
+            lineType = settings.lineType,
+            fillArgb = null,
+        ).withRecomputedBounds()
     }
 
     fun setSelectedShapeLineType(type: LineType): WorkspaceState = editOutlines { outlines ->
@@ -613,7 +729,7 @@ data class WorkspaceState(
 
     fun setSelectedShapeFill(argb: Int?): WorkspaceState = editOutlines { outlines ->
         outlines.map { if (it.id in selectedObjectIds && it is Outline.Shape &&
-            it.kind !in setOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.L, ShapeKind.Curve)) it.copy(fillArgb = argb) else it }
+            !it.kind.isCurvePath && it.kind !in setOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.L)) it.copy(fillArgb = argb) else it }
     }
 
     fun moveShapeEnd(id: String, atEnd: Boolean, x: Float, y: Float,

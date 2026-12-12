@@ -70,6 +70,7 @@ import com.vivenotes.workspace.InputSettings
 import com.vivenotes.workspace.KeyBindings
 import com.vivenotes.workspace.NavigationActions
 import com.vivenotes.workspace.RibbonTab
+import com.vivenotes.workspace.ShapeRecognitionSettings
 import com.vivenotes.workspace.ShapeToolSettings
 import com.vivenotes.workspace.ShortcutAction
 import com.vivenotes.workspace.ShortcutScope
@@ -102,6 +103,7 @@ internal fun WorkspaceContent(
     onEditorDefaultsChange: (EditorDefaults) -> Unit,
     onShapeSettingsChange: (ShapeToolSettings) -> Unit,
     onInkSettingsChange: (InkSettings) -> Unit,
+    onRecognitionSettingsChange: (ShapeRecognitionSettings) -> Unit,
     accountConnected: Boolean,
     serverUnreachable: Boolean,
     onOpenAccount: () -> Unit,
@@ -441,6 +443,14 @@ internal fun WorkspaceContent(
                             formulaReady = formulaReady,
                             onInkMath = { selection -> if (formulaReady && state.inkAndLinesSelection && state.selectedInk === selection) {
                                 inkMath = InkMathRequest(selection, state.selectedFormulaLines); openPane = DockedPane.Math } },
+                            onShapeRecognized = { candidate, pen ->
+                                onStateChange { it.createRecognizedShape(candidate, pen) }
+                                debugLog.event("ink") { "recognised shape" }
+                            },
+                            onForceShapeRecognition = { selection ->
+                                onStateChange { it.forceShapeRecognition(selection) }
+                                debugLog.event("ink") { "forced shape recognition" }
+                            },
                             applyEditorCommand = ::applyEditorCommand,
                             onLinkRequest = { linkEditor = it },
                             onEditGraphSliders = { graphSliders = it },
@@ -470,6 +480,8 @@ internal fun WorkspaceContent(
                         onEditorDefaultsChange = onEditorDefaultsChange,
                         input = input,
                         onInputChange = onInputChange,
+                        recognitionSettings = state.recognitionSettings,
+                        onRecognitionSettingsChange = onRecognitionSettingsChange,
                         bindings = bindings,
                         onEditShortcut = { editingShortcut = it },
                         onBindingsChange = onBindingsChange,
@@ -576,4 +588,4 @@ internal fun WorkspaceContent(
 }
 
 
-internal enum class DockedPane { PaperSize, Hardware, Models, Search, Math, Dictionary }
+internal enum class DockedPane { PaperSize, Hardware, Recognition, Models, Search, Math, Dictionary }

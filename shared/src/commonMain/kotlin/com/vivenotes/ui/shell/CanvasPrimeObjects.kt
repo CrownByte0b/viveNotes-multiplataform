@@ -312,7 +312,7 @@ internal fun CanvasPrimeObjects(
                 onMenu = handleMenuAt)
         }
         if (selected && outline.lockGroup == null && groupBounds == null && state.selectedTextOutlineIds.isEmpty() &&
-            outline !is Outline.Table && (outline !is Outline.Shape || !outline.kind.hasEnds && outline.kind != ShapeKind.Curve)) {
+            outline !is Outline.Table && (outline !is Outline.Shape || !outline.kind.hasEnds && !outline.kind.isCurvePath)) {
             val corners = listOf(
                 x to y, x + width to y, x to y + height, x + width to y + height,
             )

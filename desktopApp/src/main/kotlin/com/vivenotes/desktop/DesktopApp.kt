@@ -30,6 +30,7 @@ internal fun DesktopApp(
         fileImporter = remember(window) { notes.fileImporter(window) },
         onEditorDefaultsChange = notes::updateEditorDefaults,
         onShapeSettingsChange = notes::updateShapeSettings, onInkSettingsChange = notes::updateInkSettings,
+        onRecognitionSettingsChange = notes::updateRecognitionSettings,
         accountHost = notes.sync?.accountHost,
         aiModels = notes.aiModels, drawMath = notes.drawMath, pictureReader = notes.pictureReader,
         search = notes.search, spelling = notes.spelling,

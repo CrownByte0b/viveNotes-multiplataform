@@ -65,6 +65,9 @@ fun trace(
         ShapeKind.Curve -> ShapeTracing(listOf(
             seedCurve(left, top, right, bottom) { "" }.contours().single().polyline(),
         ))
+        ShapeKind.Sine, ShapeKind.Cosine -> ShapeTracing(listOf(
+            seedWave(kind, left, top, right, bottom, nextId = { "" }).contours().single().polyline(),
+        ))
         ShapeKind.Arrow -> arrow(startX, startY, endX, endY)
         ShapeKind.Rectangle -> closedShape(
             closed(left, top, right, top, right, bottom, left, bottom),
