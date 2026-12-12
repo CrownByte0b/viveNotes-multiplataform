@@ -30,4 +30,22 @@ class DebugLogTest {
             "ViveNotes DEBUG [storage] page read failed: IllegalStateException: disk unavailable",
         ), lines)
     }
+
+    @Test
+    fun failureNamesTheInnermostDistinctCause() {
+        val lines = mutableListOf<String>()
+        val log = DebugLog(enabled = true, output = lines::add)
+        val root = IllegalArgumentException("unexpected NULL")
+        val wrapped = IllegalStateException("file is damaged", RuntimeException("row 3", root))
+
+        log.failure("transfer", "import", wrapped)
+        // Coroutines recover an exception as a copy of itself whose cause is the original.
+        log.failure("transfer", "import", IllegalStateException("refused", IllegalStateException("refused")))
+
+        assertEquals(listOf(
+            "ViveNotes DEBUG [transfer] import failed: IllegalStateException: file is damaged " +
+                "(cause IllegalArgumentException: unexpected NULL)",
+            "ViveNotes DEBUG [transfer] import failed: IllegalStateException: refused",
+        ), lines)
+    }
 }
