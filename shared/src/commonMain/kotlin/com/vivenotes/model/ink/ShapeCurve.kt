@@ -39,7 +39,7 @@ fun Outline.Shape.curveRemovalPoints(): List<CurveRemovalPoint> {
 
 /** Remove the chosen vertex and refit through the remaining points, keeping at least two. */
 fun Outline.Shape.withRemovedVertex(segmentId: String, atEnd: Boolean): Outline.Shape {
-    if (kind != ShapeKind.Curve || lockGroup != null) return this
+    if (!kind.isCurvePath || lockGroup != null) return this
     val points = vertices()
     if (points.size <= 2) return this
     val span = segments.indexOfFirst { it.id == segmentId }
@@ -55,7 +55,7 @@ fun Outline.Shape.withRemovedVertex(segmentId: String, atEnd: Boolean): Outline.
 }
 
 fun Outline.Shape.curveInsertionPoints(): List<CurveInsertionPoint> {
-    if (kind != ShapeKind.Curve || lockGroup != null) return emptyList()
+    if (!kind.isCurvePath || lockGroup != null) return emptyList()
     return segments.mapNotNull { span ->
         span.cubic?.let { c ->
             CurveInsertionPoint(
@@ -68,7 +68,7 @@ fun Outline.Shape.curveInsertionPoints(): List<CurveInsertionPoint> {
 }
 
 fun Outline.Shape.vertices(): List<ShapeVertex> {
-    if (kind != ShapeKind.Curve || segments.isEmpty()) return emptyList()
+    if (!kind.isCurvePath || segments.isEmpty()) return emptyList()
     return segments.mapIndexed { index, segment -> ShapeVertex(index, segment.x1, segment.y1) } +
         segments.last().let { ShapeVertex(segments.size, it.x2, it.y2) }
 }
@@ -166,7 +166,7 @@ private fun smoothCurve(points: List<ShapeVertex>, segments: List<ShapeSegment>)
 
 /** Split the chosen span at its midpoint with de Casteljau subdivision: the path stays identical. */
 fun Outline.Shape.withAddedVertex(segmentId: String, nextId: () -> String): Outline.Shape {
-    if (kind != ShapeKind.Curve || lockGroup != null) return this
+    if (!kind.isCurvePath || lockGroup != null) return this
     val index = segments.indexOfFirst { it.id == segmentId }
     if (index < 0) return this
     val segment = segments[index]
@@ -199,4 +199,39 @@ internal fun seedCurve(left: Float, top: Float, right: Float, bottom: Float, nex
             ShapeSegment(nextId(), mid, top, right, bottom),
         ),
     )
+}
+
+/** Sine/cosine wave as a smooth cubic path, editable like a curve. [periods] defaults to 1. */
+internal fun seedWave(kind: ShapeKind, left: Float, top: Float, right: Float, bottom: Float, nextId: () -> String, periods: Int = 1): List<ShapeSegment> {
+    val points = wavePoints(kind, left, top, right, bottom, periods)
+    val edges = points.zipWithNext { a, b -> ShapeSegment(nextId(), a.x, a.y, b.x, b.y) }
+    return smoothCurve(points, edges)
+}
+
+/** On-path vertices for a sine/cosine wave spanning [periods] full periods. */
+internal fun wavePoints(kind: ShapeKind, left: Float, top: Float, right: Float, bottom: Float, periods: Int = 1): List<ShapeVertex> {
+    val midY = (top + bottom) / 2f
+    val w = right - left
+    val p = periods.coerceAtLeast(1)
+    val totalSteps = p * 4
+    val points = ArrayList<ShapeVertex>(totalSteps + 1)
+    for (i in 0..totalSteps) {
+        val t = i.toFloat() / totalSteps
+        val x = left + w * t
+        val phase = (i % 4)
+        val y = when (kind) {
+            ShapeKind.Cosine -> when (phase) { 0 -> top; 1 -> midY; 2 -> bottom; 3 -> midY; else -> top }
+            else -> when (phase) { 0 -> midY; 1 -> top; 2 -> midY; 3 -> bottom; else -> midY } // Sine
+        }
+        // For full periods the last point of each period repeats the start phase; that's fine.
+        // Adjust endpoint for non-exact cases: last point should match period end.
+        val yy = if (i == totalSteps) {
+            when (kind) {
+                ShapeKind.Cosine -> top
+                else -> midY
+            }
+        } else y
+        points += ShapeVertex(i, x, yy)
+    }
+    return points
 }

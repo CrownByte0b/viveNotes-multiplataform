@@ -11,8 +11,8 @@ import kotlin.test.assertTrue
 class ShapeRecognitionGroupTest {
 
     @Test
-    fun fourFamiliesPartitionEveryBasicShapeKind() {
-        assertEquals(4, ShapeRecognitionGroup.entries.size)
+    fun familiesPartitionEveryBasicShapeKind() {
+        assertEquals(9, ShapeRecognitionGroup.entries.size)
         assertEquals(ShapeKind.onPage(PAGE_BASIC).toSet(),
             ShapeRecognitionGroup.entries.flatMap { it.kinds }.toSet())
         ShapeKind.onPage(PAGE_BASIC).forEach { kind ->
@@ -22,8 +22,16 @@ class ShapeRecognitionGroupTest {
     }
 
     @Test
+    fun lineFamilyShapesAreIndependent() {
+        listOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.Curve, ShapeKind.Sine, ShapeKind.Cosine, ShapeKind.L).forEach { kind ->
+            val group = ShapeRecognitionGroup.groupOf(kind)
+            assertEquals(setOf(kind), group?.kinds)
+            assertEquals(setOf(kind), group?.templates)
+        }
+    }
+
+    @Test
     fun recognitionComparesOnlyMotherShapes() {
-        assertEquals(setOf(ShapeKind.Line, ShapeKind.Curve, ShapeKind.L), ShapeRecognitionGroup.Paths.templates)
         assertEquals(setOf(ShapeKind.Rectangle), ShapeRecognitionGroup.Quadrilaterals.templates)
         assertEquals(setOf(ShapeKind.Ellipse), ShapeRecognitionGroup.Conics.templates)
         assertEquals(setOf(ShapeKind.Triangle, ShapeKind.Pentagon, ShapeKind.Hexagon),
@@ -35,39 +43,39 @@ class ShapeRecognitionGroupTest {
     @Test
     fun aFamilyToggleEnablesAndDisablesOnlyItsVariants() {
         val default = ShapeRecognitionSettings.Default
-        val paths = ShapeRecognitionGroup.Paths
-        val withoutPaths = paths.setEnabled(default, false)
+        val group = ShapeRecognitionGroup.Line
+        val without = group.setEnabled(default, false)
 
-        assertTrue(withoutPaths.enabledKinds.none { it in paths.kinds })
-        assertEquals(default.enabledKinds - paths.kinds, withoutPaths.enabledKinds)
-        assertTrue(ShapeRecognitionGroup.Quadrilaterals.kinds.all { it in withoutPaths.enabledKinds })
-        paths.kinds.forEach { kind ->
-            assertFalse(withoutPaths.allows(kind))
+        assertTrue(without.enabledKinds.none { it in group.kinds })
+        assertEquals(default.enabledKinds - group.kinds, without.enabledKinds)
+        assertTrue(ShapeRecognitionGroup.Quadrilaterals.kinds.all { it in without.enabledKinds })
+        group.kinds.forEach { kind ->
+            assertFalse(without.allows(kind))
             assertTrue(default.allows(kind))
         }
 
-        val restored = paths.setEnabled(withoutPaths, true)
+        val restored = group.setEnabled(without, true)
         assertEquals(default.enabledKinds, restored.enabledKinds)
-        assertTrue(paths.kinds.all { restored.allows(it) })
+        assertTrue(group.kinds.all { restored.allows(it) })
     }
 
     @Test
     fun aPartlyEnabledFamilyIsNotOnUntilEveryVariantIsOn() {
-        val partly = ShapeRecognitionSettings(enabledKinds = setOf(ShapeKind.Line))
-        val paths = ShapeRecognitionGroup.Paths
+        val partly = ShapeRecognitionSettings(enabledKinds = setOf(ShapeKind.Rectangle))
+        val quads = ShapeRecognitionGroup.Quadrilaterals
 
-        assertFalse(paths.enabledIn(partly))
-        assertTrue(paths.partlyEnabledIn(partly))
+        assertFalse(quads.enabledIn(partly))
+        assertTrue(quads.partlyEnabledIn(partly))
         assertFalse(ShapeRecognitionGroup.Conics.partlyEnabledIn(partly))
 
-        val all = paths.setEnabled(partly, true)
-        assertTrue(paths.enabledIn(all))
-        assertFalse(paths.partlyEnabledIn(all))
-        assertTrue(paths.kinds.all { all.allows(it) })
+        val all = quads.setEnabled(partly, true)
+        assertTrue(quads.enabledIn(all))
+        assertFalse(quads.partlyEnabledIn(all))
+        assertTrue(quads.kinds.all { all.allows(it) })
 
-        val none = paths.setEnabled(partly, false)
-        assertTrue(none.enabledKinds.isEmpty())
-        assertFalse(paths.partlyEnabledIn(none))
+        val none = quads.setEnabled(partly, false)
+        assertTrue(none.enabledKinds.none { it in quads.kinds })
+        assertFalse(quads.partlyEnabledIn(none))
     }
 
     @Test

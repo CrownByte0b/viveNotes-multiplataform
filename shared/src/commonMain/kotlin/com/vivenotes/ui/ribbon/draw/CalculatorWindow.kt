@@ -148,7 +148,7 @@ internal fun FloatingCalculator(settings: InkSettings, penIndex: Int, allowFinge
                             color = if (dark) Color(0xFF9A9A9A) else Color(0xFF6B6B6B),
                             style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag(CalculatorTags.Hint))
                         InkLayer(history.last(), DpSize(maxWidth, 200.dp), if (dark) Color.White else Color.Black, tool = InkTool.Pen,
-                            settings = settings.copy(pen = settings.pen(penIndex).copy(holdForStraightLine = false)),
+                            settings = settings.copy(pen = settings.pen(penIndex).copy(holdForStraightLine = false, holdForShape = false)),
                             onEdit = { _, rendered -> history = history + rendered })
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,

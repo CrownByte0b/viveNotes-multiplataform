@@ -22,8 +22,10 @@ internal object ShapeStyleMenuTags {
 }
 
 /** The variants offered for a shape from a recognized family; solids keep their drawn geometry. */
-internal fun shapeStyleVariants(kind: ShapeKind): List<ShapeKind> =
-    ShapeRecognitionGroup.groupOf(kind)?.kinds?.sortedBy { it.ordinal } ?: emptyList()
+internal fun shapeStyleVariants(kind: ShapeKind): List<ShapeKind> {
+    val variants = ShapeRecognitionGroup.groupOf(kind)?.kinds?.sortedBy { it.ordinal } ?: emptyList()
+    return variants.takeIf { it.size > 1 } ?: emptyList()
+}
 
 /**
  * The `Change style` row of the object's right-click menu. Every variant of the shape's family is a
