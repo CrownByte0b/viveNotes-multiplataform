@@ -589,8 +589,7 @@ data class WorkspaceState(
             borderArgb = settings.borderArgb, borderFollowsTheme = settings.colorFollowsTheme,
             borderWidth = settings.borderWidth.toFloat(), lineType = settings.lineType,
             fillArgb = settings.fillArgb.takeUnless {
-                settings.kind == ShapeKind.Line || settings.kind == ShapeKind.Arrow || settings.kind == ShapeKind.L ||
-                    settings.kind == ShapeKind.Curve
+                settings.kind.isCurvePath || settings.kind == ShapeKind.Line || settings.kind == ShapeKind.Arrow || settings.kind == ShapeKind.L
             },
         ).withRecomputedBounds()
         return editOutlines { it + shape }.copy(selectedObjectIds = setOf(shape.id),
@@ -599,7 +598,7 @@ data class WorkspaceState(
 
     fun createStraightLine(line: com.vivenotes.model.ink.StraightLine, pen: InkPenSettings): WorkspaceState {
         val page = editablePage ?: return this
-        if (inkTool != InkTool.Pen || line.startY < page.document.style.titleFloor ||
+        if (inkTool != InkTool.Pen || minOf(line.startY, line.endY) < page.document.style.titleFloor ||
             listOf(line.startX, line.startY, line.endX, line.endY).any { !it.isFinite() || it < 0f }) return this
         val settings = pen.normalized()
         val shape = Outline.Shape(id = newId(), kind = ShapeKind.Line,
@@ -628,6 +627,7 @@ data class WorkspaceState(
     fun setSelectedShapeKind(kind: ShapeKind): WorkspaceState = editOutlines { outlines ->
         outlines.map { outline ->
             if (outline.id !in selectedObjectIds || outline !is Outline.Shape ||
+                outline.lockGroup != null ||
                 ShapeRecognitionGroup.groupOf(outline.kind) != ShapeRecognitionGroup.groupOf(kind)) outline
             else outline.reseedAs(kind, nextId = ::newId)
         }
@@ -644,7 +644,6 @@ data class WorkspaceState(
             selectedInk !== selection || page.ink !== selection.page) return this
         val points = selection.recognitionPoints() ?: return this
         val candidate = ShapeFit.classify(points) ?: return this
-        val change = selection.delete() ?: return this
         val base = inkSettings.pen(activePenIndex).normalized()
         val selectedStrokes = selection.page.strokes.filter { it.id in selection.targetIds }
         val size = selectedStrokes.map { it.sizeDp }.distinct().singleOrNull()
@@ -656,6 +655,7 @@ data class WorkspaceState(
             colorFollowsTheme = color?.let { selection.colorFollowsTheme } ?: base.colorFollowsTheme,
         )
         val shape = buildRecognizedShape(candidate, pen) ?: return this
+        val change = selection.delete() ?: return this
         val document = page.document.copy(outlines = page.document.outlines + shape)
         val history = InkHistoryChange(page.ink, change.after, change.undo, change.redo, document)
         return updatePage(page.id) { it.withDocument(document).copy(ink = change.after) }.copy(
@@ -674,21 +674,27 @@ data class WorkspaceState(
         val floor = editablePage?.document?.style?.titleFloor ?: return null
         if (listOf(candidate.left, candidate.top, candidate.right, candidate.bottom,
                 candidate.startX, candidate.startY, candidate.endX, candidate.endY)
-                .any { !it.isFinite() } ||
-            minOf(candidate.top, candidate.startY) < floor) return null
+                .any { !it.isFinite() || it < 0f } ||
+            minOf(candidate.top, candidate.startY, candidate.endY, candidate.bottom) < floor) return null
         val settings = pen.normalized()
         val keepDirection = candidate.kind == ShapeKind.Line || candidate.kind == ShapeKind.Arrow
-        val drawnCorners = candidate.vertices?.takeIf { it.size == 3 }
+        val drawnCorners = candidate.vertices?.takeIf { it.size >= 3 }
         val segments = if (drawnCorners != null) {
-            // A scalene or rotated triangle has no box-only template. Keep the corners the user
-            // drew so recognition does not silently snap it back to an isosceles one.
-            drawnCorners.indices.map { index ->
+            // Keep drawn/matched corners so recognition preserves orientation and drawn shape.
+            val closed = candidate.kind != ShapeKind.L && !candidate.kind.isCurvePath
+            val count = if (closed) drawnCorners.size else (drawnCorners.size - 1).coerceAtLeast(0)
+            (0 until count).map { index ->
                 val from = drawnCorners[index]
-                val to = drawnCorners[(index + 1) % drawnCorners.size]
+                val to = if (closed) drawnCorners[(index + 1) % drawnCorners.size] else drawnCorners[index + 1]
                 com.vivenotes.model.ink.ShapeSegment.straight(
                     newId(), from.first, from.second, to.first, to.second,
                 )
             }
+        } else if (candidate.kind == ShapeKind.Sine || candidate.kind == ShapeKind.Cosine) {
+            val w = (candidate.right - candidate.left).coerceAtLeast(1f)
+            val h = (candidate.bottom - candidate.top).coerceAtLeast(1f)
+            val periods = ((w / (h * 1.2f)).toInt()).coerceIn(1, 8)
+            com.vivenotes.model.ink.seedWave(candidate.kind, candidate.left, candidate.top, candidate.right, candidate.bottom, ::newId, periods)
         } else {
             seedSegments(
                 candidate.kind,
@@ -723,7 +729,7 @@ data class WorkspaceState(
 
     fun setSelectedShapeFill(argb: Int?): WorkspaceState = editOutlines { outlines ->
         outlines.map { if (it.id in selectedObjectIds && it is Outline.Shape &&
-            it.kind !in setOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.L, ShapeKind.Curve)) it.copy(fillArgb = argb) else it }
+            !it.kind.isCurvePath && it.kind !in setOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.L)) it.copy(fillArgb = argb) else it }
     }
 
     fun moveShapeEnd(id: String, atEnd: Boolean, x: Float, y: Float,

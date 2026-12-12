@@ -280,7 +280,7 @@ internal fun PageCanvas(
     val page = state.selectedPage
     val interaction = rememberCanvasInteractionState(page, state, zoom)
     val selectedCurve = (state.selectedPrimeObjects.singleOrNull() as? Outline.Shape)?.takeIf {
-        it.kind == ShapeKind.Curve && it.lockGroup == null && state.selectedInk == null &&
+        it.kind.isCurvePath && it.lockGroup == null && state.selectedInk == null &&
             state.selectedTextOutlineIds.isEmpty() && page?.editable == true &&
             !state.notebookTransfer.running && !state.filePane.busy && state.inkTool == null &&
             !state.textToolArmed && state.drawPlacement == null
@@ -735,10 +735,6 @@ internal fun PageCanvas(
 
     /** The selected objects' toolbar, which sits just above their frame. */
     fun hitsSelectionToolbar(point: Offset, snapshot: WorkspaceState, reach: Float): Boolean {
-        // With the lasso armed the user is drawing a marquee. The toolkit's rectangle can grow wide
-        // (a captioned force button) and overlap where the lasso starts, but its buttons still take
-        // their own clicks; the canvas must not swallow the gesture just because the rectangle grew.
-        if (snapshot.objectLassoArmed) return false
         if (snapshot.selectedInk != null) return interaction.inkToolkitBoundsInView?.contains(Offset(
             point.x * zoomState.value * density.density - horizontalScroll.value,
             point.y * zoomState.value * density.density - verticalScroll.value)) == true
@@ -1102,7 +1098,8 @@ internal fun PageCanvas(
                         state.inkTool.takeIf { inkEnabled && it != InkTool.Laser }, page.document.style.titleFloor, onInkEdit, zoom,
                         state.eraserMode, state.inkSettings, state.selectedInk, interaction.inkDragOffset, state.activePenIndex,
                         ruler, recognition = state.recognitionSettings, onStraightenStroke) { candidate, pen ->
-                        interaction.awaitingRecognitionStyle = true
+                        interaction.awaitingRecognitionStyle =
+                            com.vivenotes.ui.ribbon.draw.shapeStyleVariants(candidate.kind).isNotEmpty()
                         interaction.objectMenu = null
                         onShapeRecognized(candidate, pen)
                     }

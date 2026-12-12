@@ -22,6 +22,8 @@ enum class ShapeKind(private val labelText: () -> String, val page: Int) {
     Line({ Strings.line }, PAGE_BASIC),
     Arrow({ Strings.arrow }, PAGE_BASIC),
     Curve({ Strings.shape_curve }, PAGE_BASIC),
+    Sine({ Strings.shape_sine }, PAGE_BASIC),
+    Cosine({ Strings.shape_cosine }, PAGE_BASIC),
     Rectangle({ Strings.rectangle }, PAGE_BASIC),
     RoundedRectangle({ Strings.rounded_rectangle }, PAGE_BASIC),
     Ellipse({ Strings.ellipse }, PAGE_BASIC),
@@ -46,6 +48,8 @@ enum class ShapeKind(private val labelText: () -> String, val page: Int) {
     val hasWallThickness: Boolean get() = this == HollowCylinder
     val hasArms: Boolean get() = this == L
     val hasEnds: Boolean get() = this == Line || this == Arrow
+    /** Open path shapes that are edited as curve vertices (not closed polygon templates). */
+    val isCurvePath: Boolean get() = this == Curve || this == Sine || this == Cosine
 
     companion object {
         const val PAGE_COUNT = 2

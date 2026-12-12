@@ -47,6 +47,7 @@ fun seedSegments(
         // from where the drag began to where it ended, which is why `trace` takes a drag.
         ShapeKind.Line -> listOf(straight(startX, startY, endX, endY))
         ShapeKind.Curve -> seedCurve(left, top, right, bottom, nextId)
+        ShapeKind.Sine, ShapeKind.Cosine -> seedWave(kind, left, top, right, bottom, nextId)
 
         // The head is two more segments meeting at the tip, so its wings get handles of their own
         // and an arrowhead can be widened without redrawing the arrow.
@@ -283,9 +284,17 @@ private const val PI_F = 3.1415927f
  */
 fun Outline.Shape.reseedAs(kind: ShapeKind, nextId: () -> String): Outline.Shape {
     if (this.kind == kind) return this
-    val seeded = seedSegments(kind, x, y, x + width, y + height, nextId = nextId)
-    val fill = fillArgb.takeUnless {
-        kind == ShapeKind.Line || kind == ShapeKind.Arrow || kind == ShapeKind.L || kind == ShapeKind.Curve
+    val (sx, sy, ex, ey) = if (kind.hasEnds) {
+        val shaft = segments.firstOrNull()
+        if (this.kind.hasEnds && shaft != null) {
+            floatArrayOf(shaft.x1, shaft.y1, shaft.x2, shaft.y2)
+        } else {
+            floatArrayOf(x, y, x + width, y + height)
+        }
+    } else {
+        floatArrayOf(x, y, x + width, y + height)
     }
+    val seeded = seedSegments(kind, sx, sy, ex, ey, nextId = nextId)
+    val fill = fillArgb.takeUnless { kind.isCurvePath || kind == ShapeKind.Line || kind == ShapeKind.Arrow || kind == ShapeKind.L }
     return copy(kind = kind, segments = seeded, fillArgb = fill).withRecomputedBounds()
 }

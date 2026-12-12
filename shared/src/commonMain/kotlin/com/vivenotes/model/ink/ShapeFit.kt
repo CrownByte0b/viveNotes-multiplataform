@@ -104,11 +104,8 @@ object ShapeFit {
         val sampled = sample(points, MAX_SAMPLED_POINTS)
         val matches = ArrayList<Match>(4)
 
-        // Paths: the straight line is the mother shape. A drawn arrow is recognized as a line with
-        // the stroke's direction; the arrow is offered as a style variant after recognition.
-        // A shaft with a head is not a StraightLineFit (the wings backtrack sideways), so it needs
-        // its own template. The template decides *that* it is an arrow; the committed shape is the
-        // mother Line, never the Arrow variant.
+        // Line and arrow are independent shapes (no style-variant family). Recognise arrow first:
+        // an arrow-shaped stroke is not a StraightLineFit because the wings backtrack sideways.
         val arrowEnds = arrowEnds(points)
         val tailX = arrowEnds[0]
         val tailY = arrowEnds[1]
@@ -121,7 +118,7 @@ object ShapeFit {
             if (score <= MAX_MATCH_SCORE) {
                 matches += Match(
                     ShapeCandidate(
-                        ShapeKind.Line, left, top, right, bottom,
+                        ShapeKind.Arrow, left, top, right, bottom,
                         tailX, tailY, tipX, tipY, confidence(score),
                     ),
                     score,
@@ -172,6 +169,7 @@ object ShapeFit {
         if (!closed && twoDimensional) {
             addTemplates(OPEN_KINDS, left, top, right, bottom, sampled, diagonal,
                 firstX, firstY, lastX, lastY, matches)
+            addWaveMatch(sampled, diagonal, left, top, right, bottom, firstX, firstY, lastX, lastY, matches)
         }
 
         val allowed = matches.filter { it.candidate.kind in enabledKinds }
@@ -215,14 +213,33 @@ object ShapeFit {
             if (kind in CLOSED_KINDS &&
                 strokeLength(sampled) > MAX_POLYGON_STROKE_RATIO * polylineLength(template)) return@forEach
             if (score <= MAX_MATCH_SCORE) {
+                val vertices = templateVertices(kind, template)
                 matches += Match(
                     ShapeCandidate(
                         kind, left, top, right, bottom,
                         firstX, firstY, lastX, lastY, confidence(score),
+                        vertices = vertices,
                     ),
                     score,
                 )
             }
+        }
+    }
+
+    private fun templateVertices(kind: ShapeKind, template: List<FloatArray>): List<Pair<Float, Float>>? {
+        val path = template.firstOrNull() ?: return null
+        return when (kind) {
+            ShapeKind.Triangle, ShapeKind.Rectangle, ShapeKind.Pentagon, ShapeKind.Hexagon -> {
+                val points = ArrayList<Pair<Float, Float>>(path.size / 2)
+                for (i in 0 until path.size - 2 step 2) points += path[i] to path[i + 1]
+                points.takeIf { it.size >= 3 }
+            }
+            ShapeKind.L -> {
+                val points = ArrayList<Pair<Float, Float>>(path.size / 2)
+                for (i in 0 until path.size step 2) points += path[i] to path[i + 1]
+                points.takeIf { it.size >= 3 }
+            }
+            else -> null
         }
     }
 
@@ -284,6 +301,7 @@ object ShapeFit {
             ShapeCandidate(
                 ShapeKind.Rectangle, left, top, right, bottom,
                 firstX, firstY, lastX, lastY, confidence(score),
+                vertices = corners,
             ),
             score,
         )
@@ -292,6 +310,73 @@ object ShapeFit {
     /** The three corners of a closed stroke, or null when it has more or fewer. */
     private fun triangleCorners(points: FloatArray, diagonal: Float): List<Pair<Float, Float>>? =
         polygonCorners(points, diagonal, 3)
+
+    /**
+     * Detects a sine/cosine-like wave: an open stroke that oscillates around its main axis.
+     * If the user drew >= ~1.5 oscillations (3+ vertical turning points while moving horizontally),
+     * classify as Sine or Cosine (default Sine). Keeps the drawn direction/extent.
+     */
+    private fun addWaveMatch(
+        sampled: FloatArray,
+        diagonal: Float,
+        left: Float, top: Float, right: Float, bottom: Float,
+        firstX: Float, firstY: Float, lastX: Float, lastY: Float,
+        matches: ArrayList<Match>,
+    ) {
+        val pairs = (sampled.indices step 2).map { sampled[it] to sampled[it + 1] }
+        if (pairs.size < 10) return
+        val w = right - left
+        val h = bottom - top
+        if (w < MIN_SPAN_FRACTION * diagonal || h < MIN_SPAN_FRACTION * diagonal) return
+        // Must progress mainly along X (horizontal wave).
+        val xSpan = kotlin.math.abs(pairs.last().first - pairs.first().first)
+        if (xSpan < w * 0.6f) return
+        val midY = (top + bottom) / 2f
+        val amp = h / 2f
+        if (amp <= 0f) return
+        // Count vertical turning points (sign changes of dy) with meaningful amplitude.
+        var turns = 0
+        var lastDy = 0f
+        for (i in 1 until pairs.size) {
+            val dy = pairs[i].second - pairs[i - 1].second
+            if (kotlin.math.abs(dy) < amp * 0.02f) continue
+            if (lastDy != 0f && (dy > 0f) != (lastDy > 0f)) {
+                // only count if near an extreme
+                val py = pairs[i - 1].second
+                if (kotlin.math.abs(py - midY) > amp * 0.25f) turns++
+            }
+            lastDy = dy
+        }
+        if (turns < 3) return // less than ~1.5 periods
+        // Determine sine/cosine by start position: cosine starts near an extreme, sine near mid.
+        val startNearMid = kotlin.math.abs(firstY - midY) < amp * 0.45f
+        val kind = if (startNearMid) ShapeKind.Sine else ShapeKind.Cosine
+        val template = waveTemplate(kind, left, top, right, bottom, turns)
+        val score = score(sampled, template, diagonal)
+        if (score > MAX_MATCH_SCORE * 1.2f) return // a bit more permissive for freehand waves
+        matches += Match(
+            ShapeCandidate(kind, left, top, right, bottom, firstX, firstY, lastX, lastY, confidence(score)),
+            score,
+        )
+    }
+
+    /** Multi-period sine/cosine template as one polyline. */
+    private fun waveTemplate(kind: ShapeKind, left: Float, top: Float, right: Float, bottom: Float, turns: Int): List<FloatArray> {
+        val periods = (turns / 2f).coerceAtLeast(1f) // 2 turns ~ 1 period
+        val midY = (top + bottom) / 2f
+        val amp = (bottom - top) / 2f
+        val w = right - left
+        val steps = (periods * 24).toInt().coerceAtLeast(24)
+        val pts = FloatArray((steps + 1) * 2)
+        val phase = if (kind == ShapeKind.Cosine) 0.0 else -kotlin.math.PI / 2.0
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps
+            val angle = phase + 2.0 * kotlin.math.PI * periods * t
+            pts[i * 2] = left + t * w
+            pts[i * 2 + 1] = (midY - amp * kotlin.math.sin(angle)).toFloat()
+        }
+        return listOf(pts)
+    }
 
     /** The [expected] corners of a closed stroke, or null for any other polygon. */
     private fun polygonCorners(
@@ -307,7 +392,25 @@ object ShapeFit {
             simplified.first().second - simplified.last().second,
         )
         if (gap > CLOSURE_FRACTION * diagonal) return null
-        val corners = simplified.dropLast(1)
+        val corners = simplified.dropLast(1).toMutableList()
+        if (corners.size == expected + 1) {
+            // A closed stroke can start mid-edge, so RDP keeps the start point as an extra corner.
+            // Drop the most collinear point when it lies on its edge.
+            val idx = corners.indices.minByOrNull { i ->
+                val a = corners[(i - 1 + corners.size) % corners.size]
+                val b = corners[i]
+                val c = corners[(i + 1) % corners.size]
+                distanceToSegment(b.first, b.second, a.first, a.second, c.first, c.second)
+            } ?: -1
+            if (idx >= 0) {
+                val a = corners[(idx - 1 + corners.size) % corners.size]
+                val b = corners[idx]
+                val c = corners[(idx + 1) % corners.size]
+                if (distanceToSegment(b.first, b.second, a.first, a.second, c.first, c.second) <= CORNER_FRACTION * diagonal) {
+                    corners.removeAt(idx)
+                }
+            }
+        }
         if (corners.size != expected) return null
         var twiceArea = 0f
         for (index in corners.indices) {

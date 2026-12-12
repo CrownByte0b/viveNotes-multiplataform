@@ -42,6 +42,7 @@ import com.vivenotes.model.ink.Ruler
 import com.vivenotes.model.ink.StraightenHold
 import com.vivenotes.model.ink.ShapeCandidate
 import com.vivenotes.model.ink.ShapeHold
+import com.vivenotes.model.ink.ShapeKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ensureActive
@@ -116,8 +117,12 @@ internal actual fun PlatformInkLayer(
         val candidate = holdCandidate ?: return@LaunchedEffect
         delay(1000)
         if (holdCandidate !== candidate || !controller.isDrawing) return@LaunchedEffect
+        val titleFloor = titleFloorDp
         val line = candidate.straight?.line()
-        if (line != null) {
+        if (line != null &&
+            listOf(line.startX, line.startY, line.endX, line.endY).all { it.isFinite() && it >= 0f } &&
+            minOf(line.startY, line.endY) >= titleFloor
+        ) {
             candidate.spendBoth()
             controller.cancel()
             frameRevision++
@@ -125,7 +130,11 @@ internal actual fun PlatformInkLayer(
             return@LaunchedEffect
         }
         val shape = candidate.shape?.candidate()
-        if (shape != null) {
+        if (shape != null &&
+            listOf(shape.left, shape.top, shape.right, shape.bottom, shape.startX, shape.startY, shape.endX, shape.endY)
+                .all { it.isFinite() && it >= 0f } &&
+            minOf(shape.top, shape.startY, shape.endY) >= titleFloor
+        ) {
             candidate.spendBoth()
             controller.cancel()
             frameRevision++
@@ -321,11 +330,12 @@ internal actual fun PlatformInkLayer(
                 val slop = viewConfiguration.touchSlop / density
                 val straightHold = if (tool == InkTool.Pen && capturedPreset.holdForStraightLine && capturedRuler == null)
                     StraightenHold(slop) else null
-                val shapeEnabled = capturedRecognition.automatic &&
-                    capturedRecognition.enabledKinds.isNotEmpty()
+                val shapeKinds = if (capturedPreset.holdForStraightLine) capturedRecognition.enabledKinds
+                    else capturedRecognition.enabledKinds - ShapeKind.Line
+                val shapeEnabled = capturedRecognition.automatic && shapeKinds.isNotEmpty()
                 val shapeHold = if (tool == InkTool.Pen && capturedPreset.holdForShape &&
                     shapeEnabled && capturedRuler == null
-                ) ShapeHold(slop, capturedRecognition.enabledKinds) else null
+                ) ShapeHold(slop, shapeKinds) else null
                 fun observeHold(point: Offset) {
                     val x = point.x / density
                     val y = point.y / density

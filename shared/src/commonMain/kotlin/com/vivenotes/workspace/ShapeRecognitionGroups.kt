@@ -4,10 +4,11 @@ import com.vivenotes.localization.Strings
 import com.vivenotes.model.ink.ShapeKind
 
 /**
- * The four families offered by Settings → Shape recognition. Every basic [ShapeKind] belongs to
+ * The families offered by Settings → Shape recognition. Every basic [ShapeKind] belongs to
  * exactly one family: recognition compares only [templates], the mother shapes, while [kinds] are
  * the variants the style menu can turn a recognized shape into.
  *
+ * Line/arrow/curve/L are independent: each is its own recognized kind with no style variant.
  * 3D solids are deliberately absent: they are drawn from the shape toolkit, never recognized.
  *
  * [ShapeRecognitionSettings.enabledKinds] stays the persisted source of truth, so older documents
@@ -18,9 +19,12 @@ enum class ShapeRecognitionGroup(
     val kinds: Set<ShapeKind>,
     val templates: Set<ShapeKind>,
 ) {
-    Paths({ Strings.recognition_paths }, setOf(
-        ShapeKind.Line, ShapeKind.Arrow, ShapeKind.Curve, ShapeKind.L,
-    ), setOf(ShapeKind.Line, ShapeKind.Curve, ShapeKind.L)),
+    Line({ Strings.line }, setOf(ShapeKind.Line), setOf(ShapeKind.Line)),
+    Arrow({ Strings.arrow }, setOf(ShapeKind.Arrow), setOf(ShapeKind.Arrow)),
+    Curve({ Strings.shape_curve }, setOf(ShapeKind.Curve), setOf(ShapeKind.Curve)),
+    Sine({ Strings.shape_sine }, setOf(ShapeKind.Sine), setOf(ShapeKind.Sine)),
+    Cosine({ Strings.shape_cosine }, setOf(ShapeKind.Cosine), setOf(ShapeKind.Cosine)),
+    L({ Strings.l_shape }, setOf(ShapeKind.L), setOf(ShapeKind.L)),
     Quadrilaterals({ Strings.recognition_quadrilaterals }, setOf(
         ShapeKind.Rectangle, ShapeKind.RoundedRectangle, ShapeKind.Diamond,
     ), setOf(ShapeKind.Rectangle)),

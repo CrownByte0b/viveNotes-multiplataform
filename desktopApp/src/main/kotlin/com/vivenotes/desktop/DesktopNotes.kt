@@ -207,10 +207,14 @@ internal class DesktopNotes(
     fun updateRecognitionSettings(settings: ShapeRecognitionSettings) {
         val value = settings.normalized()
         if (value == recognitionSettings) return
-        recognitionStore?.save(value)
-        recognitionSettings = value
-        log.event("settings") {
-            "shape recognition preferences saved: automatic=${value.automatic}, kinds=${value.enabledKinds.size}"
+        try {
+            recognitionStore?.save(value)
+            recognitionSettings = value
+            log.event("settings") {
+                "shape recognition preferences saved: automatic=${value.automatic}, kinds=${value.enabledKinds.size}"
+            }
+        } catch (error: Exception) {
+            log.failure("settings", "save shape recognition preferences", error)
         }
     }
 
