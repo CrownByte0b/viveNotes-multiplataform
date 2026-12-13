@@ -177,7 +177,7 @@ private fun relabelled(
     rowRoom: Int,
     spacing: Int,
     startPadding: Int,
-): List<RibbonSlot> = slots.groupBy { it.row }.toSortedMap().flatMap { (row, rowSlots) ->
+): List<RibbonSlot> = slots.groupBy { it.row }.entries.sortedBy { it.key }.flatMap { (row, rowSlots) ->
     val room = if (row == 0) firstRowRoom else rowRoom
     var spare = room - (rowSlots.sumOf { it.width } + spacing * (rowSlots.size - 1))
     var x = startPadding

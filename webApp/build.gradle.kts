@@ -24,8 +24,9 @@ kotlin {
     wasmJs {
         browser {
             testTask {
-                // Kotlin 2.4's managed browser runner supports JS only; Karma reuses its Chromium.
-                dependsOn("kotlinInstallPlaywrightBrowsers")
+                // Wasm tests run in Karma, reusing the Chromium that Kotlin installs for the JS tests.
+                // Since Kotlin 2.5 that install task is per browser (kotlinInstallPlaywright<Browser>).
+                dependsOn("kotlinInstallPlaywrightChromium")
                 environment("VIVE_PLAYWRIGHT_MODULE",
                     rootProject.layout.buildDirectory.dir("js/node_modules/playwright").get().asFile.absolutePath)
                 providers.gradleProperty("kotlin.gradle.playwright.browsers.path").orNull?.let {
@@ -48,7 +49,7 @@ kotlin {
             implementation(libs.kotlinx.coroutinesCore)
         }
         jsTest.dependencies {
-            implementation(npm("mocha", libs.versions.mocha.get()))
+            npm("mocha", libs.versions.mocha)
         }
     }
 }

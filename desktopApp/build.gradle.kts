@@ -109,7 +109,10 @@ tasks.withType<JavaCompile>().configureEach {
 dependencies {
     implementation(project(":shared"))
 
-    implementation(compose.desktop.currentOs)
+    // In place of the deprecated compose.desktop.currentOs (Compose 1.13); ui brings Skiko's natives.
+    implementation(libs.compose.runtime)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.ui)
     implementation(libs.kotlinx.coroutinesSwing)
     implementation(libs.kotlinx.serialization.json)
     val byteinkVersion = providers.gradleProperty("byteinkVersion").orElse("0.2.2").get()

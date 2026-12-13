@@ -7,6 +7,7 @@ import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class WebBuildConfigurationTest {
@@ -75,7 +76,7 @@ class WebBuildConfigurationTest {
                             report.add('runner|' + test.path + '|' + test.testFramework.class.simpleName)
                         }
                         def wasm = module.tasks.getByName('wasmJsBrowserTest')
-                        report.add('browserInstall|' + name + '|' + wasm.dependsOn.contains('kotlinInstallPlaywrightBrowsers'))
+                        report.add('browserInstall|' + name + '|' + wasm.dependsOn.contains('kotlinInstallPlaywrightChromium'))
                         report.add('browserModule|' + name + '|' + wasm.environment['VIVE_PLAYWRIGHT_MODULE'])
                     }
                     app.file('web-build-report.txt').text = report.join('\n')
@@ -84,7 +85,9 @@ class WebBuildConfigurationTest {
         }
         // Gradle resolves web/tool inputs while building this graph, even in a dry run.
         // A fresh desktop CI cache has none of them; use the same resolution as a real build.
-        runGradle(fixture, "build", "--dry-run", "--init-script", init.path, offline = false)
+        val log = runGradle(fixture, "build", "--dry-run", "--init-script", init.path, offline = false)
+        // Kotlin 2.5 deprecates npm() inside implementation(); the build declares mocha with npm() alone.
+        assertFalse("NPM dependencies are declared in Gradle dependency scopes" in log, log)
         val report = File(fixture, "web-build-report.txt").readLines()
         for (module in listOf("shared", "webApp")) {
             for (target in listOf("js", "wasmJs")) {
@@ -92,7 +95,7 @@ class WebBuildConfigurationTest {
                 assertTrue("task|:$module:${target}BrowserTest|true" in report, report.toString())
             }
             assertTrue("browserInstall|$module|true" in report, report.toString())
-            assertTrue("task|:$module:kotlinInstallPlaywrightBrowsers|true" in report, report.toString())
+            assertTrue("task|:$module:kotlinInstallPlaywrightChromium|true" in report, report.toString())
             val browserModule = report.single { it.startsWith("browserModule|$module|") }.substringAfterLast('|')
             assertEquals(File(fixture, "build/js/node_modules/playwright").canonicalFile,
                 File(browserModule).canonicalFile, report.toString())
@@ -149,7 +152,8 @@ class WebBuildConfigurationTest {
         assertEquals("""<link href="mocha.css"><script src="mocha.js"></script>""", File(bundle, "test.html").readText())
     }
 
-    private fun runGradle(fixture: File, vararg arguments: String, configurationCache: Boolean = false, offline: Boolean = true) {
+    /** Runs Gradle in [fixture] and returns its console output. */
+    private fun runGradle(fixture: File, vararg arguments: String, configurationCache: Boolean = false, offline: Boolean = true): String {
         val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
         val gradle = File(System.getProperty("vivenotes.test.gradleHome"), "bin/gradle${if (windows) ".bat" else ""}")
         val command = (if (windows) listOf("cmd", "/c", gradle.path) else listOf(gradle.path)) + arguments +
@@ -165,6 +169,8 @@ class WebBuildConfigurationTest {
             process.destroyForcibly()
             throw AssertionError("Web build configuration probe timed out:\n${log.readText()}")
         }
-        assertEquals(0, process.exitValue(), log.readText())
+        val output = log.readText()
+        assertEquals(0, process.exitValue(), output)
+        return output
     }
 }

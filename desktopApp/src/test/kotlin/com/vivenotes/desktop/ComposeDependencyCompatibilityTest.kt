@@ -3,6 +3,8 @@ package com.vivenotes.desktop
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import org.jetbrains.skiko.hostId
 
 class ComposeDependencyCompatibilityTest {
     @Test
@@ -19,5 +21,12 @@ class ComposeDependencyCompatibilityTest {
             val jar = File(Class.forName(className).protectionDomain.codeSource.location.toURI())
             assertEquals("$artifact-$expected.jar", jar.name, "Resolved $className must match the catalog/plugin")
         }
+    }
+
+    @Test
+    fun skikoBringsTheNativeLibraryForThisPlatformWithoutCurrentOs() {
+        // compose.desktop.currentOs is deprecated; Compose's ui now depends on Skiko's runtime itself.
+        val library = System.mapLibraryName("skiko-$hostId")
+        assertNotNull(javaClass.classLoader.getResource(library), "$library is missing from the classpath")
     }
 }
