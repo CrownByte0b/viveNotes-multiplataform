@@ -71,6 +71,8 @@ internal fun WorkspacePage(
     canvasDark: Boolean,
     showMargins: Boolean,
     onZoomChange: (Float) -> Unit,
+    /** The header's and the keyboard's undo, for two fingers tapped twice on the page. */
+    onUndo: () -> Unit = {},
     onTextShortcut: (KeyEvent) -> Boolean,
     editorFocusRequester: FocusRequester,
     canvasFocusRequester: FocusRequester,
@@ -138,6 +140,7 @@ internal fun WorkspacePage(
         latestOnStateChange { it.applyPreparedInkGeometry(source, prepared) }
     }) {
     PageCanvas(
+        onTwoFingerDoubleTap = onUndo,
         debugLog = debugLog,
         fileDrops = fileDrops,
         spelling = spelling,

@@ -317,6 +317,13 @@ internal fun WorkspaceContent(
                 accountConnected = accountConnected,
                 serverUnreachable = serverUnreachable,
                 onOpenAccount = onOpenAccount,
+                readMode = state.readMode,
+                onToggleReadMode = {
+                    val entering = !state.readMode
+                    onStateChange { it.toggleReadMode() }
+                    // The text box being edited gives up the keyboard with its caret.
+                    if (entering) canvasFocusRequester.requestFocus()
+                },
                 searchAvailable = search != null,
                 onSearch = { fileActions?.closePane(); togglePane(DockedPane.Search) },
                 firstLaunchRunning = firstLaunchRunning,
@@ -411,6 +418,7 @@ internal fun WorkspaceContent(
                     CompositionLocalProvider(LocalDensity provides pageDensity) {
                         WorkspacePage(
                             debugLog = debugLog,
+                            onUndo = { shortcuts.undo() },
                             state = state,
                             onStateChange = onStateChange,
                             searchHit = searchHit,

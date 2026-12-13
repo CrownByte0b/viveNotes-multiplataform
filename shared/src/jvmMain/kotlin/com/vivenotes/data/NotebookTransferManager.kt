@@ -414,7 +414,7 @@ class NotebookTransferManager(
             }
         }
 
-        val currentDocs = source.queryRows("SELECT * FROM page_content", mapper = ::readContent)
+        val currentDocs = readContents(source)
         val revisions = source.queryRows("SELECT * FROM page_revisions", mapper = ::readRevision)
         val attachmentRefs = linkedMapOf<String, Int>()
         currentDocs.forEach { row ->
@@ -593,7 +593,7 @@ class NotebookTransferManager(
             val notebooks = database.queryRows("SELECT * FROM notebooks", mapper = ::readNotebook)
             val sections = database.queryRows("SELECT * FROM sections", mapper = ::readSection)
             val pages = database.queryRows("SELECT * FROM pages", mapper = ::readPage)
-            val contents = database.queryRows("SELECT * FROM page_content", mapper = ::readContent)
+            val contents = readContents(database)
             val revisions = database.queryRows("SELECT * FROM page_revisions", mapper = ::readRevision)
             val strokes = database.queryRows("SELECT * FROM ink_strokes", mapper = ::readStroke)
             val erases = database.queryRows("SELECT * FROM ink_erases", mapper = ::readErase)
@@ -1333,6 +1333,23 @@ class NotebookTransferManager(
         }.getOrElse {
             Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
+    }
+
+    /**
+     * Every body in a bundle's database, refused before any of it is read if one is past the safe
+     * limit (Android 7ece37c).
+     *
+     * The size is checked in SQL, so a crafted bundle's oversized body never leaves the database.
+     * Android also reads each body in pieces, for its 2 MB cursor window; the desktop's SQLite has no
+     * such window, so here each is read whole once the sizes have passed.
+     */
+    private fun readContents(database: SQLiteConnection): List<PageContentEntity> {
+        val oversized = database.queryRows(
+            "SELECT pageId FROM page_content " +
+                "WHERE length(CAST(docJson AS BLOB)) > ${DocumentRevisionPayload.MAX_DOCUMENT_BYTES} LIMIT 1",
+        ) { it.string("pageId") }
+        if (oversized.isNotEmpty()) fail("A page document exceeds the safe import limit.")
+        return database.queryRows("SELECT * FROM page_content", mapper = ::readContent)
     }
 
     private fun fail(message: String, cause: Throwable? = null): Nothing =

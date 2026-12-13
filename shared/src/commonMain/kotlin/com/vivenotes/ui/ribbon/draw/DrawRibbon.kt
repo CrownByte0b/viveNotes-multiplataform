@@ -40,6 +40,7 @@ object DrawRibbonTags {
     const val EraserModePicker = "workspace-eraser-mode"
     fun eraserMode(mode: EraserMode) = "workspace-eraser-mode-${mode.name}"
     const val ObjectLasso = "workspace-object-lasso"
+    const val LassoKit = "draw-lasso-kit"
     const val ShapeKit = "draw-shape-kit"
     const val RulerTool = "draw-ruler-tool"
     const val RulerKit = "draw-ruler-kit"
@@ -70,12 +71,18 @@ internal fun DrawRibbon(
     RibbonBar(spacing = 2.dp) {
         repeat(3) { index ->
             val pane = DrawRibbonTags.penKit(index)
-            SplitTool(Strings.pen_value(index + 1), DrawSymbols.Pen, state.inkTool == InkTool.Pen && state.activePenIndex == index,
+            val pen = state.inkSettings.pen(index)
+            // What tells the pens apart is the colour of each, and its shape: a calligraphy pen shows its
+            // nib, wholly in its ink (Android 591f742), where the others colour only their tip.
+            val calligraphy = pen.brush == InkBrush.Calligraphy
+            SplitTool(Strings.pen_value(index + 1), if (calligraphy) DrawSymbols.CalligraphyPenUp else DrawSymbols.Pen,
+                state.inkTool == InkTool.Pen && state.activePenIndex == index,
                 enabled, DrawRibbonTags.pen(index), pane,
                 onClick = { ink(InkTool.Pen, index, pane) },
                 onKit = { onStateChange { it.selectInkTool(InkTool.Pen, index) }; kit = pane },
-                tip = DrawSymbols.PenTip,
-                inkColor = if (state.inkSettings.pen(index).colorFollowsTheme) canvasInk else Color(state.inkSettings.pen(index).colorArgb)) {
+                tip = if (calligraphy) null else DrawSymbols.PenTip,
+                inkColor = if (pen.colorFollowsTheme) canvasInk else Color(pen.colorArgb),
+                inkGlyph = calligraphy) {
                 DrawToolkitPopup(kit == pane, { kit = null }) { PenKit(index, state.inkSettings, canvasInk, ::settings) }
             }
         }
@@ -97,8 +104,17 @@ internal fun DrawRibbon(
             onKit = { onStateChange { it.selectInkTool(InkTool.Eraser) }; kit = DrawRibbonTags.EraserModePicker }) {
             ScaledDropdownMenu(kit == DrawRibbonTags.EraserModePicker, { kit = null }) { EraserKit(state.inkSettings, ::settings) }
         }
-        RibbonIcon(DrawSymbols.Lasso, Strings.lasso, state.objectLassoArmed, enabled, DrawRibbonTags.ObjectLasso) {
-            kit = null; onStateChange { it.toggleObjectLasso() }
+        // Like the shape tool: a click picks the lasso up, a click on the lasso in hand opens what it
+        // can pick up (Android's second tap), and so does its chevron.
+        SplitTool(Strings.lasso, DrawSymbols.Lasso, state.objectLassoArmed, enabled, DrawRibbonTags.ObjectLasso, DrawRibbonTags.LassoKit,
+            onClick = { if (state.objectLassoArmed) kit = DrawRibbonTags.LassoKit else { kit = null; onStateChange { it.toggleObjectLasso() } } },
+            onKit = { if (!state.objectLassoArmed) onStateChange { it.toggleObjectLasso() }; kit = DrawRibbonTags.LassoKit }) {
+            ScaledDropdownMenu(kit == DrawRibbonTags.LassoKit, { kit = null }) {
+                LassoKit(state.inkSettings.lasso) { lasso ->
+                    onStateChange { it.setLassoSettings(lasso) }
+                    onInkSettingsChange(state.inkSettings.copy(lasso = lasso).normalized())
+                }
+            }
         }
         RibbonIcon(DrawSymbols.InsertSpace, Strings.insert_space, state.drawPlacement == DrawPlacementTool.InsertSpace,
             enabled, "draw-insert-space") { kit = null; onStateChange { it.selectDrawPlacement(DrawPlacementTool.InsertSpace) } }
@@ -136,6 +152,8 @@ internal fun DrawRibbon(
 @Composable
 private fun SplitTool(label: String, icon: ImageVector, selected: Boolean, enabled: Boolean, tag: String, kitTag: String,
                       onClick: () -> Unit, onKit: () -> Unit, tip: ImageVector? = null, inkColor: Color = Color.Unspecified,
+                      /** Paint all of [icon] in [inkColor] while enabled, rather than only its [tip]. */
+                      inkGlyph: Boolean = false,
                       popup: @Composable () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -159,7 +177,7 @@ private fun SplitTool(label: String, icon: ImageVector, selected: Boolean, enabl
                     .padding(end = 2.dp), contentAlignment = Alignment.CenterEnd) {
                     Box(Modifier.size(18.dp).testTag(DrawRibbonTags.icon(tag))) {
                         if (tip != null) Icon(tip, null, Modifier.fillMaxSize(), tint = inkColor)
-                        Icon(icon, null, Modifier.fillMaxSize(), tint = tint)
+                        Icon(icon, null, Modifier.fillMaxSize(), tint = if (inkGlyph && enabled) inkColor else tint)
                     }
                 }
             }

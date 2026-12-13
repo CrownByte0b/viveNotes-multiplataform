@@ -250,6 +250,7 @@ class WorkspaceSession(
         }
         if (before.activePenIndex != after.activePenIndex) log.event("ink") { "pen preset ${after.activePenIndex + 1}" }
         if (before.rulerVisible != after.rulerVisible) log.event("ink") { "ruler ${if (after.rulerVisible) "shown" else "hidden"}" }
+        if (before.readMode != after.readMode) log.event("canvas") { "read mode ${if (after.readMode) "on" else "off"}" }
         if (before.inkSettings != after.inkSettings) log.event("ink") { "drawing preferences changed" }
         if (before.selectedInk !== after.selectedInk) log.event("ink") {
             if (after.selectedInk == null) "selection cleared" else "ink selected"

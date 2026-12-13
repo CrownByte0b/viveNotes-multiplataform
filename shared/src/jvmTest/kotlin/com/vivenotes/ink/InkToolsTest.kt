@@ -6,6 +6,7 @@ import androidx.ink.strokes.Stroke
 import com.vivenotes.byteink.kit.ViveBrushes
 import com.vivenotes.byteink.kit.ViveInkCodec
 import com.vivenotes.data.InkEdit
+import com.vivenotes.data.automaticColorOr
 import com.vivenotes.data.NotesLibrary
 import com.vivenotes.workspace.*
 import kotlinx.coroutines.runBlocking
@@ -28,6 +29,34 @@ class InkToolsTest {
             assertEquals(0x66ffeb3b, highlighter.colorArgb)
             assertEquals(0, highlighter.stabilization)
         }
+    }
+
+    /** Android 26615dd: an automatic pen keeps its pure black or white in the row, not the page ink. */
+    @Test
+    fun automaticPenStrokesAreStoredInThePensOwnColourAndPaintedInThePagesInk() {
+        val inputs = MutableStrokeInputBatch().apply {
+            add(InputToolType.MOUSE, 10f, 50f, 0L)
+            add(InputToolType.MOUSE, 90f, 50f, 80L)
+        }
+        for ((own, pageInk) in listOf(0xff000000.toInt() to 0xff1b1b1b.toInt(), 0xffffffff.toInt() to 0xffe6e6e6.toInt())) {
+            val pen = InkPenSettings(colorArgb = own, colorFollowsTheme = true)
+            val tool = InkSettings(pen = pen).byteInkTool(InkTool.Pen, pageInk)
+            assertEquals(pageInk, tool.brush.colorIntArgb, "the wet stroke is drawn in the page ink")
+            val stored = tool.complete(Stroke(tool.brush, inputs), "s", "p", 0, 1L).forStorage(pen)
+            assertEquals(own, stored.row.colorArgb)
+            assertEquals(true, stored.row.colorFollowsTheme)
+            assertEquals(own, stored.stroke.brush.colorIntArgb)
+            assertEquals(own, stored.canonicalStroke.brush.colorIntArgb)
+            assertEquals(pageInk, automaticColorOr(stored.row.colorArgb, stored.row.colorFollowsTheme, pageInk))
+            assertEquals(own, stored.desktopEdit().row.colorArgb)
+        }
+        val fixed = InkPenSettings(colorArgb = 0xff123456.toInt(), colorFollowsTheme = false)
+        val fixedTool = InkSettings(pen = fixed).byteInkTool(InkTool.Pen, 0xff1b1b1b.toInt())
+        val fixedStroke = fixedTool.complete(Stroke(fixedTool.brush, inputs), "f", "p", 0, 1L)
+        assertSame(fixedStroke, fixedStroke.forStorage(fixed))
+        val highlighterTool = InkSettings().byteInkTool(InkTool.Highlighter, 0xff1b1b1b.toInt())
+        val highlighted = highlighterTool.complete(Stroke(highlighterTool.brush, inputs), "h", "p", 0, 1L)
+        assertSame(highlighted, highlighted.forStorage(InkPenSettings()))
     }
 
     @Test

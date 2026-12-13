@@ -60,7 +60,8 @@ internal class WorkspaceShortcuts(
                 }
                 else -> return false
             }
-            ShortcutAction.Paste -> if (onCanvas) return canvasPaste()
+            // Pasting onto the page is the page's paste menu by keyboard, which read mode holds back too.
+            ShortcutAction.Paste -> if (onCanvas) return !current.readMode && canvasPaste()
                 else clipboard.paste(null, keepFormatting = true)
             ShortcutAction.PastePlainText -> clipboard.paste(null, keepFormatting = false)
             ShortcutAction.SelectAll -> current.focusedTextOutlineId?.let { id ->

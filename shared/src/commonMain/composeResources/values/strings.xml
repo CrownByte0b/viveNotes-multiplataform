@@ -279,6 +279,13 @@
     <string name="laser_pointer">Laser pointer</string>
     <string name="eraser">Eraser</string>
     <string name="lasso">Lasso</string>
+    <!-- The lasso kit's switches: what the lasso can pick up. -->
+    <string name="lasso_select_ink">Ink</string>
+    <string name="lasso_select_shapes">Shapes</string>
+    <string name="lasso_select_text">Text</string>
+    <string name="lasso_select_tables">Tables</string>
+    <string name="lasso_select_objects">Objects</string>
+    <string name="lasso_objects_description">Formulas, images, graphs, and more</string>
     <string name="insert_space">Insert Space</string>
     <string name="shape">Shape</string>
     <string name="ruler">Ruler</string>
@@ -293,6 +300,7 @@
     <string name="update">Update</string>
     <string name="nothing_to_calculate_automatically_open_it_in_the_panel_for_every">Nothing to calculate automatically. Open it in the panel for every action.</string>
     <string name="hold_for_straight_line">Hold for straight line</string>
+    <string name="straight_line">Straight line</string>
     <string name="draw_a_line_and_pause_with_the_pen_still_down_for">Draw a line and pause with the pen still down for a second: the stroke is replaced by a straight line you can move and resize. Lift without pausing and the freehand stroke stays. Nearly horizontal and nearly vertical lines are levelled.</string>
     <string name="thickness">Thickness</string>
     <string name="pressure">Pressure</string>
@@ -1227,6 +1235,9 @@
     <string name="closed_notebook_gone">That notebook is no longer here.</string>
     <string name="closed_notebook_failed">The notebook could not be moved. Nothing was removed from this device.</string>
     <string name="closed_notebook_restore_failed">The notebook could not be brought back. It is still on the server.</string>
+    <!-- The read mode toggle's label in each state: what the canvas does now. -->
+    <string name="ribbon_read_mode">Read mode</string>
+    <string name="ribbon_read_mode_on">Read mode on, the page only scrolls</string>
     <string name="ribbon_account">Account</string>
     <string name="ribbon_account_connected">Account, connected to a server</string>
     <string name="ribbon_account_unreachable">Account, server unreachable</string>

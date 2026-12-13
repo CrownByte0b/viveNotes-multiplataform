@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +52,9 @@ internal fun TopNavigation(
      */
     serverUnreachable: Boolean = false,
     onOpenAccount: () -> Unit,
+    /** Whether the page only scrolls: see [com.vivenotes.workspace.WorkspaceState.readMode]. */
+    readMode: Boolean = false,
+    onToggleReadMode: () -> Unit = {},
     onSearch: () -> Unit = {},
     searchAvailable: Boolean = false,
     onTabPress: () -> Unit = {},
@@ -91,6 +95,22 @@ internal fun TopNavigation(
             TooltipIconButton(Strings.search_notebook, onClick = onSearch, enabled = searchAvailable,
                 modifier = Modifier.testTag(com.vivenotes.ui.search.SearchTags.Open)) {
                 Icon(ShellSymbols.Search, contentDescription = null, modifier = Modifier.size(20.dp))
+            }
+            // Not a tool: it holds whatever tool is in hand off the page, so it sits out here with the
+            // controls that apply on every tab, left of Account as on Android. Filled while on, as a
+            // GTK toggle button is when pressed, and the label says which state the page is in for a
+            // reader who cannot see the chrome.
+            TooltipIconButton(
+                if (readMode) Strings.ribbon_read_mode_on else Strings.ribbon_read_mode,
+                onClick = onToggleReadMode,
+                colors = if (readMode) IconButtonDefaults.iconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) else IconButtonDefaults.iconButtonColors(),
+                modifier = Modifier.testTag(WorkspaceTestTags.ReadMode).semantics { selected = readMode },
+            ) {
+                Icon(if (readMode) ShellSymbols.EditLock else ShellSymbols.EditPerson,
+                    contentDescription = null, modifier = Modifier.size(20.dp))
             }
             // A dot rather than pressed-state chrome: that chrome means "this control is on", and the
             // account button is not a toggle — it opens a screen. A badge says something is true

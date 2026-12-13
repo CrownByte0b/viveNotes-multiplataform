@@ -162,6 +162,26 @@ class InkSpellingOverlayTest {
         runOnIdle { assertEquals(listOf(recieve to false, wierd to true), spelling.dismissals) }
     }
 
+    /** Android 26b7be2: read mode shows the page as written, and the guide comes back with writing. */
+    @Test fun readModeHidesTheUnderlineAndTheGuideUntilItEnds() = runDesktopComposeUiTest(width = 1500, height = 900) {
+        val spelling = FakeInkSpelling(listOf(recieve))
+        val state = mutableStateOf(workspace())
+        editor(spelling, state)
+        choose(recieve, "receive")
+        onNodeWithTag(SpellingTags.mark("recieve")).assertExists()
+
+        runOnIdle { state.value = state.value.toggleReadMode() }
+        onNodeWithTag(SpellingTags.mark("recieve")).assertDoesNotExist()
+        onNodeWithTag(SpellingTags.Guide).assertDoesNotExist()
+        // Nor does the word open where its underline was.
+        rightClick(recieve)
+        onNodeWithTag(SpellingTags.Menu).assertDoesNotExist()
+
+        runOnIdle { state.value = state.value.toggleReadMode() }
+        onNodeWithTag(SpellingTags.mark("recieve")).assertExists()
+        onNodeWithTag(SpellingTags.Guide).assertIsDisplayed()
+    }
+
     @Test fun theGuideIsScopedToTheOpenPageAndTheSpellingSetting() = runDesktopComposeUiTest(width = 1500, height = 900) {
         val spelling = FakeInkSpelling(listOf(recieve))
         val state = mutableStateOf(workspace())

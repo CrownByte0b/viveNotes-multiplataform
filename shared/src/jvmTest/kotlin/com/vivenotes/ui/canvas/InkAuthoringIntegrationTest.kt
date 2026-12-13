@@ -18,14 +18,18 @@ import com.vivenotes.data.InkEdit
 import com.vivenotes.ink.toByteInk
 import com.vivenotes.ink.desktopGeometry
 import com.vivenotes.model.ink.InkPage
+import com.vivenotes.model.ink.InkSample
+import com.vivenotes.model.ink.VisibleInkStroke
 import com.vivenotes.ui.ribbon.draw.DrawRibbonTags
 import com.vivenotes.ui.shell.WorkspaceScreen
 import com.vivenotes.ui.theme.ViveNotesTheme
 import com.vivenotes.workspace.InkSettings
+import com.vivenotes.workspace.InkHighlighterSettings
 import com.vivenotes.workspace.InkPenSettings
 import com.vivenotes.workspace.InkTool
 import com.vivenotes.workspace.WorkspaceState
 import com.vivenotes.workspace.RibbonTab
+import kotlin.math.abs
 import kotlin.test.*
 
 @OptIn(ExperimentalTestApi::class)
@@ -92,6 +96,103 @@ class InkAuthoringIntegrationTest {
             assertEquals(1, page.value.desktopGeometry().projections.size)
         }
         assertEquals(Color.White, onNodeWithTag("frame").captureToImage().toPixelMap()[60, 50])
+    }
+
+    /** Android 26615dd: the automatic pen's stroke is painted in the page ink but stored in pure black. */
+    @Test
+    fun automaticPenOnADarkPageStoresPureBlackAndPaintsThePageInk() = runDesktopComposeUiTest(width = 128, height = 128) {
+        val pageInk = Color(0xFFE6E6E6)
+        val page = mutableStateOf(InkPage("page", emptyList()))
+        val edits = mutableListOf<InkEdit>()
+        setContent {
+            Box(Modifier.size(128.dp).background(Color(0xFF1F1F1F)).testTag("frame")) {
+                InkLayer(page.value, DpSize(128.dp, 128.dp), pageInk, tool = InkTool.Pen,
+                    settings = InkSettings(pen = InkPenSettings(sizeDp = 4f, colorArgb = 0xff000000.toInt(), colorFollowsTheme = true)),
+                    onEdit = { edit, rendered -> edits += edit; page.value = rendered })
+            }
+        }
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput {
+            updatePointerTo(Offset(10f, 50f)); press(); moveTo(Offset(110f, 50f), delayMillis = 80); release()
+        }
+        runOnIdle {
+            val row = (edits.single() as InkEdit.AddStroke).row
+            assertEquals(0xff000000.toInt(), row.colorArgb)
+            assertEquals(true, row.colorFollowsTheme)
+            assertEquals(0xff000000.toInt(), assertNotNull(ViveInkCodec.decode(row.toByteInk())).brush.colorIntArgb)
+        }
+        assertEquals(pageInk, onNodeWithTag("frame").captureToImage().toPixelMap()[60, 50], "dry ink is the page's")
+    }
+
+    /** Android 702a558: a curved drag with the highlighter's straight line on lands as one straight band, drawn. */
+    @Test
+    fun aCurvedDragWithStraightLinesOnCommitsAStraightBand() = runDesktopComposeUiTest(width = 400, height = 400) {
+        val page = mutableStateOf(InkPage("page", emptyList()))
+        val edits = mutableListOf<InkEdit>()
+        setContent {
+            Box(Modifier.size(400.dp).background(Color.White).testTag("frame")) {
+                InkLayer(page.value, DpSize(400.dp, 400.dp), Color.Black, tool = InkTool.Highlighter,
+                    settings = InkSettings(highlighter = InkHighlighterSettings(sizeDp = 18f, colorArgb = 0x66ff4081, straightLine = true)),
+                    onEdit = { edit, rendered -> edits += edit; page.value = rendered })
+            }
+        }
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput {
+            updatePointerTo(Offset(80f, 200f)); press()
+            moveTo(Offset(200f, 320f), delayMillis = 20)
+            moveTo(Offset(300f, 120f), delayMillis = 20)
+            moveTo(Offset(350f, 200f), delayMillis = 20)
+        }
+        runOnIdle { assertTrue(edits.isEmpty(), "the band reached the page before the lift") }
+        val held = onNodeWithTag("frame").captureToImage().toPixelMap()
+        assertNotEquals(Color.White, held[200, 200], "the band is previewed while the pen is down")
+        assertEquals(Color.White, held[200, 318], "the detour is not previewed")
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput { release() }
+        runOnIdle {
+            val row = (edits.single() as InkEdit.AddStroke).row
+            assertEquals("highlighter", row.brushFamily)
+            assertEquals(0x66ff4081, row.colorArgb)
+            val decoded = assertNotNull(ViveInkCodec.decode(row.toByteInk()))
+            assertEquals(2, decoded.inputs.size)
+            assertEquals(80f, decoded.inputs[0].x)
+            assertEquals(200f, decoded.inputs[0].y)
+            assertEquals(350f, decoded.inputs[1].x)
+            assertEquals(200f, decoded.inputs[1].y)
+        }
+        val pixels = onNodeWithTag("frame").captureToImage().toPixelMap()
+        assertNotEquals(Color.White, pixels[200, 200], "the band was not drawn")
+        assertEquals(Color.White, pixels[200, 318], "the detour left ink")
+    }
+
+    /**
+     * Android 6d04004: a held straight band previews in its colour's highlighter layer, so where it
+     * crosses a dry highlighter of that colour it is one flat band, and pen ink stays over it.
+     */
+    @Test
+    fun aHeldBandPreviewsInItsColoursLayer() = runDesktopComposeUiTest(width = 400, height = 400) {
+        val pink = 0x66ff4081
+        val page = InkPage("page", listOf(
+            VisibleInkStroke("dry", "highlighter", 1, 18f, pink, false, listOf(InkSample(200f, 100f), InkSample(200f, 300f))),
+            VisibleInkStroke("pen", "marker", 1, 6f, 0xff000000.toInt(), false, listOf(InkSample(300f, 150f), InkSample(300f, 250f))),
+        ))
+        setContent {
+            Box(Modifier.size(400.dp).background(Color.White).testTag("frame")) {
+                InkLayer(page, DpSize(400.dp, 400.dp), Color.Black, tool = InkTool.Highlighter,
+                    settings = InkSettings(highlighter = InkHighlighterSettings(sizeDp = 18f, colorArgb = pink, straightLine = true)),
+                    onEdit = { _, _ -> })
+            }
+        }
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput {
+            updatePointerTo(Offset(80f, 200f)); press()
+            moveTo(Offset(350f, 200f), delayMillis = 20)
+        }
+        val held = onNodeWithTag("frame").captureToImage().toPixelMap()
+        val alone = held[120, 200]
+        assertNotEquals(Color.White, alone, "the band is previewed while the pen is down")
+        val crossing = held[200, 200]
+        assertTrue(abs(alone.red - crossing.red) < 0.02f && abs(alone.green - crossing.green) < 0.02f &&
+            abs(alone.blue - crossing.blue) < 0.02f, "the crossing darkened: $alone became $crossing")
+        val pen = held[300, 200]
+        assertTrue(pen.red < 0.15f && pen.green < 0.15f && pen.blue < 0.15f, "the band tinted the pen ink: $pen")
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput { release() }
     }
 
     @Test

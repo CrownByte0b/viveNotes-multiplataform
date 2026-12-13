@@ -206,7 +206,9 @@ class InkLayerCacheRegressionTest {
                 val physicalHeight = ceil((viewport.bottom.toDouble() - viewport.top.toDouble()) * zoom).toLong()
                 assertTrue(physicalWidth in 256L..257L && physicalHeight in 256L..257L)
                 val viewportBytes = physicalWidth * physicalHeight * 4L
-                assertEquals(viewportBytes, diagnostics.retainedPixelBytes,
+                // Two rasters: the pen ink, and the highlighter's colour layer (Android 6d04004).
+                val layerBytes = 2 * viewportBytes
+                assertEquals(layerBytes, diagnostics.retainedPixelBytes,
                     "raster uses physical viewport resolution at density $density and zoom $zoom")
                 val before = diagnostics.counts()
                 runOnIdle { dark.value = true }
@@ -214,13 +216,13 @@ class InkLayerCacheRegressionTest {
                 assertEquals(Color.Red, darkPixels[fixed.first, fixed.second])
                 assertEquals(Color.White, darkPixels[automatic.first, automatic.second])
                 assertTrue(darkPixels[highlight.first, highlight.second].red in 0.49f..0.51f)
-                assertEquals(1L, (diagnostics.counts() - before).rasters)
+                assertEquals(2L, (diagnostics.counts() - before).rasters, "one rebuild per layer")
                 assertEquals(0L, (diagnostics.counts() - before).finishedPaths, "recolor reuses modeled paths")
-                assertEquals(viewportBytes, diagnostics.peakRetainedPixelBytes)
+                assertEquals(layerBytes, diagnostics.peakRetainedPixelBytes)
                 runOnIdle { visible.value = false }
                 runOnIdle {
                     assertEquals(0L, diagnostics.retainedPixelBytes, "leaving composition releases the raster")
-                    assertEquals(viewportBytes, diagnostics.peakRetainedPixelBytes)
+                    assertEquals(layerBytes, diagnostics.peakRetainedPixelBytes)
                 }
             }
         }

@@ -620,7 +620,21 @@ class NotesRepository(
      */
     private suspend fun serverKnowsOf(kind: DeletedItemKind, id: String): Boolean {
         if (sync.knownEntityIds(kind.syncKind, listOf(id)).isNotEmpty()) return true
-        return localMetadata.value(PENDING_SYNC_BATCH_KEY)?.contains(id) == true
+        return pendingSyncBatchText()?.contains(id) == true
+    }
+
+    /**
+     * The serialized batch whole. `HierarchySync` stores it in pieces since Android 7ece37c: the
+     * first under [PENDING_SYNC_BATCH_KEY], the rest under that key and `:1`, `:2`, …. Android still
+     * tests only the first piece here, so it misses an id that comes later or is split across two.
+     */
+    private suspend fun pendingSyncBatchText(): String? {
+        val text = StringBuilder(localMetadata.value(PENDING_SYNC_BATCH_KEY) ?: return null)
+        var part = 1
+        while (true) {
+            text.append(localMetadata.value("$PENDING_SYNC_BATCH_KEY:${part++}") ?: break)
+        }
+        return text.toString()
     }
 
     /**

@@ -26,6 +26,14 @@ class InkSettingsFileTest {
             store.save(chosen.copy(pen = chosen.pen.copy(colorFollowsTheme = true)))
             assertTrue(store.load().pen.colorFollowsTheme)
             assertEquals(chosen.highlighter, store.load().highlighter)
+            store.save(chosen.copy(highlighter = chosen.highlighter.copy(straightLine = true)))
+            assertTrue(InkSettingsFile(file).load().highlighter.straightLine)
+            // Android 77b1894: the lasso's switches survive a new store, each its own.
+            val lasso = com.vivenotes.data.LassoSettings(ink = false, shapes = false, objects = false)
+            store.save(chosen.copy(lasso = lasso))
+            assertEquals(lasso, InkSettingsFile(file).load().lasso)
+            assertEquals(chosen.pen, InkSettingsFile(file).load().pen)
+            store.save(chosen)
             assertEquals(listOf("ink.properties"), file.parentFile.list()!!.toList())
         } finally { directory.deleteRecursively() }
     }

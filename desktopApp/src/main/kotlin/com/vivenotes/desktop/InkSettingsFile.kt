@@ -1,5 +1,6 @@
 package com.vivenotes.desktop
 
+import com.vivenotes.data.LassoSettings
 import com.vivenotes.data.EraserMode
 import com.vivenotes.model.ink.LineType
 import com.vivenotes.workspace.*
@@ -26,7 +27,8 @@ internal class InkSettingsFile(private val file: File) {
         return InkSettings(
             pen = pen("pen", defaults.pen), pen2 = pen("pen2", defaults.pen2), pen3 = pen("pen3", defaults.pen3),
             highlighter = InkHighlighterSettings(number("highlighter.sizeDp", defaults.highlighter.sizeDp),
-                integer("highlighter.colorArgb", defaults.highlighter.colorArgb)),
+                integer("highlighter.colorArgb", defaults.highlighter.colorArgb),
+                flag("highlighter.straightLine", defaults.highlighter.straightLine)),
             eraser = InkEraserSettings(EraserMode.entries.firstOrNull { it.name == values.getProperty("eraser.mode") }
                 ?: defaults.eraser.mode, number("eraser.sizeDp", defaults.eraser.sizeDp)),
             ruler = InkRulerSettings(RulerKind.entries.firstOrNull { it.name == values.getProperty("ruler.kind") }
@@ -37,6 +39,9 @@ internal class InkSettingsFile(private val file: File) {
                 borderWidth = integer("table.borderWidth", 1), borderArgb = integer("table.borderArgb", defaults.table.borderArgb),
                 fillArgb = values.getProperty("table.fillArgb")?.toIntOrNull(), colorFollowsTheme = flag("table.colorFollowsTheme", true)),
             palette = values.getProperty("palette")?.split(',')?.mapNotNull { it.toIntOrNull() } ?: defaults.palette,
+            lasso = LassoSettings(flag("lasso.ink", defaults.lasso.ink), flag("lasso.shapes", defaults.lasso.shapes),
+                flag("lasso.text", defaults.lasso.text), flag("lasso.tables", defaults.lasso.tables),
+                flag("lasso.objects", defaults.lasso.objects)),
         ).normalized()
     }
 
@@ -56,6 +61,7 @@ internal class InkSettingsFile(private val file: File) {
             pen("pen", value.pen); pen("pen2", value.pen2); pen("pen3", value.pen3)
             setProperty("highlighter.sizeDp", value.highlighter.sizeDp.toString())
             setProperty("highlighter.colorArgb", value.highlighter.colorArgb.toString())
+            setProperty("highlighter.straightLine", value.highlighter.straightLine.toString())
             setProperty("eraser.mode", value.eraser.mode.name)
             setProperty("eraser.sizeDp", value.eraser.sizeDp.toString())
             setProperty("ruler.kind", value.ruler.kind.name)
@@ -70,6 +76,11 @@ internal class InkSettingsFile(private val file: File) {
             setProperty("table.colorFollowsTheme", value.table.colorFollowsTheme.toString())
             value.table.fillArgb?.let { setProperty("table.fillArgb", it.toString()) }
             setProperty("palette", value.palette.joinToString(","))
+            setProperty("lasso.ink", value.lasso.ink.toString())
+            setProperty("lasso.shapes", value.lasso.shapes.toString())
+            setProperty("lasso.text", value.lasso.text.toString())
+            setProperty("lasso.tables", value.lasso.tables.toString())
+            setProperty("lasso.objects", value.lasso.objects.toString())
         }, "ViveNotes ink settings")
     }
 }

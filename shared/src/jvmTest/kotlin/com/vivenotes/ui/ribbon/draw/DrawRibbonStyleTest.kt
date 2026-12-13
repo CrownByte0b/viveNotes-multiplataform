@@ -17,19 +17,22 @@ import kotlin.test.*
 @OptIn(ExperimentalTestApi::class)
 class DrawRibbonStyleTest {
     @Test
-    fun lassoIsIconOnlyAndKeepsItsAccessibleNameTooltipAndToggle() = runDesktopComposeUiTest(width = 1200, height = 700) {
+    fun lassoIsIconOnlyAndKeepsItsAccessibleNameTooltipAndOpensItsKitWhenInHand() = runDesktopComposeUiTest(width = 1200, height = 700) {
         val state = mutableStateOf(WorkspaceState.demo())
         setContent { ViveNotesTheme(darkTheme = true) { DrawRibbon(state.value, { state.value = it(state.value) }) } }
         onNodeWithText("Lasso").assertDoesNotExist()
         val lasso = onNodeWithTag(DrawRibbonTags.ObjectLasso)
             .assertContentDescriptionEquals("Lasso").assertIsEnabled().assertIsNotSelected()
-        val bounds = lasso.getUnclippedBoundsInRoot()
-        assertEquals(40f, (bounds.right - bounds.left).value, .1f)
         lasso.performClick().assertIsSelected()
         runOnIdle { assertTrue(state.value.objectLassoArmed) }
+        onNodeWithTag(LassoKitTags.Objects).assertDoesNotExist()
+        // Android 77b1894: pressing the lasso in hand opens what it can pick up, and keeps it in hand.
         lasso.performKeyInput { pressKey(Key.Enter) }
-        lasso.assertIsNotSelected()
-        runOnIdle { assertFalse(state.value.objectLassoArmed) }
+        onNodeWithTag(LassoKitTags.Objects).assertIsDisplayed().assertIsOn()
+        lasso.assertIsSelected()
+        runOnIdle { assertTrue(state.value.objectLassoArmed) }
+        onNodeWithTag(LassoKitTags.Objects).performKeyInput { pressKey(Key.Escape) }
+        onNodeWithTag(LassoKitTags.Objects).assertDoesNotExist()
 
         mainClock.autoAdvance = false
         lasso.performMouseInput { moveTo(center) }
@@ -50,6 +53,7 @@ class DrawRibbonStyleTest {
             TableTags.Tool to TableTags.Kit,
             EquationTags.Tool to EquationTags.Kit,
             DrawRibbonTags.RulerTool to DrawRibbonTags.RulerKit,
+            DrawRibbonTags.ObjectLasso to DrawRibbonTags.LassoKit,
         )
         for ((tool, menu) in tools) {
             val control = onNodeWithTag(DrawRibbonTags.control(tool))

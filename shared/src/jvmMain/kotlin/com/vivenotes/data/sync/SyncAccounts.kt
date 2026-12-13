@@ -139,6 +139,7 @@ data class SyncStatus(
             ConnectFailure.Unreachable, ConnectFailure.NotAViveServer -> true
 
             ConnectFailure.InvalidAddress,
+            ConnectFailure.CursorExpired,
             ConnectFailure.InvalidCredentials,
             ConnectFailure.InvalidRequest,
             ConnectFailure.PayloadTooLarge,
@@ -395,6 +396,21 @@ class SyncAccounts(
                 _streamReady.value = false
                 var terminal: ChangeStreamEvent? = null
                 val since = try {
+                    // A first sync goes over ordinary pulls and the stream opens where it finished.
+                    // Only a pull can name what to leave out, and only a pull is compressed.
+                    if (hierarchy?.hasCaughtUp(activeAccount.accountId) == false) {
+                        when (synchronize()) {
+                            is SyncRunResult.Succeeded -> Unit
+                            is SyncRunResult.Retryable -> {
+                                delay(reconnectDelayMillis)
+                                reconnectDelayMillis = (reconnectDelayMillis * 2)
+                                    .coerceAtMost(MAX_STREAM_RECONNECT_MILLIS)
+                                continue
+                            }
+                            // Already reported to the status line, as a stream failure would be.
+                            is SyncRunResult.Failed, SyncRunResult.Revoked, null -> return@flow
+                        }
+                    }
                     hierarchy?.beginChangeStream(activeAccount.accountId) ?: 0L
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -460,6 +476,18 @@ class SyncAccounts(
                     }
                     is ChangeStreamEvent.Failed -> {
                         _streamReady.value = false
+                        // The stream cannot start from this cursor, and only a pull can repair it.
+                        if (ended.reason == ConnectFailure.CursorExpired) {
+                            when (synchronize()) {
+                                is SyncRunResult.Succeeded -> continue
+                                is SyncRunResult.Retryable -> Unit
+                                is SyncRunResult.Failed, SyncRunResult.Revoked, null -> return@flow
+                            }
+                            delay(reconnectDelayMillis)
+                            reconnectDelayMillis = (reconnectDelayMillis * 2)
+                                .coerceAtMost(MAX_STREAM_RECONNECT_MILLIS)
+                            continue
+                        }
                         _status.update {
                             it.copy(
                                 failure = if (ended.reason == ConnectFailure.MembershipRequired) {
@@ -979,10 +1007,22 @@ class SyncAccounts(
         forget(account)
     }
 
-    /** The local half of a disconnect, identical whichever route arrives at it. */
-    private suspend fun forget(account: SyncAccount) {
+    /**
+     * Forgets the credential and detaches the database from its account, as one step.
+     *
+     * Clearing the credential is what cancels whoever is listening to it, and that is often the
+     * caller: the stream's flow and the foreground scheduler both restart when the account changes.
+     * Left cancellable, the credential goes and the database stays attached, its triggers queueing
+     * every later edit for an account this device has just been locked out of.
+     */
+    private suspend fun clearCredential(account: SyncAccount) = withContext(NonCancellable) {
         store.clear()
         hierarchy?.deactivate(account.accountId)
+    }
+
+    /** The local half of a disconnect, identical whichever route arrives at it. */
+    private suspend fun forget(account: SyncAccount) {
+        clearCredential(account)
         // Nothing about the old server's syncing is true of the next one.
         _status.value = SyncStatus()
     }
@@ -1024,10 +1064,7 @@ class SyncAccounts(
 
         recordResult(result)
 
-        if (result == SyncRunResult.Revoked) {
-            store.clear()
-            hierarchy?.deactivate(account.accountId)
-        }
+        if (result == SyncRunResult.Revoked) clearCredential(account)
         return result
     }
 
@@ -1042,10 +1079,7 @@ class SyncAccounts(
             _status.update { it.copy(running = false) }
         }
         recordResult(result)
-        if (result == SyncRunResult.Revoked) {
-            store.clear()
-            hierarchy?.deactivate(account.accountId)
-        }
+        if (result == SyncRunResult.Revoked) clearCredential(account)
         return result
     }
 

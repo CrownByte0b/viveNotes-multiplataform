@@ -64,6 +64,10 @@ object WorkspaceTestTags {
     const val HeaderBar = "workspace-header-bar"
     /** The top bar's account button, and the two badges Android's ribbon puts on it. */
     const val Account = "account-open"
+    /** The top bar's read mode toggle, left of [Account]. */
+    const val ReadMode = "workspace-read-mode"
+    /** Read mode's cover over the page; present only while read mode is on. */
+    const val ReadModeShield = "workspace-read-mode-shield"
     const val AccountConnected = "account-open-connected"
     const val AccountOffline = "account-open-offline"
     const val RibbonBar = "workspace-ribbon-bar"

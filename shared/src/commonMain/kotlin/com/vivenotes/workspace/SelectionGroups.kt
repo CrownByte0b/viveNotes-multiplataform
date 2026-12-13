@@ -63,9 +63,12 @@ fun WorkspaceState.applyPreparedSelectionGrouping(before: WorkspaceState, prepar
 }
 
 /** A tap or lasso reaching any member holds every member, including linked ink outside its bounds. */
-internal fun WorkspaceState.expandSelectionGroups(): WorkspaceState {
+internal fun WorkspaceState.expandSelectionGroups(
+    /** Kinds the lasso's kit switched off stay out, whatever group they share (Android 77b1894). */
+    filter: com.vivenotes.data.LassoSettings = com.vivenotes.data.LassoSettings(),
+): WorkspaceState {
     val page = selectedPage ?: return this
-    val outlines = page.document.outlines
+    val outlines = page.document.outlines.filter(filter::allows)
     val ids = (selectedObjectIds + selectedTextOutlineIds).toMutableSet()
     val groups = selectedInk?.groupIds.orEmpty().toMutableSet()
     val locks = mutableSetOf<String>()
@@ -79,7 +82,7 @@ internal fun WorkspaceState.expandSelectionGroups(): WorkspaceState {
             (it.groupId in groups || it.lockGroup in locks) }.forEach { ids.add(it.id) }
     } while (ids.size != previousSize)
     val ink = page.ink
-    val selection = if (ink != null && groups.any { it !in selectedInk?.groupIds.orEmpty() })
+    val selection = if (ink != null && filter.ink && groups.any { it !in selectedInk?.groupIds.orEmpty() })
         ink.geometry?.selectGroups(ink, groups, selectedInk) ?: selectedInk else selectedInk
     return copy(selectedObjectIds = outlines.filter { it.isPrimeObject() && it.id in ids }.mapTo(LinkedHashSet()) { it.id },
         selectedTextOutlineIds = outlines.filterIsInstance<Outline.Text>().filter { it.id in ids }.mapTo(LinkedHashSet()) { it.id },

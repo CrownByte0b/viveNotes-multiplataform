@@ -34,6 +34,8 @@ import com.vivenotes.workspace.RibbonTab
 import com.vivenotes.workspace.ViewSettings
 import com.vivenotes.workspace.WorkspaceState
 import kotlin.test.Test
+import kotlin.test.assertNull
+import com.vivenotes.model.newTable
 import kotlin.test.assertEquals
 import kotlin.math.pow
 import kotlin.test.assertTrue
@@ -270,6 +272,205 @@ class CanvasTouchTest {
         onNodeWithTag(WorkspaceTestTags.CanvasPaste).assertExists()
     }
 
+    // --- the free hand points (Android 3e0f885, 6d1ce88) ---------------------------------------------
+    //
+    // "If am drawing with stylus i should be able to tap on an image or table or any object to select
+    // it and then tap on an empty space to deselect."
+
+    @Test
+    fun aFingerTapSelectsAnObjectWhileAPenIsInHandAndATapOnBarePagePutsItDown() = runDesktopComposeUiTest(width = 1400, height = 900) {
+        var observed = withShape().toggleInkTool(InkTool.Pen)
+        setCanvas(observed, onState = { observed = it })
+        val shape = bounds(WorkspaceTestTags.primeObject(SHAPE)).centre() - canvasOrigin()
+
+        onNodeWithTag(WorkspaceTestTags.PageCanvas).performTouchInput { click(shape) }
+        runOnIdle {
+            assertEquals(setOf(SHAPE), observed.selectedObjectIds)
+            assertEquals(InkTool.Pen, observed.inkTool, "pointing put the pen down")
+            assertTrue(observed.pendingInkEdits.isEmpty(), "pointing at the page drew on it")
+        }
+
+        onNodeWithTag(WorkspaceTestTags.PageCanvas).performTouchInput { click(Offset(700f, 600f)) }
+        runOnIdle {
+            assertTrue(observed.selectedObjectIds.isEmpty())
+            assertNull(observed.focusedTextOutlineId, "a tap on bare page opened a text box with a pen in hand")
+            assertTrue(observed.pendingInkEdits.isEmpty())
+        }
+    }
+
+    @Test
+    fun aPointingFingerTakesTheTableItLandsIn() = runDesktopComposeUiTest(width = 1400, height = 900) {
+        var observed = withShape(newTable(2, 2, x = 500f, y = 300f).copy(id = TABLE)).selectInkTool(InkTool.Highlighter)
+        setCanvas(observed, onState = { observed = it })
+        val table = bounds(WorkspaceTestTags.primeObject(TABLE)).centre() - canvasOrigin()
+
+        onNodeWithTag(WorkspaceTestTags.PageCanvas).performTouchInput { click(table) }
+
+        runOnIdle {
+            assertEquals(setOf(TABLE), observed.selectedObjectIds)
+            assertTrue(observed.pendingInkEdits.isEmpty())
+        }
+    }
+
+    /** The other half of telling them apart: moving the page over an object picks nothing up. */
+    @Test
+    fun aFingerDragAcrossAnObjectMovesThePageAndSelectsNothing() = runDesktopComposeUiTest(width = 1400, height = 900) {
+        var observed = withShape().toggleInkTool(InkTool.Pen)
+        setCanvas(observed, onState = { observed = it })
+        val document = observed.selectedPage!!.document
+        val start = bounds(WorkspaceTestTags.primeObject(SHAPE)).top.value
+
+        scrollFrom(bounds(WorkspaceTestTags.primeObject(SHAPE)).centre() - canvasOrigin())
+
+        assertEquals(80f, start - bounds(WorkspaceTestTags.primeObject(SHAPE)).top.value, 1f)
+        runOnIdle {
+            assertTrue(observed.selectedObjectIds.isEmpty())
+            assertEquals(document, observed.selectedPage!!.document, "panning the page dragged the shape under the finger")
+        }
+    }
+
+    /** A finger that draws puts a dot down with its tap, so the same tap must not also select. */
+    @Test
+    fun aFingerThatMayDrawDoesNotPoint() = runDesktopComposeUiTest(width = 1400, height = 900) {
+        var observed = withShape().toggleInkTool(InkTool.Pen)
+        setCanvas(observed, input = InputSettings(drawWithFinger = true), onState = { observed = it })
+        val shape = bounds(WorkspaceTestTags.primeObject(SHAPE)).centre() - canvasOrigin()
+
+        onNodeWithTag(WorkspaceTestTags.PageCanvas).performTouchInput { click(shape) }
+
+        runOnIdle { assertTrue(observed.selectedObjectIds.isEmpty(), "a drawing finger's tap was also read as pointing") }
+    }
+
+    /** What the free hand picked up it can then drag, while the pen stays in the other. */
+    @Test
+    fun whatAFingerTapPickedUpTheFingerCanDrag() = runDesktopComposeUiTest(width = 1400, height = 900) {
+        var observed = withShape().toggleInkTool(InkTool.Pen)
+        setCanvas(observed, onState = { observed = it })
+        val before = observed.selectedPage!!.document.outlines.first { it.id == SHAPE }
+        val shape = bounds(WorkspaceTestTags.primeObject(SHAPE)).centre() - canvasOrigin()
+        onNodeWithTag(WorkspaceTestTags.PageCanvas).performTouchInput { click(shape) }
+        runOnIdle { assertEquals(setOf(SHAPE), observed.selectedObjectIds) }
+
+        onNodeWithTag(WorkspaceTestTags.PageCanvas).performTouchInput {
+            down(shape)
+            repeat(10) { moveBy(Offset(12f, 6f), delayMillis = 20) }
+            up()
+        }
+
+        runOnIdle {
+            val after = observed.selectedPage!!.document.outlines.first { it.id == SHAPE }
+            assertTrue(after.x - before.x > 60f && after.y - before.y > 30f, "the shape stayed at ${after.x},${after.y}")
+            assertEquals(InkTool.Pen, observed.inkTool)
+            assertTrue(observed.pendingInkEdits.isEmpty())
+        }
+    }
+
+    // --- two-finger double tap (Android 3c99091) ---------------------------------------------------
+
+    /**
+     * Two fingers tapped about the middle of the page, [taps] times, [gapMillis] apart. The fingers
+     * land a few milliseconds apart, as real ones do.
+     */
+    private fun ComposeUiTest.twoFingerTaps(taps: Int, gapMillis: Long = 120L) {
+        onNodeWithTag(WorkspaceTestTags.PageCanvas).performTouchInput {
+            repeat(taps) { index ->
+                if (index > 0) advanceEventTime(gapMillis)
+                down(0, Offset(centerX - 80f, centerY))
+                advanceEventTime(15L)
+                down(1, Offset(centerX + 80f, centerY))
+                advanceEventTime(60L)
+                up(0)
+                advanceEventTime(10L)
+                up(1)
+            }
+        }
+        waitForIdle()
+    }
+
+    /** The shape copied, then deleted: one step to undo, and something on the clipboard to paste. */
+    private fun deletedShape(): WorkspaceState = withShape().selectObject(SHAPE).copySelectedObjects().deleteSelectedObjects()
+
+    private fun WorkspaceState.hasShape() = selectedPage!!.document.outlines.any { it.id == SHAPE }
+
+    /**
+     * The gesture is the page's undo, and nothing under the fingers acts on it: under a pen, a finger's
+     * tap would look for a misspelt word and two would offer to paste the clipboard.
+     */
+    @Test
+    fun twoFingersTappedTwiceUndoAndNothingUnderThemActs() = runDesktopComposeUiTest(width = 1400, height = 900) {
+        val deleted = deletedShape().toggleInkTool(InkTool.Pen)
+        assertTrue(!deleted.hasShape() && deleted.structuralUndo.isNotEmpty())
+        var observed = deleted
+        setCanvas(deleted, onState = { observed = it })
+
+        twoFingerTaps(2)
+
+        runOnIdle {
+            assertTrue(observed.hasShape(), "a two-finger double tap is the page's undo")
+            assertEquals(deleted.structuralUndo.size - 1, observed.structuralUndo.size, "one undo")
+            assertEquals(InkTool.Pen, observed.inkTool)
+        }
+        onNodeWithTag(WorkspaceTestTags.CanvasPaste).assertDoesNotExist()
+    }
+
+    /** With nothing armed, a finger's tap on bare page is the page's own; two fingers' are not. */
+    @Test
+    fun twoFingersTappedTwiceWithNothingArmedOnlyUndo() = runDesktopComposeUiTest(width = 1400, height = 900) {
+        val deleted = deletedShape()
+        var observed = deleted
+        setCanvas(deleted, onState = { observed = it })
+
+        twoFingerTaps(2)
+
+        runOnIdle {
+            assertEquals(deleted.selectedPage!!.document.outlines.map { it.id }.toSet() + SHAPE,
+                observed.selectedPage!!.document.outlines.map { it.id }.toSet(), "the shape is back and nothing else was made")
+        }
+        onNodeWithTag(WorkspaceTestTags.CanvasPaste).assertDoesNotExist()
+    }
+
+    @Test
+    fun oneTwoFingerTapDoesNothing() = runDesktopComposeUiTest(width = 1400, height = 900) {
+        val deleted = deletedShape().toggleInkTool(InkTool.Pen)
+        var observed = deleted
+        setCanvas(deleted, onState = { observed = it })
+
+        twoFingerTaps(1)
+
+        runOnIdle { assertTrue(!observed.hasShape(), "a single two-finger tap undid") }
+    }
+
+    @Test
+    fun twoFingerTapsTooFarApartAreNotADoubleTap() = runDesktopComposeUiTest(width = 1400, height = 900) {
+        val deleted = deletedShape()
+        var observed = deleted
+        setCanvas(deleted, onState = { observed = it })
+
+        twoFingerTaps(2, gapMillis = 600L)
+
+        runOnIdle { assertTrue(!observed.hasShape(), "taps 600 ms apart undid") }
+    }
+
+    /** A pinch is not a tap, so a pinch and then a tap is not a double tap either. */
+    @Test
+    fun aPinchFollowedByATwoFingerTapIsNotAnUndo() = runDesktopComposeUiTest(width = 1400, height = 900) {
+        val deleted = deletedShape()
+        var observed = deleted
+        var zoom = 1f
+        setCanvas(deleted, onState = { observed = it }, onView = { zoom = it.zoom })
+
+        onNodeWithTag(WorkspaceTestTags.PageCanvas).performTouchInput {
+            pinch(center - Offset(60f, 0f), center - Offset(120f, 0f),
+                center + Offset(60f, 0f), center + Offset(120f, 0f), durationMillis = 300)
+        }
+        twoFingerTaps(1)
+
+        runOnIdle {
+            assertTrue(!observed.hasShape(), "a pinch and a tap undid")
+            assertTrue(zoom > 1.2f, "the pinch did not zoom: $zoom")
+        }
+    }
+
     @Test
     fun whenFingersMayDrawAFingerWritesAndASecondFingerTurnsItIntoAPinch() =
         runDesktopComposeUiTest(width = 1400, height = 900) {
@@ -474,7 +675,7 @@ class CanvasTouchTest {
 
     private fun DpRect.centre() = Offset((left.value + right.value) / 2, (top.value + bottom.value) / 2)
 
-    private fun withShape(): WorkspaceState {
+    private fun withShape(vararg more: Outline): WorkspaceState {
         val base = WorkspaceState.demo()
         val id = base.selectedPageId
         val shape = Outline.Shape(id = SHAPE, x = 300f, y = 350f)
@@ -482,7 +683,7 @@ class CanvasTouchTest {
             notebook.copy(sections = notebook.sections.map { section ->
                 section.copy(pages = section.pages.map { page ->
                     if (page.id == id) page.copy(document = page.document.copy(
-                        outlines = page.document.outlines + shape)) else page
+                        outlines = page.document.outlines + shape + more)) else page
                 })
             })
         })
@@ -490,5 +691,6 @@ class CanvasTouchTest {
 
     private companion object {
         const val SHAPE = "touch-shape"
+        const val TABLE = "touch-table"
     }
 }

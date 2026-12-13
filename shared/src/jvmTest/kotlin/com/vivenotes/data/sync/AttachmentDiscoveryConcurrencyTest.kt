@@ -336,7 +336,14 @@ class AttachmentDiscoveryConcurrencyTest {
     private class PictureTransport(val digest: String, private val content: ByteArray) : SyncTransport {
         val downloads = AtomicInteger()
         override suspend fun getCursor(serverBaseUrl: String, token: String) = ServerResult.Success(2L)
-        override suspend fun pullChanges(serverBaseUrl: String, token: String, since: Long, limit: Int): ServerResult<PullChangesPage> =
+        override suspend fun pullChanges(
+            serverBaseUrl: String,
+            token: String,
+            since: Long,
+            limit: Int,
+            filter: PullFilter,
+            reconcile: Boolean,
+        ): ServerResult<PullChangesPage> =
             ServerResult.Success(PullChangesPage(listOf(documentChange(digest), attachmentChange(digest, content.size)), 2L, false))
         override suspend fun pushChanges(serverBaseUrl: String, token: String, batchId: String, changes: List<JsonObject>): ServerResult<PushChangesReply> =
             error("Unexpected metadata push")

@@ -20,6 +20,7 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 import java.nio.file.Files
 import java.io.File
+import kotlin.math.abs
 import kotlin.test.*
 
 class PdfRenderingTest {
@@ -214,6 +215,57 @@ class PdfRenderingTest {
                 assertEquals(0xffffffff.toInt(), rendered.getRGB(200, 500), "explicit white stays white")
             }
             assertContentEquals(stroke.points, repository.inkFor(page).first { it.id == stroke.id }.points)
+        }
+    }
+
+    /**
+     * Android 6d04004: highlighters export the way the screen draws them. Two that cross are one flat
+     * band, pen ink written before a highlighter is not tinted by it, what lies under one (here a black
+     * square) keeps its dark marks, and the layer stays vector.
+     */
+    @Test
+    fun highlightersExportAsOneFlatBandUnderThePen() = runBlocking {
+        fixture { repository, _, page, directory, exporter ->
+            val black = 0xff000000.toInt()
+            repository.saveDoc(page, PageDoc(style = style, outlines = listOf(
+                Outline.Shape(id = "square", kind = ShapeKind.Rectangle,
+                    segments = seedSegments(ShapeKind.Rectangle, 300f, 170f, 340f, 230f) { "edge" },
+                    borderArgb = black, fillArgb = black).withRecomputedBounds(),
+            )))
+            suspend fun line(tool: ViveInkTool, id: String, seq: Int, x0: Float, y0: Float, x1: Float, y1: Float) =
+                repository.addStroke(tool.complete(Stroke(tool.brush, MutableStrokeInputBatch().apply {
+                    add(InputToolType.MOUSE, x0, y0, 0L); add(InputToolType.MOUSE, x1, y1, 10L)
+                }), id, page, seq, 1L + seq).row.toEntity())
+            val pen = ViveInkTool(sizeDp = 12f, colorArgb = 0xff000000.toInt(), colorFollowsTheme = false)
+            val highlighter = ViveInkTool(ViveBrushes.HIGHLIGHTER, colorArgb = 0x66ffeb3b, sizeDp = 40f,
+                colorFollowsTheme = false)
+            line(pen, "pen", 0, 100f, 300f, 400f, 300f)
+            line(highlighter, "down", 1, 250f, 150f, 250f, 450f)
+            line(highlighter, "across", 2, 150f, 200f, 350f, 200f)
+            val plan = exporter.plan(PdfExportRequest(page, null, PdfExportOptions(includeRuling = false)))
+            fun check(pixel: (Int, Int) -> Int) {
+                fun channels(argb: Int) = listOf(argb shr 16 and 0xff, argb shr 8 and 0xff, argb and 0xff)
+                val alone = channels(pixel(250, 400))
+                assertTrue(alone[2] < alone[0] - 60, "the highlighter is missing: $alone")
+                val crossing = channels(pixel(250, 200))
+                assertTrue(alone.indices.all { abs(alone[it] - crossing[it]) <= 6 },
+                    "the crossing darkened: $alone became $crossing")
+                val penUnder = channels(pixel(250, 300))
+                assertTrue(penUnder.all { it < 64 }, "the highlighter tinted the pen ink: $penUnder")
+                val squareUnder = channels(pixel(320, 200))
+                assertTrue(squareUnder.all { it < 64 }, "the highlighter tinted what lies under it: $squareUnder")
+            }
+            val preview = assertNotNull(exporter.preview(plan, 0, plan.paper.widthDp.toInt())).toPixelMap()
+            check { x, y -> preview[x, y].toArgb() }
+            val output = File(directory, "highlighters.pdf")
+            exporter.write(plan, output.path)
+            Loader.loadPDF(output).use { pdf ->
+                check(PDFRenderer(pdf).renderImageWithDPI(0, 160f)::getRGB)
+                val resources = pdf.getPage(0).resources
+                assertTrue(resources.xObjectNames.none {
+                    resources.getXObject(it) is org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject
+                }, "highlighter ink must reach the PDF as vector paths")
+            }
         }
     }
 

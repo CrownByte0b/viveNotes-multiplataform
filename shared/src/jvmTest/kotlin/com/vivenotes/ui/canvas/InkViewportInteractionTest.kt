@@ -71,7 +71,8 @@ class InkViewportInteractionTest {
                         assertEquals(0L, (diagnostics.counts() - before).finishedStrokeDraws)
                     } else images[value] = image
                 }
-                assertEquals(3L, diagnostics.counts().rasters)
+                // A raster per view for the pen ink and one for the highlighter's colour layer.
+                assertEquals(6L, diagnostics.counts().rasters)
                 assertEquals(3, diagnostics.viewportRasterWork?.retainedViews)
                 assertTrue(assertNotNull(diagnostics.viewportRasterWork).hits >= 4)
                 assertTrue(messages.none { "viewport cache released" in it }, "no per-frame logging")

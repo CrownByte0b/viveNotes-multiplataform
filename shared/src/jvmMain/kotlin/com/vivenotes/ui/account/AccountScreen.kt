@@ -1747,7 +1747,6 @@ private fun ManagedSubscriptionPanel(
             CardCheckoutButton(
                 onClick = onSubscribe,
                 enabled = !state.purchasing && !state.loading,
-                filled = filled,
                 loading = state.purchasing,
                 loadingDescription = openingCheckoutDescription,
                 requiredForSync = membershipRequired,
@@ -2138,13 +2137,14 @@ private fun ProviderManagementButton(
  * Subscribe on an install that sells through Stripe Checkout. It mirrors [GooglePlayActionButton]
  * so the card keeps one shape whichever checkout it offers, with the card glyph in place of Google's
  * mark: nothing about this payment involves Google.
+ *
+ * It is always filled in [CardCheckoutContainer], whether or not it is the card's main action.
  */
 @Composable
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun CardCheckoutButton(
     onClick: () -> Unit,
     enabled: Boolean,
-    filled: Boolean,
     modifier: Modifier = Modifier,
     loading: Boolean = false,
     loadingDescription: String,
@@ -2165,7 +2165,7 @@ private fun CardCheckoutButton(
         if (loading) {
             WavyLoadingIndicator(
                 size = 18.dp,
-                color = LocalContentColor.current,
+                color = CardCheckoutContent,
                 modifier = Modifier
                     .semantics { contentDescription = loadingDescription },
             )
@@ -2181,22 +2181,23 @@ private fun CardCheckoutButton(
             Text(Strings.account_subscription_subscribe_card)
         }
     }
-    val colors = ButtonDefaults.buttonColors(
-        containerColor = Color(0xFF00D4FF),
-        contentColor = Color.Black,
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = CardCheckoutContainer,
+            contentColor = CardCheckoutContent,
+        ),
+        modifier = buttonModifier,
+        content = content,
     )
-    if (filled) {
-        Button(onClick = onClick, enabled = enabled, modifier = buttonModifier, colors = colors, content = content)
-    } else {
-        OutlinedButton(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = buttonModifier,
-            colors = colors,
-            content = content,
-        )
-    }
 }
+
+/** Card checkout's own cyan, the same in light and dark themes. */
+private val CardCheckoutContainer = Color(0xFF00D4FF)
+
+/** Black on [CardCheckoutContainer] contrasts about 12:1; white would manage under 2:1. */
+private val CardCheckoutContent = Color.Black
 
 /**
  * The button that opens Google Play, labelled for that service rather than for Google Pay.
@@ -2544,6 +2545,7 @@ private fun ConnectionStatus(connection: ServerConnection, testTag: String) {
  */
 internal fun failureMessage(reason: ConnectFailure): String = when (reason) {
     ConnectFailure.InvalidAddress -> Strings.account_error_address
+    ConnectFailure.CursorExpired -> Strings.account_error_server
     ConnectFailure.Unreachable -> Strings.account_error_unreachable
     ConnectFailure.InvalidCredentials -> Strings.account_error_credentials
     ConnectFailure.InvalidRequest -> Strings.account_error_request

@@ -95,6 +95,11 @@ class InkControlsTest {
         onNodeWithTag(InkControlsTags.Width).performSemanticsAction(SemanticsActions.SetProgress) { it(32f) }
         onNodeWithTag(InkControlsTags.color(0x66ff4081)).performClick()
         runOnIdle { assertEquals(InkHighlighterSettings(32f, 0x66ff4081), state.value.inkSettings.highlighter) }
+        // Android 702a558: the straight line switch turns only that on.
+        onNodeWithTag(InkControlsTags.StraightLine).assertIsOff().performClick()
+        runOnIdle { assertEquals(InkHighlighterSettings(32f, 0x66ff4081, straightLine = true), state.value.inkSettings.highlighter) }
+        onNodeWithTag(InkControlsTags.StraightLine).performClick()
+        runOnIdle { assertEquals(InkHighlighterSettings(32f, 0x66ff4081), state.value.inkSettings.highlighter) }
         onNodeWithTag(InkControlsTags.Preview).performKeyInput { pressKey(Key.Escape) }
         onNodeWithTag(DrawRibbonTags.penKit(2)).performClick()
         onNodeWithTag(InkControlsTags.WheelButton).performClick()

@@ -87,9 +87,12 @@ class DesktopSyncTest {
         }
     }
 
-    /** The stream reports a revocation; the credential that can only fail from now on is deleted. */
+    /**
+     * The server reports a revocation (to this device, which has not caught up, at its first sync's
+     * cursor read); the credential that can only fail from now on is deleted.
+     */
     @Test
-    fun aRevokedDeviceIsForgottenWhenTheStreamSaysSo() = runBlocking {
+    fun aRevokedDeviceIsForgottenWhenTheServerSaysSo() = runBlocking {
         server.revoked = true
         val library = NotesLibrary.open(File(root, "notes"))
         try {
@@ -229,14 +232,16 @@ class DesktopSyncTest {
     }
 
     /**
-     * A plan bought while the window is open reopens the change stream the server refused without
-     * one. `402 membership_required` ends the stream for good; Android opens a new one when the app
-     * comes back from Stripe's page, and the desktop, whose window never went away, when the server
-     * first says storage is active. Until then this window would neither push its own changes nor
-     * receive other devices', and Account would keep saying "Purchase a subscription to sync."
+     * A plan bought while the window is open restarts the sync the server refused without one.
+     * `402 membership_required` ends it for good: a device that has not caught up hears it from the
+     * first sync's cursor read, before any stream opens (Android 3e54e48), and one that has from the
+     * stream. Android starts again when the app comes back from Stripe's page, and the desktop, whose
+     * window never went away, when the server first says storage is active. Until then this window
+     * would neither push its own changes nor receive other devices', and Account would keep saying
+     * "Purchase a subscription to sync."
      */
     @Test
-    fun storageBoughtByCardReopensTheStreamTheServerRefused() = runBlocking {
+    fun storageBoughtByCardRestartsTheSyncTheServerRefused() = runBlocking {
         server.sellsByCard = true
         server.requiresPlan = true
         val library = NotesLibrary.open(File(root, "notes"))
@@ -248,6 +253,8 @@ class DesktopSyncTest {
             val refused = SyncRunResult.Failed(PermanentSyncFailure.MembershipRequired)
             withTimeout(10_000) { sync.accounts.status.first { it.failure == refused } }
             withTimeout(10_000) { subscription.state.first { it.visible && !it.loading } }
+            assertEquals(setOf("/v1/cursor"), server.refusedPaths.toSet(), "the first sync is what is refused")
+            assertEquals(0, server.streamsOpened.get(), "no stream opens for a sync that was refused")
             val notebookId = library.repository.createNotebook("Written before paying")
 
             val pages = CopyOnWriteArrayList<String>()
@@ -264,7 +271,7 @@ class DesktopSyncTest {
             withTimeout(10_000) { sync.accounts.status.first { !it.running && it.failure == null } }
             val pushed = server.pushedChanges.map { it["kind"]!!.jsonPrimitive.content to it["id"]!!.jsonPrimitive.content }
             assertTrue("notebook" to notebookId in pushed, "the notebook written before paying was not pushed: $pushed")
-            assertEquals(2, server.streamsOpened.get())
+            assertEquals(1, server.streamsOpened.get())
 
             // Returning from the portal finds storage already active: the open stream is left alone.
             subscription.manageCardSubscription()
@@ -274,7 +281,7 @@ class DesktopSyncTest {
             withTimeout(10_000) { while (server.billingCalls.count { it == refresh } < 2) delay(10) }
             withTimeout(10_000) { subscription.state.first { !it.loading } }
             delay(300) // Room for a stream that should not open.
-            assertEquals(2, server.streamsOpened.get())
+            assertEquals(1, server.streamsOpened.get())
 
             opener.cancel()
             sync.stop()
@@ -285,7 +292,7 @@ class DesktopSyncTest {
 
     /** A coupon redeemed in the window is the other way storage becomes active here; the same restart follows. */
     @Test
-    fun storageGrantedByCouponReopensTheStreamTheServerRefused() = runBlocking {
+    fun storageGrantedByCouponRestartsTheSyncTheServerRefused() = runBlocking {
         server.requiresPlan = true
         val library = NotesLibrary.open(File(root, "notes"))
         try {
@@ -295,6 +302,8 @@ class DesktopSyncTest {
             val refused = SyncRunResult.Failed(PermanentSyncFailure.MembershipRequired)
             withTimeout(10_000) { sync.accounts.status.first { it.failure == refused } }
             withTimeout(10_000) { sync.subscription.state.first { it.visible && !it.loading } }
+            assertEquals(setOf("/v1/cursor"), server.refusedPaths.toSet(), "the first sync is what is refused")
+            assertEquals(0, server.streamsOpened.get(), "no stream opens for a sync that was refused")
             val notebookId = library.repository.createNotebook("Written before redeeming")
 
             sync.subscription.redeemCoupon("WELCOME")
@@ -304,7 +313,7 @@ class DesktopSyncTest {
             withTimeout(10_000) { sync.accounts.status.first { !it.running && it.failure == null } }
             val pushed = server.pushedChanges.map { it["kind"]!!.jsonPrimitive.content to it["id"]!!.jsonPrimitive.content }
             assertTrue("notebook" to notebookId in pushed, "the notebook written before redeeming was not pushed: $pushed")
-            assertEquals(2, server.streamsOpened.get())
+            assertEquals(1, server.streamsOpened.get())
             sync.stop()
         } finally {
             library.close()
@@ -379,6 +388,8 @@ class DesktopSyncTest {
         /** Says nothing after the first page until [stop], as the managed server does while nothing changes. */
         @Volatile var silentStream = false
         val streamsOpened = AtomicInteger()
+        /** The path of every request refused `402 membership_required`. */
+        val refusedPaths = CopyOnWriteArrayList<String>()
         /** "<method> <path> <Authorization>" of every billing request. */
         val billingCalls = CopyOnWriteArrayList<String>()
         private val pushed = CountDownLatch(1)
@@ -390,7 +401,10 @@ class DesktopSyncTest {
         private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
             executor = Executors.newCachedThreadPool()
             createContext("/v1/changes/watch") { exchange -> watch(exchange) }
-            createContext("/v1/changes") { exchange -> push(exchange) }
+            createContext("/v1/cursor") { exchange -> cursorRead(exchange) }
+            createContext("/v1/changes") { exchange ->
+                if (exchange.requestMethod == "GET") pull(exchange) else push(exchange)
+            }
             createContext("/v1/subscription") { exchange -> billing(exchange) }
             createContext("/v1/billing/stripe") { exchange -> billing(exchange) }
             createContext("/v1/coupons/redeem") { exchange -> billing(exchange) }
@@ -443,6 +457,28 @@ class DesktopSyncTest {
             }
         }
 
+        /**
+         * A device that has not caught up pulls before it streams, as Android has since 3e54e48. This
+         * account holds nothing the device lacks, so the cursor and every page say only where it is.
+         */
+        private fun cursorRead(exchange: HttpExchange) {
+            authorizations += exchange.requestHeaders.getFirst("Authorization").orEmpty()
+            if (refusedRevoked(exchange) || refusedWithoutPlan(exchange)) return
+            reply(exchange, 200, "{\"cursor\":$cursor}")
+        }
+
+        private fun pull(exchange: HttpExchange) {
+            authorizations += exchange.requestHeaders.getFirst("Authorization").orEmpty()
+            if (refusedRevoked(exchange) || refusedWithoutPlan(exchange)) return
+            reply(exchange, 200, "{\"changes\":[],\"cursor\":$cursor,\"hasMore\":false,\"purges\":[]}")
+        }
+
+        private fun refusedRevoked(exchange: HttpExchange): Boolean {
+            if (!revoked) return false
+            reply(exchange, 401, """{"error":"unauthenticated","message":"revoked"}""")
+            return true
+        }
+
         private fun push(exchange: HttpExchange) {
             authorizations += exchange.requestHeaders.getFirst("Authorization").orEmpty()
             if (refusedWithoutPlan(exchange)) return
@@ -467,6 +503,7 @@ class DesktopSyncTest {
 
         private fun refusedWithoutPlan(exchange: HttpExchange): Boolean {
             if (!requiresPlan || paidByCard || couponRedeemed) return false
+            refusedPaths += exchange.requestURI.path
             exchange.requestBody.readBytes()
             reply(exchange, 402, """{"error":"membership_required","message":"an active plan is required"}""")
             return true
