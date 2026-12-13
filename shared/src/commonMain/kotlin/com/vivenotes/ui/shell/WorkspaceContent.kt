@@ -115,6 +115,8 @@ internal fun WorkspaceContent(
     debugLog: DebugLog,
     search: ContentSearchService?,
     onOpenSearchPage: ((String, String) -> Unit)?,
+    /** Spell checking of handwriting and the personal dictionary; without it neither is offered. */
+    spelling: com.vivenotes.spelling.InkSpelling? = null,
     shortcutKeys: ShortcutKeys,
     /** Whether a text field has the keyboard, which is when a letter is a letter and not a shortcut. */
     textInput: TextInputSessions,
@@ -315,6 +317,13 @@ internal fun WorkspaceContent(
                 accountConnected = accountConnected,
                 serverUnreachable = serverUnreachable,
                 onOpenAccount = onOpenAccount,
+                readMode = state.readMode,
+                onToggleReadMode = {
+                    val entering = !state.readMode
+                    onStateChange { it.toggleReadMode() }
+                    // The text box being edited gives up the keyboard with its caret.
+                    if (entering) canvasFocusRequester.requestFocus()
+                },
                 searchAvailable = search != null,
                 onSearch = { fileActions?.closePane(); togglePane(DockedPane.Search) },
                 firstLaunchRunning = firstLaunchRunning,
@@ -353,7 +362,8 @@ internal fun WorkspaceContent(
                 togglePane = ::togglePane,
                 onViewChange = onViewChange,
                 onAbout = onAbout,
-                aiModels = aiModels
+                aiModels = aiModels,
+                dictionaryAvailable = spelling != null,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             // Horizontal Tabs Layout: the notebook pane's selection as a strip of section tabs.
@@ -408,6 +418,7 @@ internal fun WorkspaceContent(
                     CompositionLocalProvider(LocalDensity provides pageDensity) {
                         WorkspacePage(
                             debugLog = debugLog,
+                            onUndo = { shortcuts.undo() },
                             state = state,
                             onStateChange = onStateChange,
                             searchHit = searchHit,
@@ -453,6 +464,7 @@ internal fun WorkspaceContent(
                                 debugLog.event("math") { "equation opened in pane" }
                             },
                             pictureConversion = pictureConversionActions,
+                            spelling = spelling,
                         )
                     }
                     WorkspaceDockedPane(
@@ -497,6 +509,7 @@ internal fun WorkspaceContent(
                         onCloseInkMath = { inkMath = null; openPane = null },
                         aiModels = aiModels,
                         onOfferBestModel = { bestModelReport = it },
+                        spelling = spelling,
                     )
 
                 }
@@ -571,4 +584,4 @@ internal fun WorkspaceContent(
 }
 
 
-internal enum class DockedPane { PaperSize, Hardware, Models, Search, Math }
+internal enum class DockedPane { PaperSize, Hardware, Models, Search, Math, Dictionary }

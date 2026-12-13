@@ -681,6 +681,8 @@ enum class InkTextStatus {
     Read,
     Empty,
     Failed,
+    /** The ink changed since: not a current reading, but its unchanged lines need not be read again. */
+    Stale,
 }
 
 /**

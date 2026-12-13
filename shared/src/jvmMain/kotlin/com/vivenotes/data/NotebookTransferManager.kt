@@ -213,7 +213,7 @@ class NotebookTransferManager(
                 input.copyBounded(output, MAX_ARCHIVE_BYTES, Strings.the_notebook_file_is_too_large)
             }
             if (isVive(FileInputStream(incoming).use { it.readNBytes(VIVE_SIGNATURE.size) })) {
-                return install(validateArchive(incoming, root))
+                return install(validateArchive(incoming, root).also(::logValidated))
             }
             onConverting()
             currentCoroutineContext().ensureActive()
@@ -223,7 +223,7 @@ class NotebookTransferManager(
             // JNI conversion cannot be interrupted; a cancelled operation must not install afterward.
             currentCoroutineContext().ensureActive()
             incoming.delete()
-            val validated = validateArchive(archive, root)
+            val validated = validateArchive(archive, root).also(::logValidated)
             return install(validated).copy(oneNote = conversion)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -236,6 +236,13 @@ class NotebookTransferManager(
             )
         } finally {
             root.deleteRecursively()
+        }
+    }
+
+    private fun logValidated(bundle: ValidatedBundle) = log.event("transfer") {
+        with(bundle.data) {
+            "archive valid: sections=${sections.size} pages=${pages.size} strokes=${strokes.size} " +
+                "versions=${revisions.size} pictures=${attachments.size}"
         }
     }
 
@@ -407,7 +414,7 @@ class NotebookTransferManager(
             }
         }
 
-        val currentDocs = source.queryRows("SELECT * FROM page_content", mapper = ::readContent)
+        val currentDocs = readContents(source)
         val revisions = source.queryRows("SELECT * FROM page_revisions", mapper = ::readRevision)
         val attachmentRefs = linkedMapOf<String, Int>()
         currentDocs.forEach { row ->
@@ -586,7 +593,7 @@ class NotebookTransferManager(
             val notebooks = database.queryRows("SELECT * FROM notebooks", mapper = ::readNotebook)
             val sections = database.queryRows("SELECT * FROM sections", mapper = ::readSection)
             val pages = database.queryRows("SELECT * FROM pages", mapper = ::readPage)
-            val contents = database.queryRows("SELECT * FROM page_content", mapper = ::readContent)
+            val contents = readContents(database)
             val revisions = database.queryRows("SELECT * FROM page_revisions", mapper = ::readRevision)
             val strokes = database.queryRows("SELECT * FROM ink_strokes", mapper = ::readStroke)
             val erases = database.queryRows("SELECT * FROM ink_erases", mapper = ::readErase)
@@ -676,10 +683,15 @@ class NotebookTransferManager(
                     .getOrElse { fail("A saved page version is damaged.", it) }
                 val snapshot = runCatching { InkRevisionPayload.unpack(row) }
                     .getOrElse { fail("A saved ink version is damaged.", it) }
-                if (snapshot.strokes.any { strokesById[it.id]?.pageId != row.pageId } ||
-                    snapshot.eraseIds.any { erasesById[it]?.pageId != row.pageId } ||
-                    snapshot.moveIds.any { movesById[it]?.pageId != row.pageId }
-                ) fail("A saved version references data outside its page.")
+                // History can outlive purged ink. Restoring a revision only updates rows
+                // still present on its page, so retain its original references and checksum.
+                fun validateInkReference(id: String, owner: String?) {
+                    if (!validId(id)) fail("A saved version contains an invalid ink id.")
+                    if (owner != null && owner != row.pageId) fail("A saved version references data outside its page.")
+                }
+                snapshot.strokes.forEach { validateInkReference(it.id, strokesById[it.id]?.pageId) }
+                snapshot.eraseIds.forEach { validateInkReference(it, erasesById[it]?.pageId) }
+                snapshot.moveIds.forEach { validateInkReference(it, movesById[it]?.pageId) }
                 row.id to ValidatedRevision(row, doc.imageIds(), snapshot)
             }
 
@@ -716,6 +728,13 @@ class NotebookTransferManager(
         requireContentsOnDevice(notebookId)
         val existingRows = auditLiveCollisions(data)
         val existingNotebook = existingRows.notebook
+        log.event("transfer") {
+            when {
+                existingNotebook == null -> "installing as a new notebook"
+                notebookId != bundle.data.notebook.id -> "installing over this device's copy, under its moved id"
+                else -> "installing over this device's copy"
+            }
+        }
         val localSections = db.sectionDao().allInNotebook(notebookId)
         val localPages = db.pageDao().allInNotebook(notebookId)
         val localRevisions = loadChunked(
@@ -1314,6 +1333,23 @@ class NotebookTransferManager(
         }.getOrElse {
             Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
+    }
+
+    /**
+     * Every body in a bundle's database, refused before any of it is read if one is past the safe
+     * limit (Android 7ece37c).
+     *
+     * The size is checked in SQL, so a crafted bundle's oversized body never leaves the database.
+     * Android also reads each body in pieces, for its 2 MB cursor window; the desktop's SQLite has no
+     * such window, so here each is read whole once the sizes have passed.
+     */
+    private fun readContents(database: SQLiteConnection): List<PageContentEntity> {
+        val oversized = database.queryRows(
+            "SELECT pageId FROM page_content " +
+                "WHERE length(CAST(docJson AS BLOB)) > ${DocumentRevisionPayload.MAX_DOCUMENT_BYTES} LIMIT 1",
+        ) { it.string("pageId") }
+        if (oversized.isNotEmpty()) fail("A page document exceeds the safe import limit.")
+        return database.queryRows("SELECT * FROM page_content", mapper = ::readContent)
     }
 
     private fun fail(message: String, cause: Throwable? = null): Nothing =

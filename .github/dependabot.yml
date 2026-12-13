@@ -4,6 +4,19 @@ updates:
     directory: '/'
     schedule:
       interval: 'weekly'
+    ignore:
+      # Stable releases only (as the Android app's f6cdc97). Dependabot offers pre-releases only for
+      # a dependency that is already on one, which Compose Multiplatform and its Material 3 are;
+      # Gradle has no "no pre-releases" switch, so each line's alpha..rc range is listed. Inert once
+      # the pins are stable; add a line if a new one appears.
+      - dependency-name: 'org.jetbrains.compose*'
+        versions:
+          - '[1.13.0-alpha01,1.13.0)'
+          - '[1.14.0-alpha01,1.14.0)'
+          - '[1.15.0-alpha01,1.15.0)'
+          - '[1.16.0-alpha01,1.16.0)'
+          - '[1.17.0-alpha01,1.17.0)'
+          - '[1.18.0-alpha01,1.18.0)'
     groups:
       minor-and-patch:
         patterns:

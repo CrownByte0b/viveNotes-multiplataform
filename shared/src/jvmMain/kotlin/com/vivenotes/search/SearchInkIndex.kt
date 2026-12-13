@@ -35,7 +35,7 @@ internal class SearchInkIndex(
             val reply = execute(WorkerRequest(SearchOperation.Ocr,
                 imageData = Base64.getEncoder().encodeToString(bytes), textLine = true))
             check(!reply.failed) { "Handwriting worker failed" }
-            return TextRecognitionResult(reply.text, reply.confidence)
+            return TextRecognitionResult(reply.text, reply.confidence, reply.edges, reply.scores)
         }
         override suspend fun recognizeFormula(image: Image): FormulaRecognitionResult = error("Not a formula request")
         override suspend fun recognizeImageText(image: Image): ImageTextResult = error("Not a picture request")
@@ -53,14 +53,21 @@ internal class SearchInkIndex(
                 pages.withPermit {
                     val began = TimeSource.Monotonic.markNow()
                     val regions = try {
-                        recognizer.recognize(repository.loadInk(pageId).desktopGeometry().projections, layout)
+                        // Lines unchanged since the last reading, even a stale one, keep what it read.
+                        val previous = repository.lastInkReading(pageId)
+                            ?.takeIf { it.engine == ENGINE && it.layoutHash == layout.hash }
+                            ?.let { InkTextRegionsCodec.decode(it.regionsJson) }.orEmpty()
+                        val ink = repository.loadInk(pageId).desktopGeometry()
+                        recognizer.recognize(ink.projections, layout, InkRecognitionSources().of(ink), previous)
                     } catch (cancelled: CancellationException) { throw cancelled
                     } catch (_: Exception) { null }
-                    val row = InkTextEntity(pageId, InkTextRegionsCodec.encode(regions.orEmpty()), regions?.size ?: 0,
-                        regions.orEmpty().map { it.confidence }.average().takeUnless { it.isNaN() }?.toFloat() ?: 0f,
+                    // Ink that reads as nothing is kept only so it is not read again.
+                    val readable = regions.orEmpty().filter { it.hasReading }
+                    val row = InkTextEntity(pageId, InkTextRegionsCodec.encode(regions.orEmpty()), readable.size,
+                        readable.map { it.confidence }.average().takeUnless { it.isNaN() }?.toFloat() ?: 0f,
                         layout.hash, ENGINE, when {
                             regions == null -> InkTextStatus.Failed
-                            regions.isEmpty() -> InkTextStatus.Empty
+                            readable.isEmpty() -> InkTextStatus.Empty
                             else -> InkTextStatus.Read
                         }, began.elapsedNow().inWholeMilliseconds, System.currentTimeMillis())
                     writes.withLock { row.takeIf { this@SearchInkIndex.epoch == epoch && repository.saveInkText(it, key.generation) } }
@@ -93,6 +100,7 @@ internal class SearchInkIndex(
     }
 
     companion object {
-        const val ENGINE = "${DesktopContentSearch.IMAGE_ENGINE}/ink-lines/1"
+        // /2: regions carry their words, matched to their strokes, and the fingerprints of their ink.
+        const val ENGINE = "${DesktopContentSearch.IMAGE_ENGINE}/ink-lines/2"
     }
 }

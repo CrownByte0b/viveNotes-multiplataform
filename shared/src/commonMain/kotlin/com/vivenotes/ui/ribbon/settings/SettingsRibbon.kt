@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.vivenotes.ui.icons.SettingsSymbols
 import com.vivenotes.ui.icons.aboutGlyph
+import com.vivenotes.ui.icons.dictionaryGlyph
 import com.vivenotes.ui.icons.hardwareGlyph
 import com.vivenotes.ui.icons.integratedGlyph
 import com.vivenotes.ui.icons.linkPreviewGlyph
@@ -45,7 +46,8 @@ internal const val LINK_PREVIEWS_TAG = "settings-link-previews"
 @Composable
 internal fun SettingsRibbon(onInterface: () -> Unit, hardwareOpen: Boolean, onHardware: () -> Unit,
     linkPreviews: Boolean, onLinkPreviewsChange: (Boolean) -> Unit, onAbout: () -> Unit,
-    modelsAvailable: Boolean = false, modelsOpen: Boolean = false, onModels: () -> Unit = {}) {
+    modelsAvailable: Boolean = false, modelsOpen: Boolean = false, onModels: () -> Unit = {},
+    dictionaryAvailable: Boolean = false, dictionaryOpen: Boolean = false, onDictionary: () -> Unit = {}) {
     RibbonBar {
         SettingsTab(Strings.interface_label, icon = { _, _ -> SettingsSymbols.DisplaySettings }, monochrome = true,
             tag = InterfaceTags.Open, onClick = onInterface)
@@ -56,6 +58,9 @@ internal fun SettingsRibbon(onInterface: () -> Unit, hardwareOpen: Boolean, onHa
             tag = HardwareTags.Open, active = hardwareOpen, onClick = onHardware)
         SettingsTab(Strings.models, icon = ::integratedGlyph, tag = ModelsTags.Open, active = modelsOpen,
             enabled = modelsAvailable, onClick = onModels)
+        // The spelling checker's word list: kept on this device, and kept with the checker off.
+        if (dictionaryAvailable) SettingsTab(Strings.settings_dictionary, icon = ::dictionaryGlyph,
+            tag = com.vivenotes.ui.spelling.SpellingTags.DictionaryOpen, active = dictionaryOpen, onClick = onDictionary)
         SettingsTab(Strings.about, icon = ::aboutGlyph, tag = AboutTags.Open, onClick = onAbout)
     }
 }

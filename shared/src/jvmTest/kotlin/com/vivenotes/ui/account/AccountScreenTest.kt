@@ -708,6 +708,39 @@ class AccountScreenTest {
         assertEquals(1, subscriptions)
     }
 
+    /** Android 25244b3: card checkout is always the filled cyan, even when it is not the card's main action. */
+    @Test
+    fun cardCheckoutBesideACouponIsStillFilledCyan() = runDesktopComposeUiTest(width = WIDTH, height = HEIGHT) {
+        connection = ServerConnection.Connected("https://sync.vivenotes.net", "Pixel Tablet")
+        managedSubscription = ManagedSubscriptionState(
+            visible = true,
+            status = ManagedSubscriptionStatus(
+                active = true,
+                validUntil = "2026-12-03T12:00:00Z",
+                paidState = null,
+                paidValidUntil = null,
+                promotionalValidUntil = "2026-12-03T12:00:00Z",
+                autoRenewing = false,
+                productId = null,
+            ),
+            checkout = CheckoutProvider.Stripe,
+            cardPrice = "\$4.99",
+        )
+        setScreen()
+
+        onNodeWithText(Strings.account_subscription_coupon_no_renewal).performScrollTo().assertIsDisplayed()
+        val purchase = onNodeWithTag(AccountTags.SUBSCRIBE)
+            .performScrollTo()
+            .assertTextContains(Strings.account_subscription_subscribe_card)
+        val pixels = purchase.captureToImage().toPixelMap()
+        // Beside the pill's rounded end, clear of the centred label.
+        val fill = pixels[pixels.height, pixels.height / 2]
+        assertTrue("card checkout painted $fill", fill.red < 0.1f && fill.green > 0.75f && fill.blue > 0.9f)
+        // An outlined button would draw its grey border along the top edge, above the label.
+        val edge = pixels[pixels.width / 2, 0]
+        assertTrue("card checkout's top edge painted $edge", edge.red < 0.1f && edge.green > 0.75f && edge.blue > 0.9f)
+    }
+
     @Test
     fun openingCardCheckoutShowsProgressInsteadOfTheLabel() = runDesktopComposeUiTest(width = WIDTH, height = HEIGHT) {
         connection = ServerConnection.Connected("https://sync.vivenotes.net", "Pixel Tablet")

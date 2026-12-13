@@ -12,6 +12,7 @@ import com.vivenotes.data.db.InkStrokeEntity
 import com.vivenotes.data.db.LocalMetadataEntity
 import com.vivenotes.data.db.deferredNotebookContentKey
 import com.vivenotes.data.db.NotesDatabase
+import com.vivenotes.data.db.PageContentEntity
 import com.vivenotes.data.db.StrokeColor
 import com.vivenotes.data.db.SyncEntityStateEntity
 import com.vivenotes.data.db.SyncStateEntity
@@ -505,6 +506,14 @@ class NotebookTransferManagerTest {
         db.inkMoveDao().insert(move)
         db.inkMoveDao().insertTargets(listOf(InkMoveTargetEntity(move.id, stroke.id)))
 
+        // Save a revision while the stroke and both operations are still on the page.
+        now += NotesRepository.REVISION_CHECKPOINT_INTERVAL_MS
+        repository.saveDoc(pageId, PageDoc(outlines = listOf(Outline.Text(
+            id = "text", blocks = listOf(Block.of("after the checkpoint")),
+        ))))
+        val revision = db.pageRevisionDao().byPageIds(listOf(pageId)).single {
+            InkRevisionPayload.unpack(it).strokes.any { state -> state.id == stroke.id }
+        }
         db.inkStrokeDao().softDelete(listOf(stroke.id), now)
         now += NotesRepository.DELETION_RETENTION_MILLIS
         assertEquals(1, repository.purgeExpiredDeletions(now).inkStrokes)
@@ -515,6 +524,9 @@ class NotebookTransferManagerTest {
         transfersFor(destinationDb, storeFor(destinationDb, "purged"), "purged")
             .importNotebook(ByteArrayInputStream(bundle))
 
+        assertEquals(revision, destinationDb.pageRevisionDao().byId(pageId, revision.id))
+        val destination = NotesRepository(destinationDb, clock = { now })
+        assertTrue(destination.restoreRevision(pageId, revision.id) is PageRevisionLoad.Loaded)
         assertTrue(destinationDb.inkStrokeDao().byIds(listOf(stroke.id)).isEmpty())
         assertEquals(
             listOf(InkEraseTargetEntity(erase.id, stroke.id)),
@@ -524,6 +536,27 @@ class NotebookTransferManagerTest {
             listOf(InkMoveTargetEntity(move.id, stroke.id)),
             destinationDb.inkMoveDao().targetsForMoves(listOf(move.id)),
         )
+    }
+
+    @Test
+    fun debugLogTracesHowFarAnImportGot() = runBlocking<Unit> {
+        val notebookId = repository.createNotebook("Traced")
+        repository.createPage(repository.createSection(notebookId, "Section"), "Page")
+        val bundle = export(notebookId)
+        val lines = mutableListOf<String>()
+        val destinationDb = openDatabase("traced-destination.db")
+        val destination = NotebookTransferManager(destinationDb, storeFor(destinationDb, "traced"),
+            File(root, "transfers-traced"), clock = { now }, log = com.vivenotes.diagnostics.DebugLog(true, lines::add))
+
+        destination.importNotebook(ByteArrayInputStream(bundle))
+        destination.importNotebook(ByteArrayInputStream(bundle))
+
+        assertEquals(listOf(
+            "ViveNotes DEBUG [transfer] archive valid: sections=1 pages=1 strokes=0 versions=0 pictures=0",
+            "ViveNotes DEBUG [transfer] installing as a new notebook",
+            "ViveNotes DEBUG [transfer] archive valid: sections=1 pages=1 strokes=0 versions=0 pictures=0",
+            "ViveNotes DEBUG [transfer] installing over this device's copy",
+        ), lines)
     }
 
     @Test
@@ -787,6 +820,57 @@ class NotebookTransferManagerTest {
 
         assertFalse(abandoned.exists())
         assertTrue(recent.exists())
+    }
+
+    /** A body past Android's 2 MB cursor window, which a raw `SELECT *` could not read either way. */
+    @Test
+    fun exportThenImportCarriesABodyPastTheCursorWindow() = runBlocking {
+        val notebookId = repository.createNotebook("Long")
+        val sectionId = repository.createSection(notebookId, "Section")
+        val pageId = repository.createPage(sectionId, "Pasted")
+        val text = "aé€😀".repeat(800_000)
+        repository.saveDoc(
+            pageId,
+            PageDoc(outlines = listOf(Outline.Text(id = "text", blocks = listOf(Block.of(text))))),
+        )
+        val bundle = ByteArrayOutputStream().also { transfers.exportNotebook(notebookId, it) }
+            .toByteArray()
+
+        // The desktop harness's own destination; `tearDown` closes it.
+        val destinationDb = openDatabase("large-body.db")
+        transfersFor(destinationDb, storeFor(destinationDb, "large-body"), "large-body")
+            .importNotebook(ByteArrayInputStream(bundle))
+
+        val load = NotesRepository(destinationDb, clock = { now }).loadDoc(pageId)
+        val outline = (load as PageLoad.Loaded).doc.outlines.single() as Outline.Text
+        assertEquals(text, outline.blocks.single().text)
+    }
+
+    /**
+     * Reading in pieces took away the accident that stopped a crafted bundle being loaded into memory,
+     * so the limit has to be checked before any of the body leaves the database. Import and export
+     * read through the same function, which is why going through export proves it for both.
+     */
+    @Test
+    fun aBodyPastTheSafeLimitIsRefusedWithAMessageRatherThanRead() = runBlocking {
+        val notebookId = repository.createNotebook("Too long")
+        val sectionId = repository.createSection(notebookId, "Section")
+        val pageId = repository.createPage(sectionId, "Pasted")
+        db.pageContentDao().upsert(
+            PageContentEntity(
+                pageId,
+                "x".repeat(DocumentRevisionPayload.MAX_DOCUMENT_BYTES + 1),
+                now,
+                "json/1",
+            ),
+        )
+
+        val failure = runCatching {
+            transfers.exportNotebook(notebookId, ByteArrayOutputStream())
+        }.exceptionOrNull()
+
+        assertTrue(failure is NotebookTransferException, "$failure")
+        assertTrue(failure!!.message!!.contains("safe import limit"))
     }
 
     /**

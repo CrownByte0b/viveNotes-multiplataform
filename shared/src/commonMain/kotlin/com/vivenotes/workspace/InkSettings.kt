@@ -47,7 +47,18 @@ data class InkPenSettings(
     }
 }
 
-data class InkHighlighterSettings(val sizeDp: Float = 18f, val colorArgb: Int = 0x66ffeb3b) {
+data class InkHighlighterSettings(
+    val sizeDp: Float = 18f,
+    val colorArgb: Int = 0x66ffeb3b,
+    /**
+     * Whether every stroke is a straight band from where the pen came down to where it lifts (Android
+     * 702a558). Highlighting is mostly running along a line of text, and a hand-drawn band wanders
+     * off it. The band stays highlighter ink rather than becoming a line shape, unlike the pen's hold
+     * for straight line: it erases, lassoes and keeps its translucency like any other highlighter
+     * stroke. Off by default, so a highlighter still circles and underlines freehand until asked.
+     */
+    val straightLine: Boolean = false,
+) {
     fun normalized(): InkHighlighterSettings = copy(
         sizeDp = if (sizeDp.isFinite()) sizeDp.coerceIn(MIN_SIZE, MAX_SIZE) else 18f,
         colorArgb = (colorArgb and 0x00ffffff) or 0x66000000,
@@ -82,6 +93,8 @@ data class InkSettings(
     val ruler: InkRulerSettings = InkRulerSettings(),
     val palette: List<Int> = PenColors,
     val table: TableToolSettings = TableToolSettings(),
+    /** What the lasso picks up: its kit's switches. */
+    val lasso: com.vivenotes.data.LassoSettings = com.vivenotes.data.LassoSettings(),
 ) {
     fun pen(index: Int): InkPenSettings = when (index) { 1 -> pen2; 2 -> pen3; else -> pen }
     fun withPen(index: Int, value: InkPenSettings): InkSettings = when (index) {

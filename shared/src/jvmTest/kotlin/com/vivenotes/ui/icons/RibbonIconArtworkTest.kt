@@ -7,6 +7,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
@@ -30,6 +31,7 @@ import com.vivenotes.ui.theme.ViveNotesTheme
 import com.vivenotes.data.DeletedItem
 import com.vivenotes.workspace.FileActions
 import com.vivenotes.workspace.FilePane
+import com.vivenotes.workspace.InkBrush
 import com.vivenotes.workspace.WorkspaceState
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.abs
@@ -59,6 +61,41 @@ class RibbonIconArtworkTest {
             }
         }
         assertArtworkMatchesReferences(references.keys)
+    }
+
+    /**
+     * Android 591f742: a calligraphy pen shows Fluent's calligraphy nib, wholly in its own ink and
+     * turned nib up like the ribbon's other pens; its kit card shows the nib as Fluent draws it.
+     */
+    @Test
+    fun calligraphyPenShowsFluentsNibInItsInk() = runDesktopComposeUiTest(width = 1200, height = 300) {
+        val red = Color(0xFFE53935)
+        val demo = WorkspaceState.demo()
+        val state = demo.setInkSettings(demo.inkSettings.withPen(0, demo.inkSettings.pen(0)
+            .copy(brush = InkBrush.Calligraphy, colorArgb = red.toArgb(), colorFollowsTheme = false)))
+        val penIcon = DrawRibbonTags.icon(DrawRibbonTags.pen(0))
+        val marker = DrawRibbonTags.icon(DrawRibbonTags.pen(1))
+        setContent {
+            ViveNotesTheme(darkTheme = true) {
+                Column {
+                    DrawRibbon(state, {})
+                    Icon(officialSvg("ic_fluent_calligraphy_pen_24_filled.svg", rotate = 180f), null, tint = red,
+                        modifier = Modifier.size(18.dp).background(ribbonStyle.background).testTag("reference-$penIcon"))
+                    Icon(DrawSymbols.CalligraphyPen, null, tint = ribbonStyle.normalText,
+                        modifier = Modifier.size(20.dp).background(ribbonStyle.background).testTag("kit-nib"))
+                    Icon(officialSvg("ic_fluent_calligraphy_pen_24_filled.svg"), null, tint = ribbonStyle.normalText,
+                        modifier = Modifier.size(20.dp).background(ribbonStyle.background).testTag("reference-kit-nib"))
+                    Icon(officialSvg("ic_fluent_calligraphy_pen_24_filled.svg", rotate = 180f), null, tint = ribbonStyle.normalText,
+                        modifier = Modifier.size(18.dp).background(ribbonStyle.background).testTag("nib-$marker"))
+                }
+            }
+        }
+        assertArtworkMatchesReferences(listOf(penIcon, "kit-nib"))
+        // The fountain pens keep their own glyph.
+        val markerPixels = onNodeWithTag(marker, useUnmergedTree = true).captureToImage().toPixelMap()
+        val nibPixels = onNodeWithTag("nib-$marker", useUnmergedTree = true).captureToImage().toPixelMap()
+        assertTrue((0 until markerPixels.height).any { y -> (0 until markerPixels.width).any { x ->
+            abs(markerPixels[x, y].red - nibPixels[x, y].red) > .2f } }, "the marker pen kept its own glyph")
     }
 
     @Test
@@ -116,13 +153,13 @@ class RibbonIconArtworkTest {
     }
 
     /** Upstream SVG exports and exact Android glyph paths serve as independent artwork fixtures. */
-    private fun officialSvg(file: String): ImageVector {
+    private fun officialSvg(file: String, rotate: Float = 0f): ImageVector {
         val svg = requireNotNull(javaClass.getResourceAsStream("/icons/$file")).use {
             DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(it).documentElement
         }
         val viewBox = svg.getAttribute("viewBox").split(' ').map(String::toFloat)
         return ImageVector.Builder(file, 24.dp, 24.dp, viewBox[2], viewBox[3])
-            .group(translationX = -viewBox[0], translationY = -viewBox[1]) {
+            .group(rotate = rotate, pivotX = viewBox[2] / 2f, pivotY = viewBox[3] / 2f) { group(translationX = -viewBox[0], translationY = -viewBox[1]) {
                 val paths = svg.getElementsByTagName("path")
                 for (index in 0 until paths.length) {
                     val attributes = paths.item(index).attributes
@@ -130,6 +167,6 @@ class RibbonIconArtworkTest {
                     val color = if (fill?.startsWith('#') == true) Color(0xFF000000L or fill.drop(1).toLong(16)) else Color.Black
                     addPath(addPathNodes(attributes.getNamedItem("d").nodeValue), fill = SolidColor(color))
                 }
-            }.build()
+            } }.build()
     }
 }

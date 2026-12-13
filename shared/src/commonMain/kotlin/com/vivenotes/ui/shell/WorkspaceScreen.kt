@@ -64,6 +64,10 @@ object WorkspaceTestTags {
     const val HeaderBar = "workspace-header-bar"
     /** The top bar's account button, and the two badges Android's ribbon puts on it. */
     const val Account = "account-open"
+    /** The top bar's read mode toggle, left of [Account]. */
+    const val ReadMode = "workspace-read-mode"
+    /** Read mode's cover over the page; present only while read mode is on. */
+    const val ReadModeShield = "workspace-read-mode-shield"
     const val AccountConnected = "account-open-connected"
     const val AccountOffline = "account-open-offline"
     const val RibbonBar = "workspace-ribbon-bar"
@@ -170,6 +174,8 @@ fun WorkspaceScreen(
     appVersion: String = Strings.development,
     search: ContentSearchService? = null,
     onOpenSearchPage: ((String, String) -> Unit)? = null,
+    /** Spell checking of handwriting and the personal dictionary; without it neither is offered. */
+    spelling: com.vivenotes.spelling.InkSpelling? = null,
     debugLog: DebugLog = remember { DebugLog() },
     developmentBuild: Boolean = false,
     /** Told whether the workspace shows its dark look, previews included, for the window frame. */
@@ -253,7 +259,7 @@ fun WorkspaceScreen(
                         onOpenAccount = { accountOpen = true },
                         onAbout = { aboutOpen = true }, aiModels = aiModels, drawMath = drawMath, pictureReader = pictureReader,
                         onExportPdf = { pdfExportOpen = true },
-                        search = search, onOpenSearchPage = onOpenSearchPage, shortcutKeys = shortcutKeys,
+                        search = search, onOpenSearchPage = onOpenSearchPage, spelling = spelling, shortcutKeys = shortcutKeys,
                         textInput = textInput, developmentBuild = developmentBuild, debugLog = debugLog,
                         firstLaunchRunning = firstLaunchRunning) }
                     if (closedNotebooksOpen && fileActions != null) ClosedNotebooksDestination(state.filePane, fileActions)

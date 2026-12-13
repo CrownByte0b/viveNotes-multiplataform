@@ -192,6 +192,14 @@ data class WorkspaceState(
     val drawPlacement: DrawPlacementTool? = null,
     val pendingEquation: PendingDrawEquation? = null,
     val rulerVisible: Boolean = false,
+    /**
+     * Read mode (Android f4f5868): the page only scrolls and zooms. Nothing on it can be drawn on,
+     * typed into, selected or moved until the header's toggle is pressed again.
+     *
+     * Transient like [inkTool], so the app always reopens writable. Picking up a tool does not leave
+     * it, because a stylus button picks up tools too and a stray press must not unlock the page.
+     */
+    val readMode: Boolean = false,
     val eraserMode: com.vivenotes.data.EraserMode = com.vivenotes.data.EraserMode.Normal,
     val pendingInkEdits: List<com.vivenotes.data.PendingInkEdit> = emptyList(),
     val shapeSettings: ShapeToolSettings = ShapeToolSettings(),
@@ -454,6 +462,13 @@ data class WorkspaceState(
     }
 
     fun toggleRuler(): WorkspaceState = copy(rulerVisible = !rulerVisible)
+
+    /**
+     * Into or out of [readMode]. What was in progress is put away on the way in rather than left
+     * frozen: a caret nothing can type into, or a selection whose handles nothing can reach.
+     */
+    fun toggleReadMode(): WorkspaceState =
+        if (readMode) copy(readMode = false) else clearCanvasFocus().copy(readMode = true)
 
     fun setEraserMode(mode: com.vivenotes.data.EraserMode): WorkspaceState =
         copy(eraserMode = mode, inkSettings = inkSettings.copy(eraser = inkSettings.eraser.copy(mode = mode)))
@@ -947,13 +962,16 @@ data class WorkspaceState(
 
     /** Tapping one member of a locked group holds the whole group. */
     fun selectObject(id: String): WorkspaceState {
+        val filter = lassoFilter
         val objects = selectedPage?.document?.outlines?.filter { it.isPrimeObject() || it is Outline.Text && it.groupId != null } ?: return this
         val tapped = objects.firstOrNull { it.id == id } ?: return this
+        // With the lasso in hand, a kind its kit switched off is not picked up by a click either.
+        if (!filter.allows(tapped)) return clearCanvasFocus()
         val ids = if (tapped.lockGroup == null) setOf(id) else
-            objects.filter { it.lockGroup == tapped.lockGroup }.map { it.id }.toSet()
+            objects.filter { it.lockGroup == tapped.lockGroup && filter.allows(it) }.map { it.id }.toSet()
         return discardEmptyFocusedTextBox().copy(selectedObjectIds = objects.filter { it.isPrimeObject() && it.id in ids }.map { it.id }.toSet(),
             selectedInk = null, selectedTextOutlineIds = objects.filterIsInstance<Outline.Text>().filter { it.id in ids }.map { it.id }.toSet(),
-            focusedTextOutlineId = null, wordSelections = null).expandSelectionGroups()
+            focusedTextOutlineId = null, wordSelections = null).expandSelectionGroups(filter)
     }
 
     /** Mixed lassos prefer movable outlines; a loop containing only locks selects those groups. */
@@ -983,21 +1001,39 @@ data class WorkspaceState(
         if (!inkLassoCloses(path)) return cleaned
         val page = cleaned.selectedPage ?: return cleaned
         val outlines = page.document.outlines
+        // The kit's switches, Android 77b1894: a kind switched off is not caught, and cannot come back
+        // through a group or a lock either.
+        val filter = lassoFilter
         val region = com.vivenotes.model.ink.PreparedLassoRegion(path)
         val hit = outlines.filter { outline ->
+            filter.allows(outline) &&
             region.encloses(InkSelectionBounds(outline.x, outline.y, outline.x + outline.primeWidth(),
                 outline.y + (measuredHeights[outline.id] ?: if (outline is Outline.Text) maxOf(outline.minHeight, 150f) else outline.primeHeight())))
         }
         val ink = page.ink
-        val selected = ink?.geometry?.selectInLasso(ink, path)
+        val selected = if (filter.ink) ink?.geometry?.selectInLasso(ink, path) else null
         val texts = hit.filterIsInstance<Outline.Text>().filterNot { it.isUnwritten() }.map { it.id }.toSet()
         val objects = hit.filter { it.isPrimeObject() }
         val unlocked = objects.filter { it.lockGroup == null }
         val ids = if (selected != null || texts.isNotEmpty() || unlocked.isNotEmpty()) unlocked.map { it.id }.toSet() else {
             val groups = objects.mapNotNull { it.lockGroup }.toSet()
-            outlines.filter { it.isPrimeObject() && it.lockGroup in groups }.map { it.id }.toSet()
+            outlines.filter { it.isPrimeObject() && filter.allows(it) && it.lockGroup in groups }.map { it.id }.toSet()
         }
-        return cleaned.copy(selectedObjectIds = ids, selectedTextOutlineIds = texts, selectedInk = selected).expandSelectionGroups()
+        return cleaned.copy(selectedObjectIds = ids, selectedTextOutlineIds = texts, selectedInk = selected)
+            .expandSelectionGroups(filter)
+    }
+
+    /** What the lasso may pick up: its kit's switches while it is armed, every kind otherwise. */
+    private val lassoFilter: com.vivenotes.data.LassoSettings
+        get() = if (objectLassoArmed) inkSettings.lasso else com.vivenotes.data.LassoSettings()
+
+    /**
+     * The lasso kit's switches. A new filter applies to the next selection, so one made with the old
+     * filter is put down rather than left holding a kind now switched off.
+     */
+    fun setLassoSettings(settings: com.vivenotes.data.LassoSettings): WorkspaceState {
+        val next = copy(inkSettings = inkSettings.copy(lasso = settings))
+        return if (objectLassoArmed && settings != inkSettings.lasso) next.clearCanvasFocus() else next
     }
 
     val selectedPrimeObjects: List<Outline> get() = selectedPage?.document?.outlines.orEmpty()

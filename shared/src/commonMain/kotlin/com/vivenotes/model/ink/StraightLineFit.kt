@@ -63,6 +63,17 @@ object StraightLineFit {
         return snappedToAxis(startX, startY, endX, endY, chord)
     }
 
+    /**
+     * The line between two points that is already known to be meant straight, levelled onto the
+     * horizontal or the vertical as [of] levels — the highlighter's straight band (Android 702a558).
+     *
+     * None of [of]'s refusals apply: nothing here was drawn freehand, so there is no trace to judge,
+     * only the two ends. The levelling is the same, so a band and a held pen line agree on what
+     * counts as horizontal.
+     */
+    fun levelled(startX: Float, startY: Float, endX: Float, endY: Float): StraightLine =
+        snappedToAxis(startX, startY, endX, endY, hypot(endX - startX, endY - startY))
+
     private fun snappedToAxis(
         startX: Float,
         startY: Float,

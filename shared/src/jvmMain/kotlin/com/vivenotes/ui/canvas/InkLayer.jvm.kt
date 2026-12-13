@@ -9,6 +9,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.runtime.SideEffect
+import com.vivenotes.ink.HighlighterLayers
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
@@ -28,6 +31,7 @@ import com.vivenotes.ink.PartialEraseRequest
 import com.vivenotes.ink.PartialEraseObservation
 import com.vivenotes.ink.desktopGeometry
 import com.vivenotes.ink.desktopEdit
+import com.vivenotes.ink.forStorage
 import com.vivenotes.ink.byteInkTool
 import com.vivenotes.ink.withDesktopEdit
 import com.vivenotes.model.ink.InkPage
@@ -87,6 +91,8 @@ internal actual fun PlatformInkLayer(
     val renderer = remember(pageId) { InkPathRenderer() }
     val rasterCache = remember(pageId) { SegmentedInkRasterCache() }
     val additionsCache = remember(pageId) { InkSceneRasterCache() }
+    // Per highlighter colour on the page, as the pen ink has: see HighlighterLayers.
+    val highlightCaches = remember(pageId) { HashMap<Int, HighlightCaches>() }
     val controller = remember(pageId) { InkAuthoringController() }
     var frameRevision by remember(controller) { mutableLongStateOf(0L) }
     DisposableEffect(controller) { onDispose {
@@ -95,6 +101,8 @@ internal actual fun PlatformInkLayer(
         log.event("ink") { "viewport cache released ${rasterCache.work()}" }
         rasterCache.close()
         additionsCache.close()
+        highlightCaches.values.forEach(HighlightCaches::close)
+        highlightCaches.clear()
         diagnostics?.rasterReleased()
         renderer.clearCache()
     } }
@@ -105,6 +113,8 @@ internal actual fun PlatformInkLayer(
     val currentStraighten by rememberUpdatedState(onStraighten)
     var holdCandidate by remember(controller) { mutableStateOf<HoldCandidate?>(null) }
     var holdRevision by remember(controller) { mutableIntStateOf(0) }
+    /** The highlighter's straight band while the pen is down; see [StraightBand]. */
+    var straightBand by remember(controller) { mutableStateOf<androidx.ink.strokes.Stroke?>(null) }
     LaunchedEffect(holdCandidate, holdRevision) {
         val candidate = holdCandidate ?: return@LaunchedEffect
         delay(1000)
@@ -151,12 +161,42 @@ internal actual fun PlatformInkLayer(
     }
     val stableLayers = remember(stableScenes, displayed.excludedRows, displayed.excludedProjections, erasing, moving) {
         val rows = if (erasing.isEmpty()) displayed.excludedRows else displayed.excludedRows + erasing
-        stableScenes.map { data -> InkSceneLayer(data.scene, exclusions(rows, data.byRow, data.byProjection)) }
+        stableScenes.map { data -> InkSceneLayer(data.scene, data.within(data.scene, exclusions(rows, data.byRow, data.byProjection))) }
     }
     val additionsData = remember(displayed.additions, canvasInk) { sceneData(displayed.additions, false) }
     val additionsLayer = remember(additionsData, displayed.excludedRows, displayed.excludedProjections, erasing, moving) {
         val rows = if (erasing.isEmpty()) displayed.excludedRows else displayed.excludedRows + erasing
-        InkSceneLayer(additionsData.scene, exclusions(rows, additionsData.byRow, additionsData.byProjection))
+        InkSceneLayer(additionsData.scene, additionsData.within(additionsData.scene,
+            exclusions(rows, additionsData.byRow, additionsData.byProjection)))
+    }
+    // Highlighters, by colour: each colour goes down once, under all the pen ink, whichever segment
+    // its strokes are in. Its stable segments and its additions are cached apart, as the pen ink's
+    // are, so writing a highlighter redraws only the additions.
+    val stableHighlights = remember(stableScenes, displayed.excludedRows, displayed.excludedProjections, erasing, moving) {
+        val rows = if (erasing.isEmpty()) displayed.excludedRows else displayed.excludedRows + erasing
+        val byColor = LinkedHashMap<Int, MutableList<InkSceneLayer>>()
+        stableScenes.forEach { data ->
+            if (data.highlighters.isEmpty()) return@forEach
+            val excluded = exclusions(rows, data.byRow, data.byProjection)
+            data.highlighters.forEach { (color, scene) ->
+                byColor.getOrPut(color, ::ArrayList) += InkSceneLayer(scene, data.within(scene, excluded))
+            }
+        }
+        byColor
+    }
+    val additionHighlights = remember(additionsData, displayed.excludedRows, displayed.excludedProjections, erasing, moving) {
+        if (additionsData.highlighters.isEmpty()) return@remember emptyMap()
+        val rows = if (erasing.isEmpty()) displayed.excludedRows else displayed.excludedRows + erasing
+        val excluded = exclusions(rows, additionsData.byRow, additionsData.byProjection)
+        additionsData.highlighters.mapValues { (_, scene) -> InkSceneLayer(scene, additionsData.within(scene, excluded)) }
+    }
+    val highlightColors = remember(stableHighlights, additionHighlights) {
+        LinkedHashSet<Int>().apply { addAll(stableHighlights.keys); addAll(additionHighlights.keys) }
+    }
+    // A colour that has left the page takes its rasters with it.
+    SideEffect {
+        val gone = highlightCaches.keys - highlightColors
+        gone.forEach { highlightCaches.remove(it)?.close() }
     }
     val movingStrokes = remember(moving) {
         moving?.page?.desktopGeometry()?.selectedProjections(moving.held.projections).orEmpty()
@@ -299,6 +339,38 @@ internal actual fun PlatformInkLayer(
                     } else point
                     return change.inkSample(mapped, time, pressure)
                 }
+                // After the ruler, which has already made a ruled stroke straight along an edge the user
+                // laid down on purpose.
+                if (tool == InkTool.Highlighter && currentSettings.highlighter.straightLine && capturedRuler == null) {
+                    val band = StraightBand(down.position / density, down.uptimeMillis, down.type.inkToolType(),
+                        titleFloorDp, capturedTool.brush)
+                    straightBand = band.stroke
+                    down.consume()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            // A second finger while drawing is a pinch: the band is taken back.
+                            if (change == null || change.isConsumed ||
+                                (down.type == PointerType.Touch && event.changes.count { it.pressed && it.type == PointerType.Touch } > 1)) break
+                            val finished = change.changedToUpIgnoreConsumed() ||
+                                (down.type == PointerType.Mouse && !event.buttons.isPrimaryPressed)
+                            diagnostics?.inputObserved(1 + change.historical.size)
+                            band.reach(change.position / density, change.uptimeMillis)
+                            straightBand = band.stroke
+                            change.consume()
+                            if (finished) {
+                                // Handed over before the preview is dropped, so the frame that stops drawing the
+                                // band is one that already has the stroke in it.
+                                val edit = capturedTool.complete(band.stroke, newId(), pageId, 0, System.currentTimeMillis())
+                                    .desktopEdit()
+                                callback(edit, currentPage.withDesktopEdit(edit))
+                                break
+                            }
+                        }
+                    } finally { straightBand = null; inkInputActive = false }
+                    return@awaitEachInkGesture
+                }
                 val hold = if (tool == InkTool.Pen && capturedPreset.holdForStraightLine && capturedRuler == null)
                     StraightenHold(viewConfiguration.touchSlop / density) else null
                 fun observeHold(point: Offset) {
@@ -329,7 +401,9 @@ internal actual fun PlatformInkLayer(
                                 holdCandidate = null
                                 diagnostics?.shapeAdvanced()
                                 controller.finish(sample(change))?.let { stroke ->
-                                    val edit = capturedTool.complete(stroke, newId(), pageId, 0, System.currentTimeMillis()).desktopEdit()
+                                    // The pen in hand drew it, so the pen in hand decides the colour it is stored in.
+                                    val edit = capturedTool.complete(stroke, newId(), pageId, 0, System.currentTimeMillis())
+                                        .forStorage(capturedPreset).desktopEdit()
                                     callback(edit, currentPage.withDesktopEdit(edit))
                                 }
                                 frameRevision++
@@ -359,6 +433,30 @@ internal actual fun PlatformInkLayer(
             if (cache.rasterBuildCount != before) finishedDrawn += drawn
         }
         if (additionsLayer.scene.strokes.isEmpty()) additionsCache.clearCache()
+        // Highlighters first, a layer per colour; the straight band previews in its colour's layer.
+        val darkPage = HighlighterLayers.darkPage(canvasInk.toArgb())
+        val band = straightBand
+        val bandColor = band?.brush?.colorIntArgb
+        fun highlightLayer(color: Int, body: () -> Unit) {
+            val destination = drawContext.canvas.skiaCanvas
+            HighlighterLayers.layerPaint(color, darkPage).use { paint ->
+                val checkpoint = destination.saveLayer(viewport.left, viewport.top, viewport.right, viewport.bottom, paint)
+                try { body() } finally { destination.restoreToCount(checkpoint) }
+            }
+        }
+        highlightColors.forEach { color ->
+            val caches = highlightCaches.getOrPut(color) { HighlightCaches() }
+            highlightLayer(color) {
+                val stable = stableHighlights[color]
+                if (stable == null) caches.stable.clearCache()
+                else finishedDrawn += caches.stable.draw(drawContext.canvas, stable, renderer, viewport, transform, zoom)
+                val added = additionHighlights[color]
+                if (added == null) caches.additions.clearCache() else background(caches.additions, added.scene, added.excluded)
+                if (band != null && bandColor == color) drawInk(renderer, band, transform, HighlighterLayers.opaque(color))
+            }
+        }
+        if (band != null && bandColor != null && bandColor !in highlightColors)
+            highlightLayer(bandColor) { drawInk(renderer, band, transform, HighlighterLayers.opaque(bandColor)) }
         val stableDrawn = rasterCache.draw(drawContext.canvas, stableLayers, renderer, viewport, transform, zoom)
         finishedDrawn += stableDrawn
         background(additionsCache, additionsLayer.scene, additionsLayer.excluded)
@@ -374,8 +472,9 @@ internal actual fun PlatformInkLayer(
         eraserPoint?.let { drawCircle(canvasInk.copy(alpha = 0.5f), settings.eraser.sizeDp / 2f * density, it,
             style = Stroke(width = density)) }
         diagnostics?.viewportRasterDrawn(rasterCache.work())
-        diagnostics?.drawn(renderer.pathBuildCount, rasterCache.rasterBuildCount + additionsCache.rasterBuildCount,
-            finishedDrawn, finishedPathBuilds, rasterCache.retainedPixelBytes + additionsCache.retainedPixelBytes)
+        diagnostics?.drawn(renderer.pathBuildCount, rasterCache.rasterBuildCount + additionsCache.rasterBuildCount +
+            highlightCaches.values.sumOf { it.rasterBuildCount }, finishedDrawn, finishedPathBuilds,
+            rasterCache.retainedPixelBytes + additionsCache.retainedPixelBytes + highlightCaches.values.sumOf { it.retainedPixelBytes })
     }.documentExtent(canvasSize)) { }
 }
 
@@ -389,13 +488,26 @@ private class InkGestureTiming {
 private fun PointerInputChange.inkSample(
     point: Offset = position, uptime: Long = uptimeMillis, includePressure: Boolean = true,
 ): InkPointerSample {
-    val inputTool = when (type) {
-        PointerType.Mouse -> InputToolType.MOUSE
-        PointerType.Touch -> InputToolType.TOUCH
-        PointerType.Stylus, PointerType.Eraser -> InputToolType.STYLUS
-        else -> InputToolType.UNKNOWN
-    }
-    return InkPointerSample(point.x, point.y, uptime, inputTool, measuredPenPressure(includePressure))
+    return InkPointerSample(point.x, point.y, uptime, type.inkToolType(), measuredPenPressure(includePressure))
+}
+
+private fun PointerType.inkToolType(): InputToolType = when (this) {
+    PointerType.Mouse -> InputToolType.MOUSE
+    PointerType.Touch -> InputToolType.TOUCH
+    PointerType.Stylus, PointerType.Eraser -> InputToolType.STYLUS
+    else -> InputToolType.UNKNOWN
 }
 
 private class HoldCandidate(val hold: StraightenHold, val commit: (com.vivenotes.model.ink.StraightLine) -> Unit)
+
+/** One highlighter colour's rasters: its stable segments, and its additions, as the pen ink has. */
+private class HighlightCaches : AutoCloseable {
+    // Fewer views than the pen ink keeps (three to its four), in a smaller budget: a page may hold
+    // several highlighter colours, each a raster of its own. Three still make a return to either of
+    // the last two views free; while the view moves, the cache draws vectors anyway.
+    val stable = SegmentedInkRasterCache(maxViews = 3, pixelBudgetBytes = 32L * 1024 * 1024)
+    val additions = InkSceneRasterCache()
+    val rasterBuildCount: Long get() = stable.rasterBuildCount + additions.rasterBuildCount
+    val retainedPixelBytes: Long get() = stable.retainedPixelBytes + additions.retainedPixelBytes
+    override fun close() { stable.close(); additions.close() }
+}

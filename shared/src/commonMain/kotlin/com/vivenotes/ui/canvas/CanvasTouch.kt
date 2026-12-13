@@ -37,6 +37,13 @@ internal enum class FingerRole {
 
     /** On an object, its handles or its toolbar: those have it. */
     Content,
+
+    /**
+     * A drawing tool is armed, fingers may not draw, and this one landed on what the free hand picked
+     * up (Android 6d1ce88): a drag moves the selection, a tap is the free hand's. The ink layer lies over
+     * the objects then and would take the press, so the page moves the selection itself.
+     */
+    Hold,
 }
 
 /** What the page does for a finger. All positions and distances are in the canvas's view pixels. */
@@ -55,8 +62,14 @@ internal interface CanvasTouchActions {
     /** One pinch sample: the fingers' centre was at [focus], moved by [pan], and spread by [zoomChange]. */
     fun pinch(focus: Offset, pan: Offset, zoomChange: Float)
 
+    /** A finger's quick tap in one place, while a tool that pans the page is armed. */
+    fun tap(position: Offset) {}
+
     /** A finger's second quick tap in one place, while a tool that pans the page is armed. */
     fun doubleTap(position: Offset)
+
+    /** A [FingerRole.Hold] finger moved the selection by this much; [first] starts a history step. */
+    fun moveSelection(dx: Float, dy: Float, first: Boolean) {}
 }
 
 /**
@@ -80,9 +93,12 @@ internal fun Modifier.canvasTouchGestures(actions: State<CanvasTouchActions>): M
             val handler = actions.value
             handler.stopFling()
             val role = handler.roleAt(down.position)
-            if (role == FingerRole.Pan) taps.begin(down.type, down.uptimeMillis, down.position) else taps.cancel()
+            val holding = role == FingerRole.Hold
+            if (role == FingerRole.Pan || holding) taps.begin(down.type, down.uptimeMillis, down.position) else taps.cancel()
             // The tool would start on the press, so a finger that may not use it takes the press too.
-            if (role == FingerRole.Pan) down.consume()
+            if (role == FingerRole.Pan || holding) down.consume()
+            // A held selection that has started to move: the history step is open.
+            var moving = false
             val slop = viewConfiguration.touchSlop
             val velocity = VelocityTracker().apply { addPointerInputChange(down) }
             var panning = false
@@ -93,6 +109,8 @@ internal fun Modifier.canvasTouchGestures(actions: State<CanvasTouchActions>): M
             var spread = 1f
             var travel = Offset.Zero
             var lastUp: PointerInputChange? = null
+            // A second finger landed at some point: never a one-finger tap, whatever is lifted last.
+            var multiTouch = false
 
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -109,10 +127,11 @@ internal fun Modifier.canvasTouchGestures(actions: State<CanvasTouchActions>): M
                     // The lift too, as Android's tracker has it: a finger that came to rest before
                     // lifting leaves no velocity behind.
                     touches.firstOrNull { it.id == panFinger }?.let(velocity::addPointerInputChange)
-                    if (pinching || role == FingerRole.Pan) touches.forEach { it.consume() }
+                    if (pinching || role == FingerRole.Pan || holding) touches.forEach { it.consume() }
                     break
                 }
                 if (pressed.size >= 2 || pinching) {
+                    multiTouch = true
                     taps.cancel()
                     // A second finger is a pinch, never a fling: the hand has not let go.
                     panning = false
@@ -132,11 +151,22 @@ internal fun Modifier.canvasTouchGestures(actions: State<CanvasTouchActions>): M
                     }
                     // Every finger, once it is a pinch: a third, or the one left after a lift, would
                     // otherwise still draw or scroll. A pinch does not turn back into a pan.
-                    if (pinching || role == FingerRole.Pan) touches.forEach { it.consume() }
+                    if (pinching || role == FingerRole.Pan || holding) touches.forEach { it.consume() }
                     continue
                 }
                 val finger = pressed.single()
                 taps.move(finger.position)
+                if (holding) {
+                    finger.consume()
+                    val fromDown = finger.position - down.position
+                    if (!moving && fromDown.getDistance() <= slop) continue
+                    // From where it landed, so what is held stays under the finger.
+                    val moved = if (moving) finger.position - finger.previousPosition else fromDown
+                    handler.moveSelection(moved.x, moved.y, first = !moving)
+                    moving = true
+                    wandered = true
+                    continue
+                }
                 if (role != FingerRole.Pan && role != FingerRole.PanAfterSlop) continue
                 panFinger = finger.id
                 velocity.addPointerInputChange(finger)
@@ -159,11 +189,14 @@ internal fun Modifier.canvasTouchGestures(actions: State<CanvasTouchActions>): M
             if (panning && wandered) {
                 val released = velocity.calculateVelocity()
                 handler.fling(released.x, released.y)
-            } else if (role == FingerRole.Pan && !pinching && !wandered && lastUp != null) {
+            } else if (holding && !pinching && !multiTouch && !wandered && lastUp != null) {
+                taps.cancel()
+                handler.tap(lastUp.position)
+            } else if (role == FingerRole.Pan && !pinching && !multiTouch && !wandered && lastUp != null) {
                 val up = lastUp
                 if (taps.end(up.uptimeMillis, up.position)) {
                     handler.doubleTap(up.position)
-                }
+                } else handler.tap(up.position)
             } else taps.cancel()
         }
     }

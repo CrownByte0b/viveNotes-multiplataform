@@ -88,6 +88,8 @@ internal class DesktopNotes(
     /** The page to open on at launch, and where the one settled on is written for the next. */
     private val lastPageStore: LastPageFile? = null,
     lastPageDelay: Duration = WorkspaceSession.LAST_PAGE_DELAY_MILLIS.milliseconds,
+    /** This device's handwriting spell checking settings and personal dictionary; none in tests. */
+    private val handwritingSpelling: com.vivenotes.spelling.HandwritingSpelling? = null,
 ) {
     /** The process's one recognition engine, for Draw's math and Convert to text alike. */
     private val recognitionDelegate = lazy {
@@ -145,6 +147,15 @@ internal class DesktopNotes(
         remoteInk = sync?.accounts?.remoteInk, notebookCloud = sync?.notebookCloud,
         lastPage = lastPageStore?.load(), onLastPage = ::rememberLastPage,
         lastPageDelayMillis = lastPageDelay.inWholeMilliseconds)
+
+    /**
+     * The open page's spelling marks and the personal dictionary. The page is read on the shared
+     * engine, so without the models nothing is checked; the dictionary is still there.
+     */
+    val spelling: com.vivenotes.spelling.InkSpelling? = handwritingSpelling?.let {
+        com.vivenotes.spelling.DesktopInkSpelling(it, session.state, { recognitionDelegate.value }, library.repository,
+            CoroutineScope(scope.coroutineContext + sessionJob), log)
+    }
 
     /** Once per page settled on, never per click; a failed write leaves the earlier page for next launch. */
     private fun rememberLastPage(page: com.vivenotes.workspace.LastPage) {
@@ -376,6 +387,8 @@ internal class DesktopNotes(
                 keyStore = KeyBindingsFile(File(directories.config, "keyboard.properties")),
                 inputStore = InputSettingsFile(File(directories.config, "input.properties")),
                 lastPageStore = LastPageFile(File(directories.config, "last-page.properties")),
+                handwritingSpelling = com.vivenotes.spelling.HandwritingSpelling(File(directories.config, "spelling.properties"),
+                    File(directories.data, com.vivenotes.spelling.HandwritingSpelling.PERSONAL_WORDS), log),
                 thumbnails = DesktopVideoThumbnails(File(directories.data, "video_thumbnails")), log = log,
                 sync = DesktopSync(library, profile, DesktopSyncIdentity.current(profile, DesktopBuildInfo.version), log),
                 aiModels = aiModels,

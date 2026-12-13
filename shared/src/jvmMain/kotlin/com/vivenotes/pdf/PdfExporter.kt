@@ -1,6 +1,7 @@
 // Ported from viveNotes Android pdf/PdfExporter.kt; the platform file and drawing boundaries differ.
 package com.vivenotes.pdf
 
+import com.vivenotes.ink.HighlighterLayers
 import com.vivenotes.localization.Strings
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -172,9 +173,18 @@ class PdfExporter(
                             val target = writingTarget?.takeIf { it.page.pageId == planned.pageId }
                                 ?: measureCached(planned.pageId, plan).also { writingTarget = it }
                             val tile = target.plan.tiles.getOrNull(ref.tileIndex) ?: planned.plan.tiles[ref.tileIndex]
-                            document.sheet { canvas ->
+                            fun draw(pass: SheetPass) = { canvas: org.jetbrains.skia.Canvas ->
                                 renderer.drawSheet(canvas, target.page, tile, target.plan, plan.paper,
-                                    plan.options.includeRuling, PdfPaper.POINTS_PER_DP)
+                                    plan.options.includeRuling, PdfPaper.POINTS_PER_DP, pass)
+                            }
+                            val highlighters = renderer.highlighterColors(target.page, tile, target.plan)
+                            if (highlighters.isEmpty()) document.sheet(draw(SheetPass.Whole))
+                            else document.sheetInPasses { sheet ->
+                                // Highlighters as layers, which the SVG a sheet goes through cannot hold.
+                                val darkPage = HighlighterLayers.darkPage(target.page.colors.textArgb)
+                                sheet.paint(draw(SheetPass.UnderHighlighters))
+                                highlighters.forEach { color -> sheet.layer(color, darkPage, draw(SheetPass.Highlighter(color))) }
+                                sheet.paint(draw(SheetPass.OverHighlighters))
                             }
                             onProgress(index + 1, plan.sheetCount)
                         }

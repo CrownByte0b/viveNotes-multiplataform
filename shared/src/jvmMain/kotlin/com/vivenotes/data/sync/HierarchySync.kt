@@ -10,6 +10,7 @@ import com.vivenotes.data.DocumentPictures
 import com.vivenotes.data.EraserMode
 import com.vivenotes.data.NotesRepository
 import com.vivenotes.data.db.AttachmentEntity
+import com.vivenotes.data.db.DEFERRED_NOTEBOOK_CONTENT_KEY_PREFIX
 import com.vivenotes.data.db.InkEraseEntity
 import com.vivenotes.data.db.InkEraseTargetEntity
 import com.vivenotes.data.db.InkMoveEntity
@@ -25,6 +26,11 @@ import com.vivenotes.data.db.SyncEntityStateEntity
 import com.vivenotes.data.db.SyncOutboxEntity
 import com.vivenotes.data.db.SyncStateEntity
 import com.vivenotes.data.db.deferredNotebookContentKey
+import com.vivenotes.data.pagePreview
+import com.vivenotes.model.DocumentCodecs
+import com.vivenotes.model.PageDoc
+import com.vivenotes.model.absorbing
+import com.vivenotes.model.migrated
 import com.vivenotes.model.newId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -185,6 +191,9 @@ class HierarchySync(
 
     /** Queued rows passed over for naming one of [noRoomBlobs], by the generation that did. */
     private val waitingForRoom = mutableMapOf<Pair<String, String>, Long>()
+
+    /** A page body past what a server accepts stayed queued this run, and the screen has to say so. */
+    private var passedOverABodyTooLarge = false
 
     /**
      * Bodies written by this transaction whose pictures have still to be counted. A plain list for
@@ -383,8 +392,9 @@ class HierarchySync(
             sync.clearState()
             sync.clearOutbox()
             sync.clearEntityStates()
-            metadata.delete(PENDING_BATCH_KEY)
+            clearPendingBatch()
             metadata.delete(CAUGHT_UP_KEY)
+            metadata.delete(FIRST_SYNC_TREE_KEY)
             streamAccountId = null
             streamHeld = HeldBack()
             activeSource = null
@@ -499,6 +509,7 @@ class HierarchySync(
         noRoomBlobs.clear()
         smallestNoRoom = Long.MAX_VALUE
         waitingForRoom.clear()
+        passedOverABodyTooLarge = false
     }
 
     private suspend fun activateLocked(accountId: String) {
@@ -518,10 +529,11 @@ class HierarchySync(
             sync.clearState()
             sync.clearOutbox()
             sync.clearEntityStates()
-            metadata.delete(PENDING_BATCH_KEY)
+            clearPendingBatch()
             // A different account is a different tree, so "I have seen this account's tree" cannot
             // carry over — the new one has not been pulled even once.
             metadata.delete(CAUGHT_UP_KEY)
+            metadata.delete(FIRST_SYNC_TREE_KEY)
             sync.putState(SyncStateEntity(accountId = accountId))
             // Existing offline rows are the first outbox. Inserts performed before the state row
             // existed could not have fired the triggers, so this is explicit rather than magical.
@@ -555,6 +567,7 @@ class HierarchySync(
     private suspend fun markCaughtUp(accountId: String) {
         if (metadata.value(CAUGHT_UP_KEY) == accountId) return
         metadata.put(LocalMetadataEntity(CAUGHT_UP_KEY, accountId))
+        metadata.delete(FIRST_SYNC_TREE_KEY)
     }
 
     /**
@@ -666,15 +679,49 @@ class HierarchySync(
         var cursor = localCursor
         var pulled = 0
         var hasMore: Boolean
+        val firstSync = !hasCaughtUp(account.accountId)
+        if (firstSync) {
+            when (val tree = pullTreeOnce(account)) {
+                is PhaseResult.Done -> pulled += tree.count
+                is PhaseResult.ConflictDone -> error("pull cannot return conflict count")
+                is PhaseResult.Stop -> return tree
+            }
+        }
+        val treeAppliedThrough = metadata.value(FIRST_SYNC_TREE_KEY)?.toLongOrNull() ?: 0L
         // Changes whose parent has not arrived yet, waiting for it rather than applied.
         val held = HeldBack()
         do {
             val page = when (
-                val result = client.pullChanges(account.serverUrl, account.token, cursor)
+                val result = client.pullChanges(
+                    serverBaseUrl = account.serverUrl,
+                    token = account.token,
+                    since = cursor,
+                    // A first sync is the one pull with a long way to go, and each page costs a
+                    // round trip and a server scan of everything still ahead of it.
+                    limit = if (firstSync) FIRST_SYNC_PAGE_LIMIT else DEFAULT_PULL_LIMIT,
+                    filter = deferredNotebookFilter(),
+                    // The floor protects a device from missing a deletion it was holding the row
+                    // for. On a first pull there is no such row, and without this an account that
+                    // has ever swept a tombstone refuses every device that tries to join it.
+                    reconcile = firstSync,
+                )
             ) {
                 is ServerResult.Success -> result.value
                 ServerResult.Unauthorized -> return PhaseResult.Stop(SyncRunResult.Revoked)
-                is ServerResult.Failed -> return PhaseResult.Stop(result.asSyncResult())
+                is ServerResult.Failed -> {
+                    if (result.reason != ConnectFailure.CursorExpired) {
+                        return PhaseResult.Stop(result.asSyncResult())
+                    }
+                    return when (
+                        val reconciled = reconcileExpiredCursor(
+                            account = account,
+                            aheadOfServer = cursor > serverCursor,
+                        )
+                    ) {
+                        is PhaseResult.Done -> PhaseResult.Done(pulled + reconciled.count)
+                        else -> reconciled
+                    }
+                }
             }
 
             val parsed = try {
@@ -721,7 +768,16 @@ class HierarchySync(
                 return PhaseResult.Stop(SyncRunResult.Failed(PermanentSyncFailure.UnsupportedKind))
             }
 
-            val applicable = admit(parsed, held)
+            // Through `admit` regardless, so a child waiting on a repeated parent is still released.
+            val applicable = admit(parsed, held).let { admission ->
+                // A repeat was counted when the tree read applied it; it is never held, because the
+                // read that applied it also applied its parent.
+                val repeats = parsed.count { repeatsTreeRead(it, treeAppliedThrough) }
+                admission.copy(
+                    changes = admission.changes.filterNot { repeatsTreeRead(it, treeAppliedThrough) },
+                    received = admission.received - repeats,
+                )
+            }
 
             val discardedPictures = mutableListOf<String>()
             db.withTransaction {
@@ -770,6 +826,267 @@ class HierarchySync(
     }
 
     /**
+     * Reads the account's notebooks, sections and pages ahead of anything under them, once per first
+     * sync.
+     *
+     * The delta is ordered by last write, and closing a notebook writes its row. So a closed
+     * notebook's ink comes first and the row saying it is closed comes after it, which means the
+     * whole notebook is downloaded and held in memory only to be thrown away. Reading the tree first
+     * means this device can name those notebooks in every later request, and that nothing under an
+     * open one has to wait for a parent.
+     *
+     * This scan commits no cursor, because it says nothing about content. What it records instead is
+     * how far it read, so the delta that follows can pass over the tree rows it repeats: see
+     * [repeatsTreeRead].
+     *
+     * The filter is only ever an optimisation. A server that ignores it answers with the ordinary
+     * delta, which shows in the first row of another kind, and the first sync carries on the old way.
+     * Recording 0 means this is tried once and that the delta passes over nothing.
+     */
+    private suspend fun pullTreeOnce(account: SyncAccount): PhaseResult {
+        if (metadata.value(FIRST_SYNC_TREE_KEY) != null) return PhaseResult.Done(0)
+
+        var scanned = 0L
+        var applied = 0
+        var hasMore: Boolean
+        val held = HeldBack()
+        do {
+            val page = when (
+                val result = client.pullChanges(
+                    serverBaseUrl = account.serverUrl,
+                    token = account.token,
+                    since = scanned,
+                    limit = DEFAULT_PULL_LIMIT,
+                    filter = PullFilter.TreeOnly,
+                )
+            ) {
+                is ServerResult.Success -> result.value
+                ServerResult.Unauthorized -> return PhaseResult.Stop(SyncRunResult.Revoked)
+                is ServerResult.Failed -> return PhaseResult.Stop(result.asSyncResult())
+            }
+            val parsed = try {
+                page.changes.mapNotNull(::parseRemoteChange)
+            } catch (malformed: IllegalArgumentException) {
+                return PhaseResult.Stop(
+                    SyncRunResult.Failed(PermanentSyncFailure.InvalidServerResponse),
+                )
+            }
+            if (parsed.size != page.changes.size || parsed.any { !it.kind.inTree }) {
+                metadata.put(LocalMetadataEntity(FIRST_SYNC_TREE_KEY, "0"))
+                return PhaseResult.Done(applied)
+            }
+
+            val applicable = admit(parsed, held)
+            db.withTransaction {
+                sync.setApplyingRemote(true)
+                applyPulledChanges(applicable.changes)
+                sync.setApplyingRemote(false)
+            }
+            logApplied("tree", applicable.changes, 0, held.size, page.cursor)
+            applied += applicable.changes.size
+            scanned = page.cursor
+            hasMore = page.hasMore
+
+            if (hasMore && page.changes.isEmpty()) {
+                return PhaseResult.Stop(
+                    SyncRunResult.Failed(PermanentSyncFailure.InvalidServerResponse),
+                )
+            }
+        } while (hasMore)
+
+        // A parent that never came — purged mid-scan, say — leaves a row this scan did not apply, so
+        // the delta must not pass over it. It reads the whole tree again and decides for itself.
+        val appliedThrough = if (held.isEmpty()) scanned else 0L
+        metadata.put(LocalMetadataEntity(FIRST_SYNC_TREE_KEY, "$appliedThrough"))
+        dropStarterSupersededByAccount()
+        return PhaseResult.Done(applied)
+    }
+
+    /**
+     * Rebuilds this device's view after the server refused its cursor with `410 cursor_expired`.
+     *
+     * A cursor below the account's floor slept through deletions the server has since forgotten, so
+     * no delta can say what should go. What is left is to read every current row and compare it with
+     * what this device knows the server once held. The cursor does not move until that comparison is
+     * done, in one transaction, so an interrupted run starts again rather than half-remembering.
+     *
+     * Two things are kept on purpose. A row at the version this device already has is passed over,
+     * because applying it would throw away an unsent edit made on top of it. A row with no entity
+     * state was never acknowledged, so the comparison does not touch it and it stays queued.
+     *
+     * [aheadOfServer] is the one case the difference means something else. A cursor above the
+     * account's own means the server went back to a backup, so nobody deleted what it lacks; it lost
+     * it, and this device may hold the only copy. Those rows go back up as new.
+     */
+    private suspend fun reconcileExpiredCursor(
+        account: SyncAccount,
+        aheadOfServer: Boolean,
+    ): PhaseResult {
+        val inventory = HashSet<String>()
+        var scanned = 0L
+        var applied = 0
+        var hasMore: Boolean
+        val held = HeldBack()
+        val discardedPictures = mutableListOf<String>()
+        do {
+            val page = when (
+                val result = client.pullChanges(
+                    serverBaseUrl = account.serverUrl,
+                    token = account.token,
+                    since = scanned,
+                    limit = FIRST_SYNC_PAGE_LIMIT,
+                    filter = deferredNotebookFilter(),
+                    reconcile = true,
+                )
+            ) {
+                is ServerResult.Success -> result.value
+                ServerResult.Unauthorized -> return PhaseResult.Stop(SyncRunResult.Revoked)
+                is ServerResult.Failed -> return PhaseResult.Stop(result.asSyncResult())
+            }
+            val parsed: List<RemoteChange>
+            val purged: List<Pair<String, String>>
+            try {
+                parsed = page.changes.mapNotNull(::parseRemoteChange)
+                purged = page.purges.map { purge ->
+                    purge.requiredString("kind") to purge.requiredString("id")
+                }
+            } catch (malformed: IllegalArgumentException) {
+                return PhaseResult.Stop(
+                    SyncRunResult.Failed(PermanentSyncFailure.InvalidServerResponse),
+                )
+            }
+            if (parsed.size != page.changes.size) {
+                return PhaseResult.Stop(SyncRunResult.Failed(PermanentSyncFailure.UnsupportedKind))
+            }
+
+            parsed.forEach { change -> inventory += keyOf(change.kind, change.id) }
+            // Every row, accepted or not: a server put back from a backup holds versions *below*
+            // the ones this device accepted, and those must land too.
+            val admitted = admit(parsed, held, passOverAccepted = false).changes
+            val parents = DeferredParents()
+            db.withTransaction {
+                sync.setApplyingRemote(true)
+                admitted.forEach { change ->
+                    if (sync.entityServerVersion(change.kind.wire, change.id) != change.version) {
+                        applyPulledChange(change, parents)
+                        applied++
+                    }
+                }
+                invalidateInkText(remoteInkPages)
+                applyPictureCounts()
+                purged.forEach { (kind, id) -> discardedPictures += applyPurgeOrRemap(kind, id) }
+                sync.setApplyingRemote(false)
+            }
+            logApplied("reconciled", admitted, purged.size, held.size, page.cursor)
+            publishRemoteInk()
+            scanned = page.cursor
+            hasMore = page.hasMore
+
+            if (hasMore && page.changes.isEmpty()) {
+                return PhaseResult.Stop(
+                    SyncRunResult.Failed(PermanentSyncFailure.InvalidServerResponse),
+                )
+            }
+        } while (hasMore)
+
+        if (!held.isEmpty()) {
+            return PhaseResult.Stop(SyncRunResult.Failed(PermanentSyncFailure.InvalidServerResponse))
+        }
+
+        var settled = 0
+        db.withTransaction {
+            sync.setApplyingRemote(true)
+            val absent = sync.entityKeys().mapNotNull { key ->
+                SyncKind.fromWire(key.kind)
+                    ?.takeUnless { kind -> keyOf(kind, key.entityId) in inventory }
+                    ?.let { kind -> kind to key.entityId }
+            }
+            settled = absent.size
+            if (aheadOfServer) {
+                absent.forEach { (kind, id) ->
+                    sync.deleteEntityState(kind.wire, id)
+                    sync.enqueueIfAbsent(kind.wire, id)
+                }
+            } else {
+                discardedPictures += removeRowsTheAccountNoLongerHolds(absent)
+            }
+            sync.pruneOrphanedOutbox()
+            sync.pruneOrphanedEntityStates()
+            // Written against the versions this run has just replaced.
+            clearPendingBatch()
+            sync.setCursor(scanned)
+            sync.setApplyingRemote(false)
+        }
+        if (discardedPictures.isNotEmpty()) blobs.discard(discardedPictures)
+        publishRemoteInk()
+        Log.i(TAG, "Reconciled from an expired cursor: $applied applied, $settled absent from the server")
+        return PhaseResult.Done(applied + settled)
+    }
+
+    /**
+     * The removal half of [reconcileExpiredCursor]. Children first, because counting pictures and
+     * invalidating handwriting both need the page to still be there.
+     *
+     * A picture only loses its entity state. Its row may be named by a page this device still holds,
+     * and a push naming it uploads the bytes again, whereas nothing would bring back a deleted file.
+     *
+     * Returns the digests nothing on this device still reaches, to discard after the commit.
+     */
+    private suspend fun removeRowsTheAccountNoLongerHolds(
+        absent: List<Pair<SyncKind, String>>,
+    ): List<String> {
+        val idsByKind = absent.groupBy({ it.first }, { it.second })
+        fun chunksOf(kind: SyncKind): List<List<String>> =
+            idsByKind[kind].orEmpty().chunked(SQLITE_BIND_CHUNK)
+
+        idsByKind[SyncKind.Attachment].orEmpty().forEach { id ->
+            sync.deleteEntityState(SyncKind.Attachment.wire, id)
+        }
+        chunksOf(SyncKind.InkMove).forEach { ids ->
+            remoteInkPages += inkMoves.byIds(ids).map { it.pageId }
+            inkMoves.deleteByIds(ids)
+        }
+        chunksOf(SyncKind.InkErase).forEach { ids ->
+            remoteInkPages += inkErases.byIds(ids).map { it.pageId }
+            inkErases.deleteByIds(ids)
+        }
+        chunksOf(SyncKind.InkStroke).forEach { ids ->
+            remoteInkPages += inkStrokes.byIds(ids).map { it.pageId }
+            inkStrokes.deleteByIds(ids)
+        }
+        idsByKind[SyncKind.PageContent].orEmpty().forEach { pageId ->
+            contents.byId(pageId)?.let { replaced ->
+                contents.delete(pageId)
+                pictureRecounts += PictureRecount(before = replaced, after = null)
+            }
+        }
+        invalidateInkText(remoteInkPages)
+        applyPictureCounts()
+
+        chunksOf(SyncKind.Page).forEach { ids -> pages.hardDeleteByIds(ids) }
+        chunksOf(SyncKind.Section).forEach { ids -> sections.hardDeleteByIds(ids) }
+        return idsByKind[SyncKind.Notebook].orEmpty().flatMap { id ->
+            applyPurge(SyncKind.Notebook.wire, id)
+        }
+    }
+
+    /**
+     * The notebooks whose content this installation decided not to hold, named so the server need not
+     * send it. A marker past [MAX_SKIPPED_NOTEBOOKS] only costs the download: [applyPulledChange]
+     * still discards what it receives for one.
+     */
+    private suspend fun deferredNotebookFilter(): PullFilter {
+        val notebookIds = metadata
+            .keysWithPrefix(DEFERRED_NOTEBOOK_CONTENT_KEY_PREFIX, MAX_SKIPPED_NOTEBOOKS)
+            .map { it.removePrefix(DEFERRED_NOTEBOOK_CONTENT_KEY_PREFIX) }
+        return if (notebookIds.isEmpty()) {
+            PullFilter.Everything
+        } else {
+            PullFilter.SkippingNotebooks(notebookIds)
+        }
+    }
+
+    /**
      * Splits one page of the delta into the rows that can be written now, in the order to write
      * them, and files the rest in [held] under the parent each one is waiting for.
      *
@@ -807,8 +1124,16 @@ class HierarchySync(
         return result
     }
 
-    private suspend fun admit(parsed: List<RemoteChange>, held: HeldBack): Admission {
-        val knownVersions = acceptedVersions(parsed.map { it.kind.wire to it.id })
+    private suspend fun admit(
+        parsed: List<RemoteChange>,
+        held: HeldBack,
+        passOverAccepted: Boolean = true,
+    ): Admission {
+        val knownVersions = if (passOverAccepted) {
+            acceptedVersions(parsed.map { it.kind.wire to it.id })
+        } else {
+            emptyMap()
+        }
         val admitted = mutableListOf<RemoteChange>()
         var alreadyAccepted = 0
         val admittedKeys = HashSet<String>()
@@ -877,6 +1202,59 @@ class HierarchySync(
     /** How [admit] names a row. The kind is part of it because a page and its body share an id. */
     private fun keyOf(kind: SyncKind, id: String): String = kind.wire + ":" + id
 
+    /**
+     * Whether the first sync's tree read already applied exactly this row: a write after that scan
+     * would carry a higher `seq`.
+     *
+     * Applying it again would not be harmless. A pulled row replaces a dirty one, and the tree is on
+     * screen well before the delta comes round to it, so a notebook renamed in between would lose the
+     * rename.
+     */
+    private fun repeatsTreeRead(remote: RemoteChange, treeAppliedThrough: Long): Boolean {
+        if (treeAppliedThrough <= 0 || !remote.kind.inTree) return false
+        val seq = remote.raw.optionalLong("seq") ?: return false
+        return seq <= treeAppliedThrough
+    }
+
+    /**
+     * What this device wrote on a page without ever having seen a body for it, or null if it did not.
+     *
+     * A first sync puts pages on screen before their bodies arrive, so somebody can open one that
+     * looks blank and type. Read before the entity state is written, because that state is what says
+     * no body had been seen.
+     */
+    private suspend fun bodyWrittenWithoutSeeing(arriving: RemoteChange): PageContentEntity? {
+        if (arriving.kind != SyncKind.PageContent || arriving.deletedAt != null) return null
+        if (sync.entityServerVersion(arriving.kind.wire, arriving.id) != null) return null
+        if (sync.outboxEntry(arriving.kind.wire, arriving.id) == null) return null
+        return contents.byId(arriving.id)
+    }
+
+    /**
+     * Adds [written] to the body that has just been applied over it, if that is the right thing to do
+     * — see [absorbing]. True means the row stays queued, and goes up against the arrived version.
+     */
+    private suspend fun keepWrittenBody(written: PageContentEntity): Boolean {
+        val arrived = contents.byId(written.pageId) ?: return false
+        val writtenDoc = written.decodedOrNull() ?: return false
+        val merged = arrived.decodedOrNull()?.absorbing(writtenDoc) ?: return false
+
+        val updatedAt = maxOf(arrived.updatedAt, written.updatedAt)
+        val codec = DocumentCodecs.default
+        val kept = PageContentEntity(written.pageId, codec.encodeToString(merged), updatedAt, codec.id)
+        contents.upsert(kept)
+        pictureRecounts += PictureRecount(before = arrived, after = kept)
+        // The desktop's `pagePreview` is the repository's preview line (Android's `previewLine`).
+        pages.updatePreview(written.pageId, pagePreview(merged), updatedAt)
+        sync.enqueueIfAbsent(SyncKind.Page.wire, written.pageId)
+        return true
+    }
+
+    /** Null for a body this build cannot read, which the server's copy simply replaces. */
+    private fun PageContentEntity.decodedOrNull(): PageDoc? = runCatching {
+        DocumentCodecs.byId(format)?.decode(docJson.encodeToByteArray())?.migrated()
+    }.getOrNull()
+
     private suspend fun applyPulledChanges(changes: List<RemoteChange>) {
         val versions = acceptedVersions(changes.map { it.kind.wire to it.id })
         val parents = DeferredParents()
@@ -890,6 +1268,7 @@ class HierarchySync(
 
     private suspend fun applyPulledChange(remote: RemoteChange, parents: DeferredParents) {
         if (remote.kind == SyncKind.Attachment) markPictureWork()
+        val writtenHere = bodyWrittenWithoutSeeing(remote)
         sync.putEntityState(remote.asEntityState())
 
         // A server row newer than this device's base wins the plain whole-entity OCC decision.
@@ -904,6 +1283,7 @@ class HierarchySync(
         // installation first discovered after it had already been closed.
         if (remote.kind != SyncKind.Attachment && !belongsToDeferredNotebook(remote, parents)) {
             applyRemoteRow(remote)
+            if (writtenHere != null && keepWrittenBody(writtenHere)) return
         }
         when (remote.kind) {
             SyncKind.Notebook -> parents.deferred.remove(remote.id)
@@ -1086,13 +1466,9 @@ class HierarchySync(
 
     /** Local batch metadata only; an attempted request must retain its original wire payload. */
     private suspend fun invalidatePendingChanges(matches: (PendingChange) -> Boolean) {
-        val encoded = metadata.value(PENDING_BATCH_KEY) ?: return
-        val pending = hierarchyJson.decodeFromString(PendingBatch.serializer(), encoded)
+        val pending = readPendingBatch() ?: return
         val invalid = pending.invalidatedChanges + pending.changes.indices.filter { matches(pending.changes[it]) }
-        if (invalid != pending.invalidatedChanges) {
-            metadata.put(LocalMetadataEntity(PENDING_BATCH_KEY,
-                hierarchyJson.encodeToString(PendingBatch.serializer(), pending.copy(invalidatedChanges = invalid))))
-        }
+        if (invalid != pending.invalidatedChanges) writePendingBatch(pending.copy(invalidatedChanges = invalid))
     }
 
     private suspend fun invalidatePendingNotebook(id: String, pageIds: List<String>, pictures: List<String>) {
@@ -1121,12 +1497,14 @@ class HierarchySync(
 
         while (batchCount++ < MAX_BATCHES_PER_RUN) {
             val pending = loadOrCreatePendingBatch()
-                ?: return if (noRoomBlobs.isEmpty()) {
-                    PhaseResult.ConflictDone(pushed, conflicts, pictures)
-                } else {
+                ?: return when {
                     // Everything that could go has gone. What is left names a picture the account
                     // has no room for, and the screen has to say so.
-                    PhaseResult.Stop(SyncRunResult.Failed(PermanentSyncFailure.StorageFull))
+                    noRoomBlobs.isNotEmpty() ->
+                        PhaseResult.Stop(SyncRunResult.Failed(PermanentSyncFailure.StorageFull))
+                    passedOverABodyTooLarge ->
+                        PhaseResult.Stop(SyncRunResult.Failed(PermanentSyncFailure.ChangeTooLarge))
+                    else -> PhaseResult.ConflictDone(pushed, conflicts, pictures)
                 }
 
             // The bytes go up before the change that names them. The server refuses it otherwise —
@@ -1142,7 +1520,7 @@ class HierarchySync(
                     // room. The batch was serialized naming it, so it is thrown away and built again
                     // without it rather than sent to be rejected: the durable batch is what a retry
                     // re-sends byte for byte.
-                    metadata.delete(PENDING_BATCH_KEY)
+                    clearPendingBatch()
                     continue
                 }
                 is BlobPhase.Stop -> return PhaseResult.Stop(preflight.result)
@@ -1151,13 +1529,10 @@ class HierarchySync(
             // Only a never-sent batch can be rebuilt after concurrent metadata/local edits.
             // An earlier attempt may have reached the server despite a lost response.
             if (!pending.attempted && !pendingStillCurrent(pending)) {
-                metadata.delete(PENDING_BATCH_KEY)
+                clearPendingBatch()
                 continue
             }
-            if (!pending.attempted) {
-                metadata.put(LocalMetadataEntity(PENDING_BATCH_KEY,
-                    hierarchyJson.encodeToString(PendingBatch.serializer(), pending.copy(attempted = true))))
-            }
+            if (!pending.attempted) writePendingBatch(pending.copy(attempted = true))
 
             val response = when (
                 val result = client.pushChanges(
@@ -1172,7 +1547,7 @@ class HierarchySync(
                 is ServerResult.Failed -> {
                     // A retryable transport result keeps the serialized batch and its batchId on
                     // disk. The next run sends byte-for-byte the same logical request.
-                    if (!result.retryable) metadata.delete(PENDING_BATCH_KEY)
+                    if (!result.retryable) clearPendingBatch()
                     return PhaseResult.Stop(result.asSyncResult())
                 }
             }
@@ -1189,7 +1564,7 @@ class HierarchySync(
                 answered != sentByKey.keys ||
                 response.applied.size + response.rejected.size != pending.changes.size
             ) {
-                metadata.delete(PENDING_BATCH_KEY)
+                clearPendingBatch()
                 return PhaseResult.Stop(
                     SyncRunResult.Failed(PermanentSyncFailure.InvalidServerResponse),
                 )
@@ -1284,7 +1659,7 @@ class HierarchySync(
                 // After the passes, because both reach rows by page id and `invalidateInkText`
                 // *inserts* one, which a page this had already deleted would refuse.
                 purged.forEach { (kind, id) -> discardedPictures += applyPurgeOrRemap(kind, id) }
-                metadata.delete(PENDING_BATCH_KEY)
+                clearPendingBatch()
                 sync.setApplyingRemote(false)
             }
             DebugLog.i(DebugLog.DB) {
@@ -1458,12 +1833,17 @@ class HierarchySync(
             ?: throw IllegalArgumentException("unsupported current kind")
         val known = sync.entityServerVersion(current.kind.wire, current.id)
         if (known != null && current.version <= known) return
+        val writtenHere = bodyWrittenWithoutSeeing(current)
         sync.putEntityState(current.asEntityState())
 
         // The rejected payload was based on an older server version, including a new local edit
         // made while this request was in flight. Retrying it against `current.version` would turn a
         // stale whole document into a fresh accepted write and can resurrect remotely deleted text.
+        //
+        // The one exception is a body with no older version behind it: another device's first body
+        // reached the server just ahead of this one's, and neither has seen the other.
         applyRemoteRow(current, discoveredAttachments)
+        if (writtenHere != null && keepWrittenBody(writtenHere)) return
         sync.deleteOutbox(sent.kind, sent.id)
     }
 
@@ -1485,9 +1865,7 @@ class HierarchySync(
     }
 
     private suspend fun pendingStillCurrent(pending: PendingBatch): Boolean = db.withTransaction {
-        val saved = metadata.value(PENDING_BATCH_KEY)?.let {
-            hierarchyJson.decodeFromString(PendingBatch.serializer(), it)
-        } ?: return@withTransaction false
+        val saved = readPendingBatch() ?: return@withTransaction false
         if (saved.batchId != pending.batchId || saved.invalidatedChanges.isNotEmpty()) return@withTransaction false
         pending.changes.groupBy { it.kind }.all { (kind, changes) ->
             changes.chunked(SQLITE_BIND_CHUNK).all { chunk ->
@@ -1502,10 +1880,47 @@ class HierarchySync(
         }
     }
 
-    private suspend fun loadOrCreatePendingBatch(): PendingBatch? = db.withTransaction {
-        metadata.value(PENDING_BATCH_KEY)?.let { encoded ->
-            return@withTransaction hierarchyJson.decodeFromString(PendingBatch.serializer(), encoded)
+    /**
+     * The batch being sent, kept on disk so a retry resends it under the same id.
+     *
+     * In pieces, because a batch may reach 4 MiB and Android cannot read back a row past its 2 MB
+     * cursor window. One row would mean a dropped connection during a large push leaves a batch no
+     * later run can load, and every push on the device stops there.
+     */
+    private suspend fun readPendingBatch(): PendingBatch? {
+        val encoded = StringBuilder(metadata.value(PENDING_BATCH_KEY) ?: return null)
+        var part = 1
+        while (true) {
+            encoded.append(metadata.value(pendingBatchPartKey(part++)) ?: break)
         }
+        return hierarchyJson.decodeFromString(PendingBatch.serializer(), encoded.toString())
+    }
+
+    private suspend fun writePendingBatch(batch: PendingBatch) {
+        clearPendingBatch()
+        val encoded = hierarchyJson.encodeToString(PendingBatch.serializer(), batch)
+        var start = 0
+        var part = 0
+        while (start < encoded.length) {
+            var end = minOf(start + PENDING_BATCH_PART_CHARS, encoded.length)
+            // Half a surrogate pair cannot be stored as UTF-8, so a piece never ends on one.
+            if (end < encoded.length && encoded[end - 1].isHighSurrogate()) end--
+            val key = if (part == 0) PENDING_BATCH_KEY else pendingBatchPartKey(part)
+            metadata.put(LocalMetadataEntity(key, encoded.substring(start, end)))
+            start = end
+            part++
+        }
+    }
+
+    private suspend fun clearPendingBatch() {
+        metadata.delete(PENDING_BATCH_KEY)
+        metadata.deleteWithPrefix("$PENDING_BATCH_KEY:")
+    }
+
+    private fun pendingBatchPartKey(part: Int): String = "$PENDING_BATCH_KEY:$part"
+
+    private suspend fun loadOrCreatePendingBatch(): PendingBatch? = db.withTransaction {
+        readPendingBatch()?.let { return@withTransaction it }
 
         val batchId = UUID.randomUUID().toString()
         val changes = mutableListOf<PendingChange>()
@@ -1531,6 +1946,15 @@ class HierarchySync(
                 for (row in rows) {
                     val key = row.kind to row.entityId
                     if (waitingForRoom[key] == row.generation) continue
+                    // Measured before it is loaded and encoded. No server will take it, and sent first
+                    // it would stop every row queued behind it for as long as the page stays this big.
+                    if (row.kind == SyncKind.PageContent.wire &&
+                        (contents.byteLength(row.entityId) ?: 0) > MAX_DOCUMENT_BYTES
+                    ) {
+                        waitingForRoom[key] = row.generation
+                        passedOverABodyTooLarge = true
+                        continue
+                    }
                     val change = snapshot(row)
                     if (digestsNamedBy(change).any(noRoomBlobs::contains)) {
                         waitingForRoom[key] = row.generation
@@ -1561,12 +1985,7 @@ class HierarchySync(
             changes = changes,
             attempted = false,
         )
-        metadata.put(
-            LocalMetadataEntity(
-                PENDING_BATCH_KEY,
-                hierarchyJson.encodeToString(PendingBatch.serializer(), pending),
-            ),
-        )
+        writePendingBatch(pending)
         pending
     }
 
@@ -1788,7 +2207,8 @@ class HierarchySync(
         Base64.getEncoder().encodeToString(points)
 
     /**
-     * Throws away what this device had read out of the pages remote ink just landed on.
+     * Marks what this device had read out of the pages remote ink just landed on as stale: no
+     * longer a current reading, though its unchanged lines are not read again.
      *
      * `ink_text` caches the handwriting on a page, keyed by a generation every local ink write bumps
      * through [com.vivenotes.data.NotesRepository]. Rows written here bypass that — they go to the
@@ -1801,7 +2221,7 @@ class HierarchySync(
      */
     private suspend fun invalidateInkText(pageIds: Collection<String>) {
         if (pageIds.isEmpty()) return
-        inkText.deleteForPages(pageIds.toList())
+        inkText.invalidate(pageIds.toList())
         pageIds.forEach { inkText.bumpGeneration(it) }
     }
 
@@ -2253,7 +2673,7 @@ class HierarchySync(
             documentJson = documentJson,
             inkPoints = inkPoints,
             targetIds = targetIds,
-            raw = if (inkPoints == null) raw else JsonObject(raw - "points"),
+            raw = JsonObject(raw - BULK_PAYLOAD_FIELDS),
         )
     }
 
@@ -2316,7 +2736,7 @@ class HierarchySync(
         fun asAcceptedState(version: Long): SyncEntityStateEntity {
             val accepted = payload.toMutableMap().apply {
                 remove("baseVersion")
-                if (kind == "inkStroke" || kind == "inkErase" || kind == "inkMove") remove("points")
+                keys.removeAll(BULK_PAYLOAD_FIELDS)
                 this["version"] = JsonPrimitive(version)
             }
             return SyncEntityStateEntity(kind, id, version, JsonObject(accepted).toString())
@@ -2346,6 +2766,9 @@ class HierarchySync(
         // is why there is no `sha256` field — a second place to write an identity is a first chance
         // for the two to disagree.
         Attachment("attachment", 7);
+
+        /** The kinds that index an account rather than hold its content. */
+        val inTree: Boolean get() = this == Notebook || this == Section || this == Page
 
         companion object {
             fun fromWire(value: String): SyncKind? = entries.firstOrNull { it.wire == value }
@@ -2643,8 +3066,8 @@ class HierarchySync(
      * Covers both an account-wide `cloudOnlyAt` move and a closed notebook this installation
      * deferred when it first discovered it; only the reason the payload is absent differs.
      *
-     * There is no per-notebook read in the contract — `GET /v1/changes` takes `since` and `limit`
-     * and nothing else — so this replays the account from zero and keeps only what belongs to the
+     * There is no per-notebook read in the contract — `GET /v1/changes` can leave notebooks out but
+     * not ask for just one — so this replays the account from zero and keeps only what belongs to the
      * notebook. It therefore reads the account's whole current state to extract one notebook, which
      * is acceptable for a once-in-a-while user-pressed action against the server deployed today.
      *
@@ -2688,7 +3111,14 @@ class HierarchySync(
         var applied = 0
         do {
             val page = when (
-                val result = client.pullChanges(account.serverUrl, account.token, cursor)
+                // Past the cursor floor if it has to be: this reads the account's current rows and
+                // commits no cursor, so there is no deletion it could be promising to have seen.
+                val result = client.pullChanges(
+                    serverBaseUrl = account.serverUrl,
+                    token = account.token,
+                    since = cursor,
+                    reconcile = true,
+                )
             ) {
                 is ServerResult.Success -> result.value
                 ServerResult.Unauthorized ->
@@ -2865,6 +3295,21 @@ class HierarchySync(
         const val SQLITE_BIND_CHUNK = 400
         const val MAX_DOCUMENT_BYTES = 2 shl 20
         const val PENDING_BATCH_KEY = "syncPendingHierarchyBatch"
+
+        /** At most three bytes a char in UTF-8, so a piece stays well inside the cursor window. */
+        const val PENDING_BATCH_PART_CHARS = 400_000
+
+        const val DEFAULT_PULL_LIMIT = 512
+
+        /** The most a server accepts. Its byte budget still ends a page of large rows sooner. */
+        const val FIRST_SYNC_PAGE_LIMIT = 2_048
+
+        /** How far a first sync's tree read got; absent until it has run and after caught up. */
+        const val FIRST_SYNC_TREE_KEY = "syncFirstSyncTreeCursor"
+
+        /** Keeps the request line a few KB, which every proxy in front of a server will accept. */
+        const val MAX_SKIPPED_NOTEBOOKS = 100
+
         const val PLAIN_ENCODING = "none/1"
 
         /** `InkCodec`'s encoder id, and what a row that names none is taken to mean. */
@@ -2882,6 +3327,13 @@ class HierarchySync(
         const val DISPLAY_UPDATED_AT = "viveDisplayUpdatedAt"
 
         const val BLOB_REFS = "blobRefs"
+
+        /**
+         * What an entity state never keeps. A push always puts these back from the row itself, so a
+         * stored copy only doubles the data, and a large enough one makes the state row too big for
+         * Android to read back at all.
+         */
+        val BULK_PAYLOAD_FIELDS = setOf("doc", "points")
 
         /** `PageContentFields.blobRefs` is `maxItems: 512`. A page with more is not a page. */
         const val MAX_BLOB_REFS = 512

@@ -2,6 +2,7 @@ package com.vivenotes.ui.ribbon.settings
 
 import com.vivenotes.localization.Strings
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,6 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -88,6 +91,7 @@ object ModelsTags {
     const val HandwritingIndexClear = "models-search-handwriting-clear"
     const val PictureIndex = "models-search-pictures"
     const val PictureIndexClear = "models-search-pictures-clear"
+    const val Spelling = "models-spelling"
 }
 
 /**
@@ -106,6 +110,8 @@ internal fun ModelsPane(
     models: AiModels?,
     search: ContentSearchService? = null,
     onOfferBestModel: (HardwareReport) -> Unit = {},
+    /** Handwriting spell checking, which reads the open page with the text model; none, no switch. */
+    spelling: com.vivenotes.spelling.InkSpelling? = null,
     onClose: () -> Unit,
 ) {
     ToolPane(title = Strings.models, onClose = onClose) {
@@ -138,6 +144,31 @@ internal fun ModelsPane(
             }
         }
         if (search != null) SearchIndexGroup(search)
+        if (spelling != null) SpellingGroup(spelling)
+    }
+}
+
+/** Android's Handwriting spelling section: whether the open page's handwritten words are checked. */
+@Composable
+private fun ColumnScope.SpellingGroup(spelling: com.vivenotes.spelling.InkSpelling) {
+    val enabled by spelling.enabled.collectAsState()
+    PaneGroup(Strings.spelling_section) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                .toggleable(value = enabled, role = Role.Switch, onValueChange = spelling::setEnabled)
+                .testTag(ModelsTags.Spelling)
+                .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(Strings.spelling_enable, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface)
+                Text(Strings.spelling_enable_detail, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            // The row is the control; the switch only shows its state.
+            Switch(checked = enabled, onCheckedChange = null)
+        }
     }
 }
 

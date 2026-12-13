@@ -1,5 +1,6 @@
 package com.vivenotes.ui.ribbon.draw
 
+import com.vivenotes.ui.icons.DrawSymbols
 import com.vivenotes.localization.Strings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -42,6 +43,7 @@ internal object InkControlsTags {
     const val Pressure = "draw-ink-pressure"
     const val Stabilization = "draw-ink-stabilization"
     const val Hold = "draw-ink-hold-straight"
+    const val StraightLine = "draw-highlighter-straight-line"
     const val WheelButton = "draw-ink-wheel-button"
     const val Wheel = "draw-ink-wheel"
     const val WheelPreview = "draw-ink-wheel-preview"
@@ -77,7 +79,7 @@ internal fun PenKit(index: Int, settings: InkSettings, canvasInk: Color, onChang
         StrokePreview(pen, canvasInk)
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            listOf(InkBrush.Marker to DrawToolkitSymbols.Edit, InkBrush.Calligraphy to DrawToolkitSymbols.Brush).forEach { (kind, icon) ->
+            listOf(InkBrush.Marker to DrawToolkitSymbols.Edit, InkBrush.Calligraphy to DrawSymbols.CalligraphyPen).forEach { (kind, icon) ->
                 val selected = pen.brush == kind
                 val content = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 Column(Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(10.dp))
@@ -154,6 +156,9 @@ internal fun HighlighterKit(settings: InkSettings, onChange: (InkSettings) -> Un
             onChange(settings.copy(highlighter = value.copy(sizeDp = it)))
         }
         ColorSwatches(HighlighterColors, value.colorArgb) { onChange(settings.copy(highlighter = value.copy(colorArgb = it))) }
+        ToolkitToggle(Strings.straight_line, value.straightLine, InkControlsTags.StraightLine) {
+            onChange(settings.copy(highlighter = value.copy(straightLine = it)))
+        }
     }
 }
 

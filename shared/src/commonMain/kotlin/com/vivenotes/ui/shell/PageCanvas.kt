@@ -3,6 +3,10 @@ package com.vivenotes.ui.shell
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,11 +29,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.collectAsState
+import com.vivenotes.spelling.SpellingIssue
+import com.vivenotes.spelling.at
+import com.vivenotes.ui.spelling.InkSpellingMarks
+import com.vivenotes.ui.spelling.SpellingBackdrop
+import com.vivenotes.ui.spelling.SpellingGuide
+import com.vivenotes.ui.spelling.SpellingGuideBubble
+import com.vivenotes.ui.spelling.SpellingSuggestionMenu
+import com.vivenotes.ui.spelling.recordSpellingBackdrop
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -42,6 +57,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -52,7 +68,9 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import com.vivenotes.data.rememberTextClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -64,6 +82,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.dp
 import com.vivenotes.data.PictureLibrary
 import com.vivenotes.data.VideoThumbnailSource
@@ -125,6 +145,7 @@ import com.vivenotes.ui.keyboard.LocalKeyBindings
 import com.vivenotes.workspace.ShortcutAction
 import com.vivenotes.ui.canvas.canvasPointerIcon
 import com.vivenotes.ui.canvas.canvasTouchGestures
+import com.vivenotes.ui.canvas.detectTwoFingerDoubleTap
 import com.vivenotes.ui.canvas.contentEdge
 import com.vivenotes.ui.canvas.detectRulerGestures
 import com.vivenotes.ui.canvas.documentExtent
@@ -179,6 +200,8 @@ internal fun PageCanvas(
     /** Settings → Hardware: a finger uses the armed drawing tool rather than moving the page. */
     drawWithFinger: Boolean,
     onZoomChange: (Float) -> Unit,
+    /** Two fingers tapped twice anywhere on the page: the page's undo. See [detectTwoFingerDoubleTap]. */
+    onTwoFingerDoubleTap: () -> Unit = {},
     canvasDark: Boolean,
     showMargins: Boolean,
     /** A key in the text box being edited: true when a shortcut used it. */
@@ -252,6 +275,8 @@ internal fun PageCanvas(
     onBodyChange: (String, TextFieldValue) -> Unit,
     /** What the page takes when files are dropped on it from outside the app; none, no drops. */
     fileDrops: List<FileDropHandler> = emptyList(),
+    /** Handwriting spell checking: the red underlines, a word's suggestions and the spelling guide. */
+    spelling: com.vivenotes.spelling.InkSpelling? = null,
     debugLog: DebugLog = DebugLog(),
     modifier: Modifier = Modifier,
 ) {
@@ -279,6 +304,42 @@ internal fun PageCanvas(
     // Zoom is this device's View setting, kept across pages; read through this in pointer handlers,
     // which outlive the composition that created them.
     val zoomState = rememberUpdatedState(zoom)
+    val currentTwoFingerDoubleTap by rememberUpdatedState(onTwoFingerDoubleTap)
+    // Read mode: the page only scrolls and zooms. [ReadModeShield] covers what is inside the page;
+    // the handlers on this node, an ancestor of the shield, stand down through this.
+    val readMode = state.readMode
+    val currentReadMode by rememberUpdatedState(readMode)
+    // Handwriting spelling: the open page's flagged words, the word whose menu is open, and the
+    // spelling chosen for one, which stays where the word was while it is erased and written again.
+    val spellingEnabled = spelling?.enabled?.collectAsState()?.value == true
+    val spellingIssues = spelling?.issues?.collectAsState()?.value.orEmpty()
+        .takeIf { spellingEnabled }.orEmpty().filter { it.pageId == page?.id }
+    val spellingIssuesState = rememberUpdatedState(spellingIssues)
+    var spellingMenu by remember(page?.id, spellingEnabled, readMode) { mutableStateOf<SpellingIssue?>(null) }
+    // The pointer handlers outlive a spelling switch, which makes the state above anew: they open a
+    // word through this, so it lands in the menu state this composition shows.
+    val openSpellingMenu by rememberUpdatedState<(SpellingIssue) -> Unit> { spellingMenu = it }
+    LaunchedEffect(spellingIssues) { if (spellingMenu != null && spellingMenu !in spellingIssues) spellingMenu = null }
+    var spellingGuide by remember(page?.id, spellingEnabled) { mutableStateOf<SpellingGuide?>(null) }
+    // Read mode shows the page as written: no underlines, and the guide waits for writing to resume.
+    val shownGuide = spellingGuide.takeUnless { readMode }
+    // While the menu or the guide is up, the canvas keeps what it draws for them to blur, as Android
+    // records its page and ink: the page and its ink are one layer here.
+    var canvasInWindow by remember { mutableStateOf(IntRect.Zero) }
+    val canvasBackground = MaterialTheme.colorScheme.background
+    val spellingBackdrop = if (spelling != null && (spellingMenu != null || shownGuide != null)) {
+        val layer = rememberGraphicsLayer()
+        remember(layer, canvasBackground) { SpellingBackdrop(layer, canvasBackground) { canvasInWindow } }
+    } else null
+    // Only with nothing selected, as on Android: a click then acts on the selection first.
+    /**
+     * The underlined word at page [point]. A tap is the selection's while anything is selected; a
+     * right-click [overSelectedInk] still opens the word, because a left click on it selects its ink.
+     */
+    fun spellingAt(point: Offset, snapshot: WorkspaceState, overSelectedInk: Boolean = false): SpellingIssue? =
+        if (currentReadMode || snapshot.selectedObjectIds.isNotEmpty() || snapshot.selectedTextOutlineIds.isNotEmpty() ||
+            (!overSelectedInk && snapshot.selectedInk != null)) null
+        else spellingIssuesState.value.at(point.x, point.y, 5f / zoomState.value)
     val visiblePageWindow: () -> Rect = remember(horizontalScroll, verticalScroll, zoomState, interaction.viewportPxState, density) {
         {
             val scale = zoomState.value * density.density
@@ -331,7 +392,8 @@ internal fun PageCanvas(
     val canvasPointer = remember { CanvasPointer() }
     // A stylus over the page with a Draw tool shows the tool's width at its tip instead of a cursor.
     val stylusHover = LocalStylusHover.current
-    val stylusCircleDp = StylusIndicator.diameterDp(state)
+    // No tool reaches the page in read mode, so no tool's width is shown on it either.
+    val stylusCircleDp = StylusIndicator.diameterDp(state).takeUnless { readMode }
     val stylusErases = state.inkTool == InkTool.Eraser
     val stylusCursor = stylusReplacesCursor(canvasPointer, stylusHover, stylusCircleDp != null)
     val currentCreate by rememberUpdatedState(onCreateTextBox)
@@ -340,6 +402,7 @@ internal fun PageCanvas(
     val currentClearCanvasFocus by rememberUpdatedState(onClearCanvasFocus)
     val currentPaste by rememberUpdatedState(onPasteCanvas)
     val currentSelectObjects by rememberUpdatedState(onSelectObjectsInRect)
+    val currentSelectObject by rememberUpdatedState(onSelectObject)
     val currentLassoSelect by rememberUpdatedState(onSelectObjectsInLasso)
     val currentMoveSelection by rememberUpdatedState(onMoveSelection)
     val currentDrawWithFingerState = rememberUpdatedState(drawWithFinger)
@@ -545,7 +608,7 @@ internal fun PageCanvas(
     SideEffect { canvasOrigin.read = { toPage(Offset.Zero) } }
     val fileDrop = rememberPageFileDrop(debugLog)
     SideEffect {
-        fileDrop.pageId = page?.takeIf { it.editable }?.id
+        fileDrop.pageId = page?.takeIf { it.editable && !readMode }?.id
         fileDrop.handlers = fileDrops
         fileDrop.toPage = ::toPage
     }
@@ -653,6 +716,17 @@ internal fun PageCanvas(
                 point.y <= outline.y + height + margin
         } == true
 
+    /**
+     * The object a click at page [point] lands on: the topmost prime object whose box holds it, in the
+     * order the page draws them, which is what an object's own click answers to.
+     */
+    fun primeObjectAt(point: Offset, snapshot: WorkspaceState): Outline? =
+        snapshot.selectedPage?.document?.outlines?.lastOrNull { outline ->
+            outline.isPrimeObject() &&
+                point.x >= outline.x && point.x <= outline.x + outline.primeWidth() &&
+                point.y >= outline.y && point.y <= outline.y + (measuredTextHeights[outline.id] ?: outline.primeHeight())
+        }
+
     fun hitsSelectedTransform(point: Offset, snapshot: WorkspaceState): Boolean {
         val outlines = snapshot.selectedPage?.document?.outlines ?: return false
         val group = selectedCanvasBounds(outlines,
@@ -701,7 +775,13 @@ internal fun PageCanvas(
         return when {
             interaction.curveVertexEdit != null -> FingerRole.Content
             currentRuler?.grabs(RulerPoint(point.x, point.y)) == true -> FingerRole.Content
+            // Every other finger moves the page, and nothing under it is asked.
+            currentReadMode -> FingerRole.Pan
             toolArmed && currentDrawWithFinger -> FingerRole.Tool
+            // What the free hand picked up under a drawing tool: the ink layer is over it, so the page
+            // moves it. Not ink, which moves through its own preview, nor what is locked in place.
+            snapshot.inkTool != null && snapshot.selectedInk == null && !snapshot.selectedObjectsLocked &&
+                primeObjectAt(point, snapshot)?.id?.let { it in snapshot.selectedObjectIds } == true -> FingerRole.Hold
             hitsSelectedTransform(point, snapshot) || hitsSelectionToolbar(point, snapshot, reach = 80f) ->
                 FingerRole.Content
             toolArmed -> FingerRole.Pan
@@ -716,7 +796,27 @@ internal fun PageCanvas(
         override fun stopFling() = touchViewport.stopFling()
         override fun pinch(focus: Offset, pan: Offset, zoomChange: Float) =
             touchViewport.pinch(focus, pan, zoomChange)
+        override fun tap(position: Offset) {
+            // The free hand's tap while the other holds a drawing tool (Android 3e0f885, 6d1ce88). It
+            // does the two things a click does with nothing armed: opens the word under it, or picks
+            // up the object under it, and on bare page puts down whatever was held. Never the third:
+            // it opens no text box.
+            val snapshot = currentState
+            if (currentReadMode || snapshot.objectLassoArmed || snapshot.shapeToolArmed || snapshot.drawPlacement != null) return
+            val point = toPage(position)
+            spellingAt(point, snapshot)?.let { spellingMenu = it; return }
+            focusManager.clearFocus()
+            canvasFocusRequester.requestFocus()
+            val target = primeObjectAt(point, snapshot)
+            if (target != null) { if (target.id !in snapshot.selectedObjectIds) currentSelectObject(target.id) }
+            else if (snapshot.hasObjectSelection || snapshot.focusedTextOutlineId != null) currentClearCanvasFocus()
+        }
+        override fun moveSelection(dx: Float, dy: Float, first: Boolean) {
+            val scale = zoomState.value * density.density
+            currentMoveSelection(dx / scale, dy / scale, first)
+        }
         override fun doubleTap(position: Offset) {
+            if (currentReadMode) return
             val snapshot = currentState
             val point = toPage(position)
             val style = snapshot.selectedPage?.document?.style ?: return
@@ -733,7 +833,8 @@ internal fun PageCanvas(
             .testTag(WorkspaceTestTags.PageCanvas)
             .then(fileDrop.modifier)
             .onSizeChanged { interaction.viewportPx = it }
-            .background(MaterialTheme.colorScheme.background)
+            .onGloballyPositioned { canvasInWindow = IntRect(it.positionInWindow().round(), it.size) }
+            .background(canvasBackground)
             .drawWithContent {
                 drawContent()
                 if (interaction.panActive) {
@@ -767,7 +868,8 @@ internal fun PageCanvas(
             // Where the mouse is, for the badge beside it that shows what a click will insert.
             .followPointer(canvasPointer)
             .followTextBoxHover(page?.id, interaction.hoveredTextBoxState) { position ->
-                currentState.textBoxUnderMouse(toPage(position), interaction.hoveredTextBox, measuredTextHeights)
+                if (currentReadMode) null
+                else currentState.textBoxUnderMouse(toPage(position), interaction.hoveredTextBox, measuredTextHeights)
             }
             // Ahead of the page's own handlers: on the initial pass, the first modifier is asked first.
             // Keyed by the placement it writes, which is new for each page and each time the ruler is
@@ -776,6 +878,9 @@ internal fun PageCanvas(
                 val placement = interaction.rulerPlacementState
                 detectRulerGestures({ currentRuler }, ::toPage) { placement.value = it }
             }
+            // Before the touch gestures, which under a tool take every finger from its press.
+            // Not in read mode, where nothing on the page changes.
+            .pointerInput(Unit) { detectTwoFingerDoubleTap { if (!currentReadMode) currentTwoFingerDoubleTap() } }
             .canvasTouchGestures(touchActions)
             .pointerInput(page?.id) {
                 awaitPointerEventScope {
@@ -818,8 +923,20 @@ internal fun PageCanvas(
                         if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed && !change.isConsumed) {
                             val point = toPage(change.position)
                             val snapshot = currentState
+                            // A right-click on an underlined word offers its suggestions; consumed
+                            // here, so a selection frame under it does not open its menu as well.
+                            val word = spellingAt(point, snapshot, overSelectedInk = true)
+                            if (word != null) {
+                                focusManager.clearFocus()
+                                canvasFocusRequester.requestFocus()
+                                interaction.objectMenu = null
+                                interaction.pastePoint = null
+                                openSpellingMenu(word)
+                                event.changes.forEach { it.consume() }
+                                continue
+                            }
                             val style = snapshot.selectedPage?.document?.style
-                            if (style != null && !hitsContent(point, snapshot) &&
+                            if (style != null && !currentReadMode && !hitsContent(point, snapshot) &&
                                 !hitsSelectedTransform(point, snapshot) &&
                                 currentExtent?.canPlaceAt(style, point.x, point.y) == true) {
                                 currentClearCanvasFocus()
@@ -848,7 +965,9 @@ internal fun PageCanvas(
                     }
                 }
             }
-            .pointerInput(page?.id, zoom, state.inkTool, state.objectLassoArmed, state.textToolArmed, state.shapeToolArmed, state.drawPlacement) {
+            .pointerInput(page?.id, zoom, state.inkTool, state.objectLassoArmed, state.textToolArmed, state.shapeToolArmed, state.drawPlacement, readMode) {
+                // Clicks select, create and move; in read mode a click does nothing on the page.
+                if (readMode) return@pointerInput
                 detectCanvasSelectionGestures(
                     workspaceState = currentStateValue,
                     rulerState = currentRulerState,
@@ -879,6 +998,8 @@ internal fun PageCanvas(
                     currentPlaceEmptyTextBox = { id, x, y -> currentPlaceEmptyTextBox(id, x, y) },
                     currentClearCanvasFocus = { currentClearCanvasFocus() },
                     canPaste = { canvasClipboard.canPaste() },
+                    spellingAt = ::spellingAt,
+                    openSpelling = { openSpellingMenu(it) },
                 )
             },
     ) {
@@ -890,7 +1011,7 @@ internal fun PageCanvas(
         if (page.content == PageContent.Unloaded) return@Box
         // Drags of what is on the page report here, for the grabbing cursor.
         CompositionLocalProvider(LocalObjectGrab provides objectGrab) {
-        Box(Modifier.fillMaxSize().horizontalScroll(horizontalScroll)
+        Box(Modifier.fillMaxSize().recordSpellingBackdrop(spellingBackdrop?.layer).horizontalScroll(horizontalScroll)
             .verticalScroll(verticalScroll)) {
             val pageExtent = extent ?: return@Box
             // The window onto the page, in page dp: what the viewport shows at this zoom.
@@ -1021,7 +1142,8 @@ internal fun PageCanvas(
                         onObjectMenu = ::openObjectMenu,
                         onObjectCommand = onObjectCommand,
                     )
-                    val inkEnabled = page.editable && page.inkReady && !state.notebookTransfer.running && !state.filePane.busy
+                    val inkEnabled = page.editable && page.inkReady && !state.notebookTransfer.running && !state.filePane.busy &&
+                        !readMode
                     InkLayer(page.ink, canvasSize, shapeInk, visibleWindow, page.id,
                         state.inkTool.takeIf { inkEnabled && it != InkTool.Laser }, page.document.style.titleFloor, onInkEdit, zoom,
                         state.eraserMode, state.inkSettings, state.selectedInk, interaction.inkDragOffset, state.activePenIndex, ruler, onStraightenStroke)
@@ -1033,6 +1155,7 @@ internal fun PageCanvas(
                             .border(1.5.dp, com.vivenotes.ui.search.SearchHighlightColor.copy(alpha = .72f))
                             .testTag(com.vivenotes.ui.search.SearchTags.InkHighlight))
                     }
+                    if (!readMode) InkSpellingMarks(spellingIssues, zoom) { spellingMenu = it }
                     ruler?.let { RulerLayer(it, canvasSize, palette.ink, zoom) { value -> interaction.rulerPlacement = value } }
                     // Light rather than an object: it lands on the ruler as readily as on the page.
                     LaserLayer(canvasSize, zoom, active = inkEnabled && state.inkTool == InkTool.Laser)
@@ -1081,6 +1204,9 @@ internal fun PageCanvas(
             }
         }
         }
+        // Over the page and everything in it, under the chrome that follows. Composed after them, so it
+        // is hit first, and it does not share: hit testing stops here.
+        if (readMode) ReadModeShield(horizontalScroll, verticalScroll, Modifier.matchParentSize())
         selectedCurve?.let { curve ->
             val drawn = interaction.curveVertexPreview?.takeIf { it.id == curve.id } ?: curve
             val pageToView: (Offset) -> Offset = { point ->
@@ -1186,6 +1312,41 @@ internal fun PageCanvas(
             },
             onDismiss = { interaction.objectMenu = null },
         )
+        if (spelling != null) {
+            fun inView(x: Float, y: Float): Offset {
+                val scale = zoomState.value * density.density
+                return Offset(x * scale - horizontalScroll.value, y * scale - verticalScroll.value)
+            }
+            fun forget(issue: SpellingIssue) {
+                spellingMenu = null
+                if (spellingGuide?.word == issue.word) spellingGuide = null
+            }
+            spellingMenu?.let { issue ->
+                key(issue) {
+                    val choices by produceState<List<String>?>(null, issue) { value = spelling.suggestions(issue) }
+                    val w = issue.word
+                    SpellingSuggestionMenu(
+                        // The word down to its underline, as Android's tap target reaches.
+                        word = Rect(inView(w.left, w.top), inView(w.right, issue.underline + 5f / zoomState.value)),
+                        choices = choices,
+                        onDismiss = { spellingMenu = null },
+                        onChoose = { choice ->
+                            spellingMenu = null
+                            spellingGuide = SpellingGuide(w, choice)
+                            debugLog.event("spelling") { "suggestion chosen" }
+                        },
+                        onIgnore = { forget(issue); spelling.dismiss(issue, all = false) },
+                        onAdd = { forget(issue); spelling.dismiss(issue, all = true) },
+                        backdrop = spellingBackdrop,
+                    )
+                }
+            }
+            shownGuide?.let { guide ->
+                SpellingGuideBubble(guide, wordInView = { word ->
+                    Rect(inView(word.left, word.top), inView(word.right, word.bottom))
+                }, backdrop = spellingBackdrop, onDismiss = { spellingGuide = null })
+            }
+        }
         if (state.selectedInk == null) SideEffect { interaction.inkToolkitBoundsInView = null }
         if (page.content == PageContent.Unreadable) {
             StatusBanner(
@@ -1217,7 +1378,7 @@ internal fun PageCanvas(
             }
         }
         // Last, so it is drawn over everything on the page; a held cursor stands alone.
-        InsertCursorBadge(if (heldCursor != null) null else state.pendingInsert(), canvasPointer, Modifier.matchParentSize())
+        InsertCursorBadge(if (heldCursor != null || readMode) null else state.pendingInsert(), canvasPointer, Modifier.matchParentSize())
         FileDropHighlight(fileDrop.hovering, Modifier.matchParentSize())
     }
 }
@@ -1240,4 +1401,32 @@ private fun CanvasInkToolkitPosition(
         (bounds.right + offset.x) * scale - horizontal.value,
         (bounds.bottom + offset.y) * scale - vertical.value,
     ))
+}
+
+/**
+ * Read mode's cover: one empty layer over the whole page that scrolls it and does nothing else
+ * (Android f4f5868's `ReadModeShield`).
+ *
+ * A cover rather than a flag handed to each layer, because there is no single place a press is
+ * decided inside the page: pictures, formulas, shapes and tables claim their own, a text box is a
+ * text field, and the ink layer owns the page while a tool is armed. Hit testing stops at the topmost
+ * sibling that does not share, so none of them is asked. The page's own handlers are on its
+ * outermost node, an ancestor of this, and stand down in read mode themselves; touch panning and
+ * pinching, Ctrl+wheel and touchpad zoom, the middle-button drag and the ruler are among them and
+ * keep working.
+ *
+ * Its scrolling drives the same states the page's own `verticalScroll` and `horizontalScroll` do,
+ * so the wheel moves the page as it would without it, and a pen drag moves it as a finger's does.
+ */
+@Composable
+private fun ReadModeShield(horizontal: ScrollState, vertical: ScrollState, modifier: Modifier) {
+    val layoutDirection = LocalLayoutDirection.current
+    Box(
+        modifier
+            .testTag(WorkspaceTestTags.ReadModeShield)
+            .scrollable(vertical, Orientation.Vertical,
+                reverseDirection = ScrollableDefaults.reverseDirection(layoutDirection, Orientation.Vertical, false))
+            .scrollable(horizontal, Orientation.Horizontal,
+                reverseDirection = ScrollableDefaults.reverseDirection(layoutDirection, Orientation.Horizontal, false)),
+    )
 }

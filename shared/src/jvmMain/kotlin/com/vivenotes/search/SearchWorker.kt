@@ -46,6 +46,9 @@ internal data class WorkerReply(
     val hits: List<ContentHit> = emptyList(),
     val text: String = "",
     val confidence: Float = 0f,
+    /** A handwriting line's character edges and scores, which place and weigh its words. */
+    val edges: List<Float> = emptyList(),
+    val scores: List<Float> = emptyList(),
     val imageLayout: ByteArray? = null,
     val failed: Boolean = false,
     val unreadable: Boolean = false,
@@ -85,7 +88,8 @@ object SearchWorker {
                                 requireNotNull(decodePictureImage(bytes)).use { image ->
                                     if (request.textLine) {
                                         val result = engine!!.recognizeText(image)
-                                        WorkerReply(text = result.text, confidence = result.confidence)
+                                        WorkerReply(text = result.text, confidence = result.confidence,
+                                            edges = result.edges, scores = result.scores)
                                     } else {
                                         val result = engine!!.recognizeImageText(image)
                                         WorkerReply(text = result.text, confidence = result.meanConfidence,

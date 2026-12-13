@@ -4,6 +4,8 @@ package com.vivenotes.pdf
 import org.jetbrains.skia.*
 import androidx.compose.ui.graphics.asComposeCanvas
 import com.vivenotes.data.automaticColorOr
+import com.vivenotes.ink.HighlighterLayers
+import com.vivenotes.ink.isHighlighter
 import com.vivenotes.pdf.PdfBounds as InkBounds
 import com.vivenotes.graph.*
 import com.vivenotes.model.Outline
@@ -46,7 +48,8 @@ class PageRenderer : AutoCloseable {
      * that lands inside them.
      *
      * [scale] is what one page dp is worth in the output — `PdfPaper.POINTS_PER_DP` for a PDF page,
-     * pixels per dp for a preview. The canvas is left as it was found.
+     * pixels per dp for a preview. [pass] is the part of the sheet to paint: all of it, unless the
+     * output cannot hold a layer (see [SheetPass]). The canvas is left as it was found.
      */
     fun drawSheet(
         canvas: Canvas,
@@ -56,13 +59,16 @@ class PageRenderer : AutoCloseable {
         paper: PdfPaper,
         ruling: Boolean,
         scale: Float,
+        pass: SheetPass = SheetPass.Whole,
     ) {
         val checkpoint = canvas.save()
         canvas.scale(scale, scale)
 
-        fill.color = page.colors.backgroundArgb
-        fill.alpha = Color.getA(page.colors.backgroundArgb)
-        canvas.drawRect(0f, 0f, paper.widthDp, paper.heightDp, fill)
+        if (pass.paintsPage) {
+            fill.color = page.colors.backgroundArgb
+            fill.alpha = Color.getA(page.colors.backgroundArgb)
+            canvas.drawRect(0f, 0f, paper.widthDp, paper.heightDp, fill)
+        }
 
         // A bound page is already a sheet, so its tile lands on the paper's own
         // corner. Everything else is a cut out of the canvas, and it lands inside the margins.
@@ -72,12 +78,80 @@ class PageRenderer : AutoCloseable {
         canvas.translate(insetLeft, insetTop)
         canvas.clipRect(Rect.makeWH(tile.area.width, tile.area.height))
         canvas.translate(-tile.area.left, -tile.area.top)
-        drawContent(canvas, page, tile, plan, ruling)
+        drawContent(canvas, page, tile, plan, ruling, pass)
 
         canvas.restoreToCount(checkpoint)
     }
 
+    /**
+     * The highlighter colours [tile] shows, each the colour one [SheetPass.Highlighter] paints, in
+     * the order their layers go down.
+     */
+    fun highlighterColors(page: MeasuredPage, tile: PdfTile, plan: PdfPagePlan): List<Int> =
+        sheetInk(page, tile, plan).highlighters.keys.toList()
+
+    /** Pen ink and highlighters, each as painted, of the groups [tile] shows. */
+    private class SheetInk(
+        val highlighters: Map<Int, List<Pair<com.vivenotes.byteink.kit.PageStroke, PdfShift>>>,
+        val pen: List<Pair<com.vivenotes.byteink.kit.PageStroke, PdfShift>>,
+    )
+
+    private fun sheetInk(page: MeasuredPage, tile: PdfTile, plan: PdfPagePlan, counted: Boolean = false): SheetInk {
+        val visible = tile.area
+        val content = if (useVisibilityIndex) page.visibleContent(plan, tile) else page.allContent
+        val highlighters = LinkedHashMap<Int, MutableList<Pair<com.vivenotes.byteink.kit.PageStroke, PdfShift>>>()
+        val pen = ArrayList<Pair<com.vivenotes.byteink.kit.PageStroke, PdfShift>>()
+        content.groups.forEach { group ->
+            if (counted) work?.let { it.groupsVisited++ }
+            val shift = plan.shiftFor(group.id)
+            if (!group.bounds.translated(shift.dx, shift.dy).overlaps(visible)) return@forEach
+            group.strokes.forEach { stroke ->
+                val color = inkColor(stroke, page.colors.textArgb)
+                if (stroke.isHighlighter) highlighters.getOrPut(color, ::ArrayList) += stroke to shift
+                else pen += stroke to shift
+            }
+        }
+        return SheetInk(highlighters, pen)
+    }
+
     private fun drawContent(
+        canvas: Canvas,
+        page: MeasuredPage,
+        tile: PdfTile,
+        plan: PdfPagePlan,
+        ruling: Boolean,
+        pass: SheetPass,
+    ) {
+        if (pass.paintsPage) drawPage(canvas, page, tile, plan, ruling)
+        // Ink last, as it is on screen: a stroke is drawn over whatever it was written across.
+        // Highlighters go down first, a layer per colour, as they do on screen (Android 6d04004). See
+        // HighlighterLayers.
+        if (pass == SheetPass.UnderHighlighters) return
+        val ink = sheetInk(page, tile, plan, counted = pass.paintsPen)
+        when (pass) {
+            is SheetPass.Highlighter -> ink.highlighters[pass.colorArgb].orEmpty().forEach { (stroke, shift) ->
+                drawStroke(canvas, stroke, HighlighterLayers.opaque(pass.colorArgb), shift)
+            }
+            SheetPass.Whole -> {
+                val darkPage = HighlighterLayers.darkPage(page.colors.textArgb)
+                ink.highlighters.forEach { (colorArgb, strokes) ->
+                    HighlighterLayers.layerPaint(colorArgb, darkPage).use { layer ->
+                        val checkpoint = canvas.saveLayer(null, layer)
+                        try {
+                            strokes.forEach { (stroke, shift) -> drawStroke(canvas, stroke, HighlighterLayers.opaque(colorArgb), shift) }
+                        } finally { canvas.restoreToCount(checkpoint) }
+                    }
+                }
+            }
+            else -> Unit
+        }
+        if (pass.paintsPen) ink.pen.forEach { (stroke, shift) ->
+            drawStroke(canvas, stroke, inkColor(stroke, page.colors.textArgb), shift)
+        }
+    }
+
+    /** Everything on the sheet that is not ink: ruling, header, typed text, shapes and pictures. */
+    private fun drawPage(
         canvas: Canvas,
         page: MeasuredPage,
         tile: PdfTile,
@@ -180,14 +254,6 @@ class PageRenderer : AutoCloseable {
             if (!lands(table.id)) return@forEach
             drawTable(canvas, table, grid, page, shiftOf(table.id), visible)
         }
-
-        // Ink last, as it is on screen: a stroke is drawn over whatever it was written across.
-        content.groups.forEach { group ->
-            work?.let { it.groupsVisited++ }
-            val shift = plan.shiftFor(group.id)
-            if (!group.bounds.translated(shift.dx, shift.dy).overlaps(visible)) return@forEach
-            group.strokes.forEach { stroke -> drawStroke(canvas, stroke, page.colors.textArgb, shift) }
-        }
     }
 
     // --- ink ---------------------------------------------------------------------------------
@@ -199,14 +265,18 @@ class PageRenderer : AutoCloseable {
     private fun drawStroke(
         canvas: Canvas,
         stroke: com.vivenotes.byteink.kit.PageStroke,
-        canvasInkArgb: Int,
+        colorArgb: Int,
         shift: PdfShift,
     ) {
         inkRenderer.draw(canvas.asComposeCanvas(), stroke.stroke,
             androidx.ink.geometry.ImmutableAffineTransform(stroke.scaleX, 0f, stroke.offsetX + shift.dx,
                 0f, stroke.scaleY, stroke.offsetY + shift.dy),
-            colorArgb = automaticColorOr(stroke.stroke.brush.colorIntArgb, stroke.colorFollowsTheme, canvasInkArgb))
+            colorArgb = colorArgb)
     }
+
+    /** What [stroke] is painted with on this page: its own colour, or the page's ink if automatic. */
+    private fun inkColor(stroke: com.vivenotes.byteink.kit.PageStroke, canvasInkArgb: Int): Int =
+        automaticColorOr(stroke.stroke.brush.colorIntArgb, stroke.colorFollowsTheme, canvasInkArgb)
 
     // --- text --------------------------------------------------------------------------------
 
@@ -518,3 +588,26 @@ private fun ShapeContour.asPath(): Path = PathBuilder().use { builder -> builder
     for (index in 2 until points.size step 2) lineTo(points[index], points[index + 1])
     if (isClosed) closePath()
 }.detach() }
+
+/**
+ * What one [PageRenderer.drawSheet] call paints. A preview draws the [Whole] sheet, its highlighters
+ * in layers. A vector PDF cannot hold a layer: it goes through SVG, which drops whatever is drawn in
+ * one. So it is drawn in passes, and [PdfVectorDocument] lays each [Highlighter] colour down itself,
+ * between the page under the ink and the pen ink over it.
+ */
+sealed interface SheetPass {
+    /** Everything, highlighters in their layers. */
+    data object Whole : SheetPass
+    /** The paper, ruling, header, text, shapes and pictures: what a highlighter lies on. */
+    data object UnderHighlighters : SheetPass
+    /** One colour's highlighter strokes, opaque: the document applies the colour's alpha once. */
+    data class Highlighter(val colorArgb: Int) : SheetPass
+    /** The pen ink, over every highlighter. */
+    data object OverHighlighters : SheetPass
+}
+
+private val SheetPass.paintsPage: Boolean
+    get() = this == SheetPass.Whole || this == SheetPass.UnderHighlighters
+
+private val SheetPass.paintsPen: Boolean
+    get() = this == SheetPass.Whole || this == SheetPass.OverHighlighters

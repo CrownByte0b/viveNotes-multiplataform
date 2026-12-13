@@ -24,6 +24,12 @@ interface LocalMetadataDao {
     @Query("DELETE FROM local_metadata WHERE `key` = :key")
     suspend fun delete(key: String)
 
+    @Query("SELECT `key` FROM local_metadata WHERE `key` LIKE :keyPrefix || '%' LIMIT :limit")
+    suspend fun keysWithPrefix(keyPrefix: String, limit: Int): List<String>
+
+    @Query("DELETE FROM local_metadata WHERE `key` LIKE :keyPrefix || '%'")
+    suspend fun deleteWithPrefix(keyPrefix: String)
+
     /**
      * Repoints every value in one key family from one id to another.
      *
@@ -37,6 +43,9 @@ interface LocalMetadataDao {
     )
     suspend fun repointValues(keyPrefix: String, oldValue: String, newValue: String)
 }
+
+/** One row of `sync_entity_states` without the server JSON each row would otherwise load. */
+data class SyncEntityKey(val kind: String, val entityId: String)
 
 /** Durable hierarchy-sync bookkeeping. Network DTO mapping stays in `data/sync`. */
 @Dao
@@ -77,6 +86,10 @@ interface SyncDao {
 
     @Query("DELETE FROM sync_entity_states WHERE kind = :kind AND entityId = :entityId")
     suspend fun deleteEntityState(kind: String, entityId: String)
+
+    /** Everything the server has acknowledged holding, for a reconciliation to compare against. */
+    @Query("SELECT kind, entityId FROM sync_entity_states")
+    suspend fun entityKeys(): List<SyncEntityKey>
 
     /**
      * Which of these ids the server has already acknowledged.
@@ -605,6 +618,10 @@ interface NotebookDao {
 @Dao
 interface SectionDao {
 
+    /** Outright, with everything below by cascade: the account no longer holds these at all. */
+    @Query("DELETE FROM sections WHERE id IN (:ids)")
+    suspend fun hardDeleteByIds(ids: List<String>)
+
     @Query("SELECT * FROM sections WHERE notebookId = :notebookId AND deletedAt IS NULL ORDER BY sortIndex")
     fun observeIn(notebookId: String): Flow<List<SectionEntity>>
 
@@ -660,6 +677,10 @@ interface SectionDao {
 
 @Dao
 interface PageDao {
+
+    /** Outright, with everything below by cascade: the account no longer holds these at all. */
+    @Query("DELETE FROM pages WHERE id IN (:ids)")
+    suspend fun hardDeleteByIds(ids: List<String>)
 
     @Query("SELECT * FROM pages WHERE sectionId = :sectionId AND deletedAt IS NULL ORDER BY sortIndex")
     fun observeIn(sectionId: String): Flow<List<PageEntity>>
@@ -749,6 +770,13 @@ interface PageDao {
 
 @Dao
 interface PageContentDao {
+
+    /**
+     * Its size in bytes, the unit a server's limit is stated in. A cast because `length` of text
+     * counts characters, and asking this way does not bring the body out of the database.
+     */
+    @Query("SELECT length(CAST(docJson AS BLOB)) FROM page_content WHERE pageId = :pageId")
+    suspend fun byteLength(pageId: String): Int?
 
     @Query("SELECT * FROM page_content WHERE pageId = :pageId")
     suspend fun byId(pageId: String): PageContentEntity?
@@ -907,6 +935,9 @@ interface InkStrokeDao {
      */
     @Query("DELETE FROM ink_strokes WHERE pageId IN (:pageIds)")
     suspend fun deleteForPages(pageIds: List<String>)
+
+    @Query("DELETE FROM ink_strokes WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 
     /** Tombstones included: the question is whether any ink row is still stored for these pages. */
     @Query("SELECT COUNT(*) FROM ink_strokes WHERE pageId IN (:pageIds)")
@@ -1095,8 +1126,16 @@ interface InkTextDao {
     suspend fun deleteFailed()
 
 
-    @Query("SELECT * FROM ink_text WHERE pageId IN (:pageIds)")
+    @Query("SELECT * FROM ink_text WHERE pageId IN (:pageIds) AND status != 'Stale'")
     suspend fun byPageIds(pageIds: List<String>): List<InkTextEntity>
+
+    /** The page's last reading whatever its status: a stale one still names the ink it read. */
+    @Query("SELECT * FROM ink_text WHERE pageId = :pageId")
+    suspend fun lastReading(pageId: String): InkTextEntity?
+
+    /** Keeps the readings of edited pages for their unchanged lines, but no longer as current. */
+    @Query("UPDATE ink_text SET status = 'Stale' WHERE pageId IN (:pageIds) AND status != 'Stale'")
+    suspend fun invalidate(pageIds: List<String>)
 
     @Upsert
     suspend fun upsert(row: InkTextEntity)
@@ -1110,7 +1149,7 @@ interface InkTextDao {
     )
     suspend fun bumpGeneration(pageId: String)
 
-    @Query("SELECT COUNT(*) FROM ink_text WHERE engine = :engine")
+    @Query("SELECT COUNT(*) FROM ink_text WHERE engine = :engine AND status != 'Stale'")
     suspend fun countForEngine(engine: String): Int
 
     @Query("DELETE FROM ink_text WHERE pageId = :pageId")
@@ -1135,6 +1174,9 @@ interface InkEraseDao {
      */
     @Query("DELETE FROM ink_erases WHERE pageId IN (:pageIds)")
     suspend fun deleteForPages(pageIds: List<String>)
+
+    @Query("DELETE FROM ink_erases WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 
     @Transaction
     @Query("SELECT * FROM ink_erases WHERE pageId = :pageId AND deletedAt IS NULL ORDER BY createdAt, id")
@@ -1201,6 +1243,9 @@ interface InkMoveDao {
      */
     @Query("DELETE FROM ink_moves WHERE pageId IN (:pageIds)")
     suspend fun deleteForPages(pageIds: List<String>)
+
+    @Query("DELETE FROM ink_moves WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 
     @Transaction
     @Query("SELECT * FROM ink_moves WHERE pageId = :pageId AND deletedAt IS NULL ORDER BY createdAt, id")

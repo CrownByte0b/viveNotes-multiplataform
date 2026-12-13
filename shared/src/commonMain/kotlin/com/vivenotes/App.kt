@@ -83,6 +83,8 @@ fun App(
     pictureReader: com.vivenotes.picturereading.PictureReader? = null,
     appVersion: String = Strings.development,
     search: com.vivenotes.search.ContentSearchService? = null,
+    /** Spell checking of handwriting and the personal dictionary; without it neither is offered. */
+    spelling: com.vivenotes.spelling.InkSpelling? = null,
     debugLog: DebugLog = remember { DebugLog() },
     developmentBuild: Boolean = false,
     pdfExporter: com.vivenotes.pdf.PdfExportService? = null,
@@ -130,6 +132,7 @@ fun App(
                     fileActions = fileActions,
                     accountHost = accountHost, aiModels = aiModels, drawMath = drawMath, pictureReader = pictureReader,
                     appVersion = appVersion, search = search, onOpenSearchPage = session::openSearchPage,
+                    spelling = spelling,
                     debugLog = debugLog, developmentBuild = developmentBuild, onDarkThemeChange = onDarkThemeChange,
                     updates = updates, firstLaunchTasks = firstLaunchTasks)
                 updates?.let { UpdateDialog(it) }
