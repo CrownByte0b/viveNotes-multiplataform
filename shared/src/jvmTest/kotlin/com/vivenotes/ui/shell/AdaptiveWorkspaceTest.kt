@@ -263,7 +263,9 @@ class AdaptiveWorkspaceTest {
 
     @Test
     fun tabsTightenAndThenBecomeOneMenu() = runDesktopComposeUiTest(width = 1400, height = 800) {
-        val width = mutableStateOf(620)
+        // Half of a 1366×768 laptop at 100% keeps its tabs. Since the header gained the read-mode
+        // button they fold below 620 dp in DejaVu Sans (Ubuntu), 612 in Noto Sans, 591 in Arial.
+        val width = mutableStateOf(673)
         workspace(width)
 
         RibbonTab.entries.forEach { onNodeWithTag(WorkspaceTestTags.ribbonTab(it)).assertIsDisplayed() }
