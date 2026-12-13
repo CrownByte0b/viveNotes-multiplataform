@@ -6,6 +6,7 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -80,6 +81,33 @@ class CiTestDiagnosticsTest {
         assertTrue(Regex("timeout-minutes: (?:[12][0-9]|30)\\b").containsMatchIn(run), "bound the test step to 10–30 minutes")
         assertTrue(steps.indexOf(run) > steps.indexOfFirst { it.contains("vulkaninfo --summary") }, "lavapipe is checked first")
         assertTrue(job.contains("shared/build/test-results/"), "the reports are uploaded")
+    }
+
+    /**
+     * On 2026-12-13 the runner's Microsoft package repository answered 403, so `apt-get update`
+     * exited 100 and the Linux desktop tests failed before running. CI installs only Ubuntu
+     * packages, so every workflow refreshes apt through the script, which drops that repository first.
+     */
+    @Test
+    fun aptUpdatesSkipTheRunnersMicrosoftRepository() {
+        val root = File(System.getProperty("vivenotes.test.projectRoot"))
+        val installing = File(root, ".github/workflows").listFiles { file -> file.extension == "yml" }!!
+            .filter { it.readText().contains("apt-get install") }
+        assertEquals(setOf("appimage.yml", "attach-release-artifacts.yml", "desktop-tests.yml", "flatpak.yml"),
+            installing.map { it.name }.toSet())
+        for (workflow in installing) {
+            val text = workflow.readText()
+            assertFalse(text.contains("apt-get update"), "${workflow.name} must refresh apt through apt-update.sh")
+            val installs = Regex("apt-get install").findAll(text).map { it.range.first }.toList()
+            val updates = Regex("sh \\.github/scripts/apt-update\\.sh\\n").findAll(text).map { it.range.first }.toList()
+            assertEquals(installs.size, updates.size, "${workflow.name}: one apt update per install")
+            for ((update, install) in updates.zip(installs)) assertTrue(update < install, "${workflow.name}: update first")
+        }
+        val script = File(root, ".github/scripts/apt-update.sh").readText()
+        val drop = script.indexOf("xargs -r sudo rm -f")
+        assertTrue(script.contains("grep -l 'packages\\.microsoft\\.com' /etc/apt/sources.list.d/*"), script)
+        assertTrue(drop >= 0 && drop < script.indexOf("sudo apt-get update"), script)
+        assertTrue(script.lineSequence().any { it.trim() == "set -eu" }, "a failing Ubuntu archive still fails the step")
     }
 
     @Test

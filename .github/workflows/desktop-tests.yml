@@ -50,7 +50,7 @@ jobs:
       - name: Install Linux graphics build and test dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          sh .github/scripts/apt-update.sh
           # libxcb-xinput0 is the host library X11 touch and pinch tests need; the runner lacks it.
           sudo apt-get install -y xvfb libxcb-xinput0 libegl-dev libwayland-dev libwayland-bin
       - name: Run desktop tests
@@ -105,7 +105,7 @@ jobs:
       # no card in it, so the app keeps the processor and reads the same there.
       - name: Install the Vulkan loader and lavapipe
         run: |
-          sudo apt-get update
+          sh .github/scripts/apt-update.sh
           sudo apt-get install -y libvulkan1 mesa-vulkan-drivers vulkan-tools
       # The lavapipe tests skip without its manifest; here they have to run. Ubuntu 26.04 names it
       # lvp_icd.json, Fedora lvp_icd.x86_64.json.

@@ -30,7 +30,7 @@ jobs:
       - uses: ./.github/actions/one-note-converter
       - name: Install packaging tools
         run: |
-          sudo apt-get update
+          sh .github/scripts/apt-update.sh
           # mksquashfs builds the image; fusermount3 lets the smoke test mount it as users do.
           # libxcb-xinput0 is the host library the app's X11 touch input needs; the runner lacks it.
           sudo apt-get install -y squashfs-tools fuse3 appstream desktop-file-utils xvfb libxcb-xinput0 libegl-dev libwayland-dev libwayland-bin

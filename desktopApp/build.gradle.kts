@@ -336,6 +336,8 @@ tasks.test {
     inputs.file(rootProject.file(".github/workflows/attach-release-artifacts.yml"))
     inputs.file(rootProject.file(".github/scripts/attach_release_artifacts.py"))
     inputs.file(rootProject.file(".github/scripts/ci-tests.init.gradle"))
+    inputs.file(rootProject.file(".github/scripts/apt-update.sh"))
+    inputs.files(fileTree(rootProject.file(".github/workflows")))
     inputs.file(rootProject.file(".github/tests/test_release_artifacts.py"))
     inputs.file(rootProject.file(".github/tests/test_flathub_ci.py"))
     inputs.file(rootProject.file(".github/workflows/flathub.yml"))
