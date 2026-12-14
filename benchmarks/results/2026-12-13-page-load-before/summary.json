@@ -1,0 +1,828 @@
+{
+  "runs": 5,
+  "spellingEnabled": true,
+  "launch": {
+    "notesOpenedMs": {
+      "median": 530.1,
+      "values": [
+        529.66,
+        531.9,
+        525.01,
+        530.06,
+        543.92
+      ]
+    },
+    "firstObservedFrameEndMs": {
+      "median": 920.4,
+      "values": [
+        921.02,
+        917.19,
+        920.43,
+        920.04,
+        941.82
+      ]
+    },
+    "workspaceReadyMs": {
+      "median": 956.7,
+      "values": [
+        955.63,
+        952.7,
+        958.61,
+        956.66,
+        979.04
+      ]
+    },
+    "docLoadedMs": {
+      "median": 1392.6,
+      "values": [
+        1393.65,
+        1376.26,
+        1392.59,
+        1376.54,
+        1406.13
+      ]
+    },
+    "inkReadyMs": {
+      "median": 1760.0,
+      "values": [
+        1761.79,
+        1745.76,
+        1760.03,
+        1739.44,
+        1780.19
+      ]
+    },
+    "firstInkFrameMs": {
+      "median": 1784.1,
+      "values": [
+        1784.11,
+        1767.85,
+        1784.57,
+        1761.36,
+        1800.56
+      ]
+    },
+    "settledMs": {
+      "median": 1789.2,
+      "values": [
+        1789.17,
+        1773.69,
+        1790.81,
+        1766.76,
+        1805.25
+      ]
+    },
+    "spellingCheckedMs": {
+      "median": 3293.5,
+      "values": [
+        3295.33,
+        3293.52,
+        3274.92,
+        3289.35,
+        3299.1
+      ]
+    },
+    "maxFrameMs": {
+      "median": 348.8,
+      "values": [
+        358.08,
+        348.84,
+        353.16,
+        341.29,
+        346.78
+      ]
+    },
+    "processCpuMsAtEnd": {
+      "median": 9180,
+      "values": [
+        9060,
+        9210,
+        9180,
+        9210,
+        8810
+      ]
+    },
+    "residentMb": {
+      "median": 1064,
+      "values": [
+        934,
+        1072,
+        925,
+        1073,
+        1064
+      ]
+    }
+  },
+  "relaunch": {
+    "notesOpenedMs": {
+      "median": 537.5,
+      "values": [
+        545.2,
+        524.14,
+        552.86,
+        537.49,
+        520.04
+      ]
+    },
+    "firstObservedFrameEndMs": {
+      "median": 900.0,
+      "values": [
+        902.56,
+        888.39,
+        910.73,
+        900.02,
+        876.28
+      ]
+    },
+    "workspaceReadyMs": {
+      "median": 912.8,
+      "values": [
+        915.4,
+        902.31,
+        923.65,
+        912.76,
+        889.3
+      ]
+    },
+    "docLoadedMs": {
+      "median": 1357.2,
+      "values": [
+        1360.05,
+        1357.17,
+        1351.83,
+        1375.06,
+        1344.96
+      ]
+    },
+    "inkReadyMs": {
+      "median": 1719.4,
+      "values": [
+        1720.46,
+        1719.39,
+        1717.58,
+        1734.0,
+        1705.88
+      ]
+    },
+    "firstInkFrameMs": {
+      "median": 1742.3,
+      "values": [
+        1742.29,
+        1743.36,
+        1738.67,
+        1756.61,
+        1727.35
+      ]
+    },
+    "settledMs": {
+      "median": 1747.1,
+      "values": [
+        1747.14,
+        1748.59,
+        1743.63,
+        1761.68,
+        1732.79
+      ]
+    },
+    "spellingCheckedMs": {
+      "median": 2958.7,
+      "values": [
+        2981.03,
+        2958.72,
+        2955.14,
+        2965.54,
+        2937.58
+      ]
+    },
+    "maxFrameMs": {
+      "median": 358.3,
+      "values": [
+        347.2,
+        359.55,
+        335.92,
+        365.56,
+        358.26
+      ]
+    },
+    "processCpuMsAtEnd": {
+      "median": 8590,
+      "values": [
+        8410,
+        8640,
+        8300,
+        8700,
+        8590
+      ]
+    },
+    "residentMb": {
+      "median": 998,
+      "values": [
+        998,
+        1023,
+        983,
+        866,
+        1019
+      ]
+    }
+  },
+  "steps": {
+    "c1 page ink-1497 same section": {
+      "strokes": 1497,
+      "outlines": 0,
+      "pagesListedMs": null,
+      "docLoadedMs": 22.5,
+      "inkReadyMs": 184.6,
+      "firstInkFrameMs": 196.0,
+      "settledMs": 199.5,
+      "spellingCheckedMs": 657.2,
+      "frames": 65,
+      "frameCallbackTotalMs": 64.0,
+      "maxFrameMs": 13.3,
+      "processCpuMs": 2220.0,
+      "gcMs": 11,
+      "residentMb": 1220,
+      "settledValues": [
+        203.96,
+        210.55,
+        194.26,
+        199.54,
+        197.91
+      ]
+    },
+    "c1 page ink-2512 back": {
+      "strokes": 2512,
+      "outlines": 0,
+      "pagesListedMs": null,
+      "docLoadedMs": 17.7,
+      "inkReadyMs": 34.7,
+      "firstInkFrameMs": 41.2,
+      "settledMs": 91.5,
+      "spellingCheckedMs": 94.6,
+      "frames": 25,
+      "frameCallbackTotalMs": 35.1,
+      "maxFrameMs": 9.4,
+      "processCpuMs": 650.0,
+      "gcMs": 0,
+      "residentMb": 1230,
+      "settledValues": [
+        90.8,
+        84.02,
+        91.52,
+        115.87,
+        106.64
+      ]
+    },
+    "c1 section chapter-3 first page ink-211": {
+      "strokes": 211,
+      "outlines": 2,
+      "pagesListedMs": 16.9,
+      "docLoadedMs": 39.2,
+      "inkReadyMs": 98.3,
+      "firstInkFrameMs": 108.6,
+      "settledMs": 111.8,
+      "spellingCheckedMs": 246.1,
+      "frames": 8,
+      "frameCallbackTotalMs": 85.3,
+      "maxFrameMs": 40.9,
+      "processCpuMs": 520.0,
+      "gcMs": 0,
+      "residentMb": 1237,
+      "settledValues": [
+        112.02,
+        112.16,
+        110.84,
+        110.17,
+        111.81
+      ]
+    },
+    "c1 page ink-1942 text-12k": {
+      "strokes": 1942,
+      "outlines": 8,
+      "pagesListedMs": null,
+      "docLoadedMs": 21.0,
+      "inkReadyMs": 242.2,
+      "firstInkFrameMs": 253.4,
+      "settledMs": 257.1,
+      "spellingCheckedMs": 888.8,
+      "frames": 57,
+      "frameCallbackTotalMs": 81.9,
+      "maxFrameMs": 35.7,
+      "processCpuMs": 1910.0,
+      "gcMs": 0,
+      "residentMb": 1303,
+      "settledValues": [
+        254.83,
+        259.45,
+        257.56,
+        254.95,
+        257.13
+      ]
+    },
+    "c1 page ink-826 text-11k": {
+      "strokes": 826,
+      "outlines": 8,
+      "pagesListedMs": null,
+      "docLoadedMs": 17.3,
+      "inkReadyMs": 125.2,
+      "firstInkFrameMs": 133.4,
+      "settledMs": 177.8,
+      "spellingCheckedMs": 365.4,
+      "frames": 50,
+      "frameCallbackTotalMs": 61.2,
+      "maxFrameMs": 20.1,
+      "processCpuMs": 1750.0,
+      "gcMs": 0,
+      "residentMb": 1348,
+      "settledValues": [
+        177.38,
+        177.99,
+        182.29,
+        177.8,
+        176.54
+      ]
+    },
+    "c1 section other notebook first page empty": {
+      "strokes": 0,
+      "outlines": 0,
+      "pagesListedMs": 14.1,
+      "docLoadedMs": 27.5,
+      "inkReadyMs": 39.0,
+      "firstInkFrameMs": 42.7,
+      "settledMs": 46.5,
+      "spellingCheckedMs": 50.2,
+      "frames": 9,
+      "frameCallbackTotalMs": 25.7,
+      "maxFrameMs": 7.4,
+      "processCpuMs": 910.0,
+      "gcMs": 0,
+      "residentMb": 1350,
+      "settledValues": [
+        46.55,
+        42.7,
+        45.3,
+        49.11,
+        51.57
+      ]
+    },
+    "c1 page ink-9555": {
+      "strokes": 9555,
+      "outlines": 0,
+      "pagesListedMs": null,
+      "docLoadedMs": 14.2,
+      "inkReadyMs": 1382.2,
+      "firstInkFrameMs": 1387.8,
+      "settledMs": 1400.8,
+      "spellingCheckedMs": 7860.3,
+      "frames": 46,
+      "frameCallbackTotalMs": 34.6,
+      "maxFrameMs": 11.9,
+      "processCpuMs": 16800.0,
+      "gcMs": 29,
+      "residentMb": 1633,
+      "settledValues": [
+        1400.78,
+        1382.88,
+        1421.07,
+        1391.28,
+        1439.66
+      ]
+    },
+    "c1 section other section first page ink-115": {
+      "strokes": 115,
+      "outlines": 1,
+      "pagesListedMs": 12.1,
+      "docLoadedMs": 27.7,
+      "inkReadyMs": 71.2,
+      "firstInkFrameMs": 77.1,
+      "settledMs": 153.7,
+      "spellingCheckedMs": 156.9,
+      "frames": 33,
+      "frameCallbackTotalMs": 35.9,
+      "maxFrameMs": 6.6,
+      "processCpuMs": 620.0,
+      "gcMs": 0,
+      "residentMb": 1636,
+      "settledValues": [
+        162.6,
+        153.65,
+        151.66,
+        143.37,
+        158.55
+      ]
+    },
+    "c1 page pictures-3 rich text": {
+      "strokes": 0,
+      "outlines": 6,
+      "pagesListedMs": null,
+      "docLoadedMs": 13.3,
+      "inkReadyMs": 28.8,
+      "firstInkFrameMs": 85.8,
+      "settledMs": 96.7,
+      "spellingCheckedMs": 103.5,
+      "frames": 6,
+      "frameCallbackTotalMs": 75.6,
+      "maxFrameMs": 56.3,
+      "processCpuMs": 680.0,
+      "gcMs": 0,
+      "residentMb": 1661,
+      "settledValues": [
+        96.67,
+        94.32,
+        97.61,
+        92.9,
+        98.9
+      ]
+    },
+    "c1 section chapter-2 first page ink-578": {
+      "strokes": 578,
+      "outlines": 2,
+      "pagesListedMs": 11.6,
+      "docLoadedMs": 30.2,
+      "inkReadyMs": 95.7,
+      "firstInkFrameMs": 102.7,
+      "settledMs": 175.5,
+      "spellingCheckedMs": 393.1,
+      "frames": 64,
+      "frameCallbackTotalMs": 41.0,
+      "maxFrameMs": 9.0,
+      "processCpuMs": 1160.0,
+      "gcMs": 0,
+      "residentMb": 1686,
+      "settledValues": [
+        176.05,
+        174.63,
+        175.37,
+        176.27,
+        175.53
+      ]
+    },
+    "c1 page ink-901 text-15k": {
+      "strokes": 901,
+      "outlines": 6,
+      "pagesListedMs": null,
+      "docLoadedMs": 16.4,
+      "inkReadyMs": 109.6,
+      "firstInkFrameMs": 116.9,
+      "settledMs": 176.4,
+      "spellingCheckedMs": 331.4,
+      "frames": 59,
+      "frameCallbackTotalMs": 53.9,
+      "maxFrameMs": 21.6,
+      "processCpuMs": 940.0,
+      "gcMs": 0,
+      "residentMb": 1712,
+      "settledValues": [
+        175.06,
+        177.24,
+        176.25,
+        176.43,
+        176.38
+      ]
+    },
+    "c1 section chapter-5 first page ink-686": {
+      "strokes": 686,
+      "outlines": 0,
+      "pagesListedMs": 0.0,
+      "docLoadedMs": 17.6,
+      "inkReadyMs": 87.9,
+      "firstInkFrameMs": 93.0,
+      "settledMs": 96.0,
+      "spellingCheckedMs": 222.0,
+      "frames": 6,
+      "frameCallbackTotalMs": 22.6,
+      "maxFrameMs": 10.3,
+      "processCpuMs": 610.0,
+      "gcMs": 0,
+      "residentMb": 1725,
+      "settledValues": [
+        95.95,
+        96.5,
+        99.9,
+        95.74,
+        94.75
+      ]
+    },
+    "c1 page ink-2512": {
+      "strokes": 2512,
+      "outlines": 0,
+      "pagesListedMs": null,
+      "docLoadedMs": 10.8,
+      "inkReadyMs": 251.0,
+      "firstInkFrameMs": 255.7,
+      "settledMs": 258.6,
+      "spellingCheckedMs": 1123.3,
+      "frames": 94,
+      "frameCallbackTotalMs": 26.1,
+      "maxFrameMs": 5.3,
+      "processCpuMs": 2540.0,
+      "gcMs": 9,
+      "residentMb": 1773,
+      "settledValues": [
+        256.75,
+        265.34,
+        261.94,
+        254.04,
+        258.6
+      ]
+    },
+    "c2 page ink-1497 same section": {
+      "strokes": 1497,
+      "outlines": 0,
+      "pagesListedMs": null,
+      "docLoadedMs": 10.6,
+      "inkReadyMs": 148.3,
+      "firstInkFrameMs": 152.9,
+      "settledMs": 176.6,
+      "spellingCheckedMs": 607.0,
+      "frames": 86,
+      "frameCallbackTotalMs": 26.0,
+      "maxFrameMs": 6.0,
+      "processCpuMs": 1570.0,
+      "gcMs": 0,
+      "residentMb": 1789,
+      "settledValues": [
+        178.31,
+        173.71,
+        179.56,
+        176.61,
+        174.47
+      ]
+    },
+    "c2 page ink-2512 back": {
+      "strokes": 2512,
+      "outlines": 0,
+      "pagesListedMs": null,
+      "docLoadedMs": 10.9,
+      "inkReadyMs": 24.5,
+      "firstInkFrameMs": 28.9,
+      "settledMs": 79.5,
+      "spellingCheckedMs": 79.8,
+      "frames": 28,
+      "frameCallbackTotalMs": 18.9,
+      "maxFrameMs": 5.4,
+      "processCpuMs": 390.0,
+      "gcMs": 0,
+      "residentMb": 1790,
+      "settledValues": [
+        83.73,
+        79.5,
+        85.95,
+        66.84,
+        74.18
+      ]
+    },
+    "c2 section chapter-3 first page ink-211": {
+      "strokes": 211,
+      "outlines": 2,
+      "pagesListedMs": 0.0,
+      "docLoadedMs": 16.0,
+      "inkReadyMs": 41.1,
+      "firstInkFrameMs": 47.5,
+      "settledMs": 50.8,
+      "spellingCheckedMs": 172.6,
+      "frames": 7,
+      "frameCallbackTotalMs": 28.4,
+      "maxFrameMs": 9.2,
+      "processCpuMs": 400.0,
+      "gcMs": 0,
+      "residentMb": 1801,
+      "settledValues": [
+        50.27,
+        57.73,
+        50.86,
+        50.78,
+        50.03
+      ]
+    },
+    "c2 page ink-1942 text-12k": {
+      "strokes": 1942,
+      "outlines": 8,
+      "pagesListedMs": null,
+      "docLoadedMs": 12.3,
+      "inkReadyMs": 198.2,
+      "firstInkFrameMs": 205.5,
+      "settledMs": 213.2,
+      "spellingCheckedMs": 815.8,
+      "frames": 77,
+      "frameCallbackTotalMs": 44.9,
+      "maxFrameMs": 14.3,
+      "processCpuMs": 2730.0,
+      "gcMs": 7,
+      "residentMb": 1823,
+      "settledValues": [
+        214.62,
+        211.12,
+        208.48,
+        213.18,
+        214.45
+      ]
+    },
+    "c2 page ink-826 text-11k": {
+      "strokes": 826,
+      "outlines": 8,
+      "pagesListedMs": null,
+      "docLoadedMs": 11.9,
+      "inkReadyMs": 102.5,
+      "firstInkFrameMs": 109.2,
+      "settledMs": 174.7,
+      "spellingCheckedMs": 294.8,
+      "frames": 57,
+      "frameCallbackTotalMs": 43.6,
+      "maxFrameMs": 12.7,
+      "processCpuMs": 1220.0,
+      "gcMs": 0,
+      "residentMb": 1855,
+      "settledValues": [
+        176.1,
+        174.96,
+        173.59,
+        173.86,
+        174.71
+      ]
+    },
+    "c2 section other notebook first page empty": {
+      "strokes": 0,
+      "outlines": 0,
+      "pagesListedMs": 0.0,
+      "docLoadedMs": 14.7,
+      "inkReadyMs": 25.1,
+      "firstInkFrameMs": 28.4,
+      "settledMs": 33.0,
+      "spellingCheckedMs": 37.2,
+      "frames": 6,
+      "frameCallbackTotalMs": 16.2,
+      "maxFrameMs": 6.7,
+      "processCpuMs": 270.0,
+      "gcMs": 0,
+      "residentMb": 1855,
+      "settledValues": [
+        37.69,
+        31.92,
+        33.02,
+        32.5,
+        36.88
+      ]
+    },
+    "c2 page ink-9555": {
+      "strokes": 9555,
+      "outlines": 0,
+      "pagesListedMs": null,
+      "docLoadedMs": 11.6,
+      "inkReadyMs": 1368.4,
+      "firstInkFrameMs": 1372.7,
+      "settledMs": 1377.0,
+      "spellingCheckedMs": 7602.8,
+      "frames": 47,
+      "frameCallbackTotalMs": 19.9,
+      "maxFrameMs": 5.0,
+      "processCpuMs": 14320.0,
+      "gcMs": 28,
+      "residentMb": 2068,
+      "settledValues": [
+        1375.51,
+        1397.06,
+        1359.67,
+        1382.79,
+        1376.97
+      ]
+    },
+    "c2 section other section first page ink-115": {
+      "strokes": 115,
+      "outlines": 1,
+      "pagesListedMs": 0.0,
+      "docLoadedMs": 13.6,
+      "inkReadyMs": 49.8,
+      "firstInkFrameMs": 53.9,
+      "settledMs": 129.1,
+      "spellingCheckedMs": 132.5,
+      "frames": 30,
+      "frameCallbackTotalMs": 21.9,
+      "maxFrameMs": 6.3,
+      "processCpuMs": 400.0,
+      "gcMs": 0,
+      "residentMb": 2068,
+      "settledValues": [
+        129.69,
+        126.58,
+        129.06,
+        127.81,
+        129.21
+      ]
+    },
+    "c2 page pictures-3 rich text": {
+      "strokes": 0,
+      "outlines": 6,
+      "pagesListedMs": null,
+      "docLoadedMs": 11.0,
+      "inkReadyMs": 24.0,
+      "firstInkFrameMs": 32.1,
+      "settledMs": 41.6,
+      "spellingCheckedMs": 50.2,
+      "frames": 6,
+      "frameCallbackTotalMs": 23.3,
+      "maxFrameMs": 7.8,
+      "processCpuMs": 300.0,
+      "gcMs": 0,
+      "residentMb": 2068,
+      "settledValues": [
+        39.29,
+        44.23,
+        41.25,
+        48.9,
+        41.61
+      ]
+    },
+    "c2 section chapter-2 first page ink-578": {
+      "strokes": 578,
+      "outlines": 2,
+      "pagesListedMs": 0.1,
+      "docLoadedMs": 18.9,
+      "inkReadyMs": 79.4,
+      "firstInkFrameMs": 85.5,
+      "settledMs": 180.1,
+      "spellingCheckedMs": 334.2,
+      "frames": 78,
+      "frameCallbackTotalMs": 31.4,
+      "maxFrameMs": 10.0,
+      "processCpuMs": 680.0,
+      "gcMs": 0,
+      "residentMb": 2073,
+      "settledValues": [
+        181.84,
+        180.07,
+        179.65,
+        180.08,
+        182.04
+      ]
+    },
+    "c2 page ink-901 text-15k": {
+      "strokes": 901,
+      "outlines": 6,
+      "pagesListedMs": null,
+      "docLoadedMs": 9.9,
+      "inkReadyMs": 97.8,
+      "firstInkFrameMs": 103.5,
+      "settledMs": 174.1,
+      "spellingCheckedMs": 419.4,
+      "frames": 65,
+      "frameCallbackTotalMs": 41.7,
+      "maxFrameMs": 15.7,
+      "processCpuMs": 800.0,
+      "gcMs": 0,
+      "residentMb": 2072,
+      "settledValues": [
+        174.06,
+        174.05,
+        174.58,
+        173.32,
+        173.33
+      ]
+    },
+    "c2 section chapter-5 first page ink-686": {
+      "strokes": 686,
+      "outlines": 0,
+      "pagesListedMs": 0.0,
+      "docLoadedMs": 13.7,
+      "inkReadyMs": 81.0,
+      "firstInkFrameMs": 84.9,
+      "settledMs": 87.7,
+      "spellingCheckedMs": 209.8,
+      "frames": 6,
+      "frameCallbackTotalMs": 17.5,
+      "maxFrameMs": 7.9,
+      "processCpuMs": 660.0,
+      "gcMs": 0,
+      "residentMb": 2073,
+      "settledValues": [
+        87.48,
+        87.66,
+        88.57,
+        87.25,
+        88.26
+      ]
+    },
+    "c2 page ink-2512": {
+      "strokes": 2512,
+      "outlines": 0,
+      "pagesListedMs": null,
+      "docLoadedMs": 9.6,
+      "inkReadyMs": 243.7,
+      "firstInkFrameMs": 248.1,
+      "settledMs": 250.6,
+      "spellingCheckedMs": 1077.4,
+      "frames": 98,
+      "frameCallbackTotalMs": 22.0,
+      "maxFrameMs": 4.9,
+      "processCpuMs": 2070.0,
+      "gcMs": 7,
+      "residentMb": 2095,
+      "settledValues": [
+        256.36,
+        252.03,
+        249.52,
+        250.61,
+        249.58
+      ]
+    }
+  }
+}
