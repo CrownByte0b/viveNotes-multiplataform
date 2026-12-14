@@ -44,9 +44,12 @@ Native Wayland is selected automatically. On Wayland, an explicit X11 fallback n
 Pass `--debug` for the app's diagnostics. To test Wayland against a disposable nested
 compositor, point `WAYLAND_DISPLAY` at that compositor and run
 `python3 -B packaging/flatpak/smoke_test.py --wayland`.
-The smoke probe is compiled separately and is never included in the package. It installs the
+The smoke probe is compiled separately and is never included in the package: a Java agent that
+`JAVA_TOOL_OPTIONS` attaches to the installed app, started by its own launcher. It installs the
 bundle into `test-installation` and uses `test-home` beneath the build output, leaving the
-normal user installation and notes alone. The existing runtime is reused read-only.
+normal user installation and notes alone. The existing runtime is reused read-only. It launches
+twice: the first launch must leave a finished start-up cache, and the second must load the app's
+classes from it.
 
 The GitHub **Linux Flatpak** workflow runs manually and on `v*` tags. It runs JVM tests,
 lint and the sandbox smoke test, then uploads a downloadable Actions artifact. It does
@@ -91,6 +94,19 @@ and notices embedded in dependency jars are included. UniMERNet Small downloads 
 previous deletion is respected, installed files are reused, and failed downloads retry on the
 next launch. Other formula models remain optional. The Python math environment also installs
 automatically through uv. Model download/verification progress uses Material 3 Expressive waves.
+
+## Start-up cache
+
+The launcher sources `/app/lib/vivenotes/aot-cache.sh`. The first launch of each build records
+which classes the app loads, and when that session ends the JVM writes an ahead-of-time cache of
+them (about 100 MB) to the sandbox's cache folder,
+`~/.var/app/net.vivenotes.ViveNotes/cache/vivenotes/aot`. Later launches of that build map it,
+which shows the first page about 0.9 s sooner (see `packaging/appimage/BUILDING.md`). Nothing of
+it ships in the bundle. `build.py` writes the build's key, a hash of the JVM, its class library,
+the jars and the launcher, to `/app/lib/vivenotes/aot-cache.key`; a new key records a new cache and
+removes the old one. The script's header describes the folder. `flatpak run
+--env=VIVENOTES_AOT_CACHE=0 net.vivenotes.ViveNotes` runs without it; deleting the folder starts
+over.
 
 ## Plan for public release and Flathub
 

@@ -407,6 +407,34 @@ class FlathubLauncherTest(unittest.TestCase):
             self.assertIn(option, args)
         self.assertEqual(["/app/lib/*", "com.vivenotes.desktop.MainKt", "--debug", "$(literal)"], args[-4:])
 
+    def test_launcher_records_and_maps_the_aot_cache_install_py_puts_beside_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder) / "app"
+            java = app / "jbr/bin/java"
+            java.parent.mkdir(parents=True)
+            java.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\ncase $1 in -XX:AOTCacheOutput=*) printf cache > "${1#*=}" ;; esac\n')
+            java.chmod(0o755)
+            for name in ["jbr/lib/server/libjvm.so", "jbr/lib/modules", "lib/0123-app.jar"]:
+                (app / name).parent.mkdir(parents=True, exist_ok=True)
+                (app / name).write_text(name)
+            launcher = app / "bin/vivenotes"
+            launcher.parent.mkdir()
+            launcher.write_text((HERE / "vivenotes").read_text().replace("/app/", f"{app}/"))
+            install.local.stage_aot_cache(app, launcher)
+            key = (app / "lib/vivenotes/aot-cache.key").read_text().strip()
+            cache = Path(folder) / "cache/vivenotes/aot"
+            env = {"PATH": os.environ["PATH"], "HOME": folder, "XDG_CACHE_HOME": str(Path(folder) / "cache")}
+            first, second = [subprocess.run(["sh", str(launcher)], env=env, capture_output=True, text=True,
+                                            check=True).stdout.splitlines() for _ in range(2)]
+        self.assertRegex(first[0], rf"^-XX:AOTCacheOutput={re.escape(str(cache))}/{key}\.[A-Za-z0-9]{{6}}/app\.aot$")
+        self.assertEqual([f"-XX:AOTCache={cache}/{key}.aot", "-XX:+VerifySharedSpaces"], second[:2])
+        self.assertEqual("com.vivenotes.desktop.MainKt", second[-1])
+
+    def test_launcher_without_the_aot_cache_of_an_older_install_step_still_starts(self):
+        # Flathub builds a release tag whose install.py may predate aot-cache.sh, with this launcher.
+        text = (HERE / "vivenotes").read_text()
+        self.assertIn("if [ -r /app/lib/vivenotes/aot-cache.sh ]; then\n", text)
+
     def test_manifest_installs_what_the_launcher_names(self):
         commands = " ".join(command for m in manifest()["modules"]
                             for stage in ["build-commands", "post-install"] for command in m.get(stage, []))
@@ -450,11 +478,18 @@ class FlathubInstallTest(unittest.TestCase):
             (root / "shared/src/jvmMain/resources/ai").mkdir(parents=True)
             (root / "shared/src/jvmMain/resources/ai/NOTICE.md").write_text("ai")
             (root / "LICENSE.md").write_text("source first")
+            # The jbr module has already installed the JVM.
+            for name in ["jbr/lib/server/libjvm.so", "jbr/lib/modules"]:
+                (destination / name).parent.mkdir(parents=True, exist_ok=True)
+                (destination / name).write_text(name)
 
             install.install(root, destination, "1.2.3", "2026-10-25")
 
             self.assertTrue((destination / "lib/0123-app.jar").is_file())
             self.assertTrue(os.access(destination / "bin/vivenotes", os.X_OK))
+            self.assertEqual(install.local.AOT_CACHE.read_bytes(), (destination / "lib/vivenotes/aot-cache.sh").read_bytes())
+            self.assertEqual(install.local.aot_cache_key(destination, destination / "bin/vivenotes") + "\n",
+                             (destination / "lib/vivenotes/aot-cache.key").read_text())
             release = ET.parse(destination / f"share/metainfo/{APP_ID}.metainfo.xml").find("releases/release")
             self.assertEqual({"version": "1.2.3", "date": "2026-10-25"}, release.attrib)
             self.assertNotIn("@", (destination / f"share/applications/{APP_ID}.desktop").read_text())

@@ -26,6 +26,11 @@ Before submitting, replace the placeholders in the manifest:
 - `GOOGLE_DESKTOP_CLIENT_ID`: the Desktop OAuth client id (public). Its secret stays on the sync
   server (`GOOGLE_DESKTOP_CLIENT_SECRET`), which exchanges the sign-in code; deploy that first.
 
+`install.py` also installs `packaging/flatpak/aot-cache.sh` with this build's key, for the JVM's
+start-up cache that the launcher records and maps (see `packaging/flatpak/BUILDING.md`).
+Application v1.2.1's own `install.py` predates it, so a build of that tag installs neither and the
+launcher starts without a cache until the manifest names a later tag.
+
 ## Build and test locally
 
 ```sh

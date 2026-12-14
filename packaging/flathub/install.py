@@ -2,9 +2,10 @@
 """Installs the Flathub build's application module into FLATPAK_DEST.
 
 Runs after `:desktopApp:stageFlatpak`, from the source root, in the manifest's vivenotes module:
-the staged jars and this directory's launcher, the desktop entry, MetaInfo (with the release from
-gradle.properties and the source commit's date) and icon from packaging/flatpak, and the licence
-notices, as packaging/flatpak/build.py lays them out for the local bundle.
+the staged jars and this directory's launcher, the AOT cache script with this build's key, the
+desktop entry, MetaInfo (with the release from gradle.properties and the source commit's date) and
+icon from packaging/flatpak, and the licence notices, as packaging/flatpak/build.py lays them out
+for the local bundle.
 """
 import argparse
 import os
@@ -28,6 +29,8 @@ def install(root, destination, version, release_date):
     launcher.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(HERE / "vivenotes", launcher)
     launcher.chmod(0o755)
+    # The JBR module has installed /app/jbr, which the cache's key covers.
+    local.stage_aot_cache(destination, launcher)
 
     for kind, suffix in [("applications", "desktop"), ("metainfo", "metainfo.xml")]:
         target = destination / "share" / kind / f"{local.APP_ID}.{suffix}"

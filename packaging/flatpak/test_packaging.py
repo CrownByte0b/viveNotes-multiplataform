@@ -1,3 +1,4 @@
+import fcntl
 import importlib.util
 import io
 import json
@@ -256,6 +257,216 @@ echo /u/flatpak/runtime/org.freedesktop.Platform/aarch64/26.08/c
             self.assertIn("--add-opens=java.desktop/sun.awt.wl=ALL-UNNAMED", args)
             self.assertIn("/app/lib/*", args)
             self.assertEqual(["--debug", "$(literal)"], args[-2:])
+
+
+# Stands in for the JVM: prints its arguments and, when asked to record, whether the recording's
+# lock is held while it runs; FAKE_AOT then leaves what the real JVM leaves when it exits.
+FAKE_JAVA = """#!/bin/sh
+for arg in "$@"; do
+    printf '%s\\n' "$arg"
+    case $arg in -XX:AOTCacheOutput=*)
+        cache=${arg#-XX:AOTCacheOutput=}
+        if flock -n "${cache%/*}/lock" true; then echo "lock: free"; else echo "lock: held"; fi
+        case ${FAKE_AOT-} in
+            finished) printf 'cache' > "$cache" ;;
+            unfinished) : > "$cache"; printf 'config' > "$cache.config" ;;
+        esac ;;
+    esac
+done
+"""
+
+
+class AotCacheTest(unittest.TestCase):
+    """aot-cache.sh as the bundle's launcher runs it, with /app in a temporary folder."""
+
+    # Plainly fake keys of two builds: gitleaks reports a varied hex string assigned to a KEY.
+    KEY = "a" * 32
+    OLD = "b" * 32
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        app = self.root / "app"
+        java = app / "jbr/bin/java"
+        java.parent.mkdir(parents=True)
+        java.write_text(FAKE_JAVA)
+        java.chmod(0o755)
+        self.helper = app / "lib/vivenotes"
+        self.helper.mkdir(parents=True)
+        shutil.copy2(build.AOT_CACHE, self.helper / "aot-cache.sh")
+        (self.helper / "aot-cache.key").write_text(self.KEY + "\n")
+        self.launcher = self.root / "vivenotes"
+        self.launcher.write_text((HERE / "vivenotes").read_text().replace("/app/", f"{app}/"))
+        # A space on the way: each option must stay one argument.
+        self.cache_home = self.root / "cache home"
+        self.folder = self.cache_home / "vivenotes/aot"
+        self.home = self.root / "home"
+
+    def launch(self, shell="sh", fake=None, **env):
+        environment = {"PATH": os.environ["PATH"], "HOME": str(self.home), "XDG_CACHE_HOME": str(self.cache_home)}
+        environment.update(env)
+        if fake:
+            environment["FAKE_AOT"] = fake
+        result = subprocess.run([shutil.which(shell), str(self.launcher), "--debug"],
+                                env={k: v for k, v in environment.items() if v is not None},
+                                capture_output=True, text=True, check=True)
+        args = result.stdout.splitlines()
+        # Whatever happens, the app starts with its own arguments last.
+        self.assertEqual(["com.vivenotes.desktop.MainKt", "--debug"], args[-2:])
+        return args
+
+    def aot_options(self, args):
+        return [arg for arg in args if arg.startswith("-XX:")]
+
+    def contents(self):
+        """The folder's entries besides its .lock, which stays."""
+        return sorted(path.name for path in self.folder.iterdir() if path.name != ".lock") if self.folder.exists() else []
+
+    def hold(self, recording):
+        """Takes a recording's lock as its still running app does, until the test ends."""
+        recording.mkdir(parents=True)
+        lock = (recording / "lock").open("w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def shells(self):
+        # AppImage hosts' /bin/sh is often dash; the Flatpak runtime's is bash.
+        return ["sh"] + (["dash"] if shutil.which("dash") else [])
+
+    def test_first_launch_records_while_holding_the_recordings_lock_and_the_next_maps_it(self):
+        for shell in self.shells():
+            with self.subTest(shell=shell):
+                shutil.rmtree(self.folder, ignore_errors=True)
+                first = self.launch(shell, fake="finished")
+                options = self.aot_options(first)
+                self.assertEqual(1, len(options), first)
+                self.assertRegex(options[0], rf"^-XX:AOTCacheOutput={re.escape(str(self.folder))}/{self.KEY}\.[A-Za-z0-9]{{6}}/app\.aot$")
+                self.assertIn("lock: held", first)
+                self.assertLess(first.index(options[0]), first.index("-cp"))
+                self.assertIn(f"{self.KEY}.try1", self.contents())
+
+                second = self.launch(shell)
+                self.assertEqual([f"-XX:AOTCache={self.folder}/{self.KEY}.aot", "-XX:+VerifySharedSpaces"],
+                                 self.aot_options(second))
+                self.assertEqual([f"{self.KEY}.aot"], self.contents())
+                self.assertEqual("cache", (self.folder / f"{self.KEY}.aot").read_text())
+                self.assertEqual(self.aot_options(second), self.aot_options(self.launch(shell)))
+
+    def test_recordings_that_end_unfinished_are_removed_and_retried_three_times_at_most(self):
+        for attempt in [1, 2, 3]:
+            options = self.aot_options(self.launch(fake="unfinished"))
+            self.assertEqual(1, len(options))
+            self.assertTrue(options[0].startswith("-XX:AOTCacheOutput="))
+            self.assertIn(f"{self.KEY}.try{attempt}", self.contents())
+        self.assertEqual([], self.aot_options(self.launch(fake="unfinished")))
+        self.assertEqual([f"{self.KEY}.try1", f"{self.KEY}.try2", f"{self.KEY}.try3"], self.contents())
+
+    def test_a_cache_the_jvm_is_still_writing_is_neither_mapped_nor_removed(self):
+        self.hold(self.folder / f"{self.KEY}.Writes")
+        (self.folder / f"{self.KEY}.Writes/app.aot").write_text("half")
+        self.assertEqual([], self.aot_options(self.launch()))
+        self.assertEqual([f"{self.KEY}.Writes"], self.contents())
+        self.assertEqual("half", (self.folder / f"{self.KEY}.Writes/app.aot").read_text())
+
+    def test_other_builds_caches_and_ended_recordings_go_and_their_running_recordings_stay(self):
+        for name in [f"{self.OLD}.aot", f"{self.OLD}.try2", "stray"]:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            (self.folder / name).write_text("old")
+        (self.folder / f"{self.OLD}.Ended").mkdir()
+        (self.folder / f"{self.OLD}.Ended/app.aot").write_text("finished, but not this build's")
+        self.hold(self.folder / f"{self.OLD}.Runs")
+
+        self.assertTrue(self.aot_options(self.launch(fake="finished"))[0].startswith("-XX:AOTCacheOutput="))
+        recording = [name for name in self.contents() if name.startswith(f"{self.KEY}.") and not name.startswith(f"{self.KEY}.try")]
+        self.assertEqual(1, len(recording))
+        self.assertEqual(sorted([f"{self.OLD}.Runs", f"{self.KEY}.try1", *recording]), self.contents())
+
+        # Once this build has its cache, a launch that finds the folder untidy tidies it.
+        (self.folder / f"{self.OLD}.aot").write_text("old")
+        self.assertEqual(f"-XX:AOTCache={self.folder}/{self.KEY}.aot", self.aot_options(self.launch())[0])
+        self.assertEqual(sorted([f"{self.OLD}.Runs", f"{self.KEY}.aot"]), self.contents())
+
+    def test_without_a_usable_folder_or_key_the_app_starts_without_a_cache(self):
+        cases = {
+            "turned off": dict(VIVENOTES_AOT_CACHE="0"),
+            "no absolute home": dict(XDG_CACHE_HOME=None, HOME="relative"),
+            "no home": dict(XDG_CACHE_HOME=None, HOME=None),
+        }
+        for case, env in cases.items():
+            with self.subTest(case):
+                self.assertEqual([], self.aot_options(self.launch(**env)))
+                self.assertFalse(self.cache_home.exists())
+                self.assertFalse(self.home.exists())
+        self.cache_home.mkdir()
+        (self.cache_home / "vivenotes").write_text("a file where the folder would go")
+        with self.subTest("folder cannot be made"):
+            self.assertEqual([], self.aot_options(self.launch()))
+        for key in ["../../escape", "", "0123ABCD"]:
+            with self.subTest(key=key):
+                (self.helper / "aot-cache.key").write_text(key + "\n")
+                self.assertEqual([], self.aot_options(self.launch(XDG_CACHE_HOME=str(self.root / "elsewhere"))))
+                self.assertFalse((self.root / "elsewhere").exists())
+        (self.helper / "aot-cache.key").unlink()
+        with self.subTest("no key"):
+            self.assertEqual([], self.aot_options(self.launch(XDG_CACHE_HOME=str(self.root / "elsewhere"))))
+
+    def test_a_relative_cache_home_falls_back_to_the_home_folder_as_the_app_does(self):
+        options = self.aot_options(self.launch(XDG_CACHE_HOME="relative/cache"))
+        self.assertTrue(options[0].startswith(f"-XX:AOTCacheOutput={self.home}/.cache/vivenotes/aot/{self.KEY}."), options)
+
+    def test_without_flock_a_finished_cache_is_mapped_but_nothing_is_recorded_or_removed(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        for tool in ["mkdir", "mktemp", "mv", "rm"]:
+            (tools / tool).symlink_to(shutil.which(tool))
+        self.assertEqual([], self.aot_options(self.launch(PATH=str(tools))))
+        self.assertFalse(self.folder.exists())
+        self.folder.mkdir(parents=True)
+        (self.folder / f"{self.KEY}.aot").write_text("cache")
+        (self.folder / f"{self.OLD}.aot").write_text("old")
+        self.assertEqual([f"-XX:AOTCache={self.folder}/{self.KEY}.aot", "-XX:+VerifySharedSpaces"],
+                         self.aot_options(self.launch(PATH=str(tools))))
+        self.assertEqual(sorted([f"{self.OLD}.aot", f"{self.KEY}.aot"]), self.contents())
+
+    def test_key_covers_the_jvm_its_class_library_the_jars_and_the_launcher(self):
+        prefix = self.root / "prefix"
+        inputs = [prefix / "jbr/lib/server/libjvm.so", prefix / "jbr/lib/modules", prefix / "lib/0a-app.jar",
+                  prefix / "lib/1b-library.jar", prefix / "bin/vivenotes"]
+        for path in inputs:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(path.name)
+        launcher = inputs[-1]
+        key = build.aot_cache_key(prefix, launcher)
+        self.assertRegex(key, r"^[0-9a-f]{32}$")
+        self.assertEqual(key, build.aot_cache_key(prefix, launcher))
+        (prefix / "lib/libink.so").write_text("not on the classpath")
+        (prefix / "lib/vivenotes").mkdir()
+        self.assertEqual(key, build.aot_cache_key(prefix, launcher))
+        for path in inputs:
+            with self.subTest(changed=path.name):
+                original = path.read_text()
+                path.write_text(original + " changed")
+                self.assertNotEqual(key, build.aot_cache_key(prefix, launcher))
+                path.write_text(original)
+        (prefix / "lib/2c-added.jar").write_text("jar")
+        self.assertNotEqual(key, build.aot_cache_key(prefix, launcher))
+
+    def test_staging_puts_the_script_and_this_builds_key_where_the_launcher_reads_them(self):
+        prefix = self.root / "payload"
+        for path in [prefix / "jbr/lib/server/libjvm.so", prefix / "jbr/lib/modules", prefix / "lib/0a-app.jar"]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(path.name)
+        launcher = prefix / "bin/vivenotes"
+        launcher.parent.mkdir()
+        shutil.copy2(HERE / "vivenotes", launcher)
+        build.stage_aot_cache(prefix, launcher)
+        self.assertEqual(build.AOT_CACHE.read_bytes(), (prefix / "lib/vivenotes/aot-cache.sh").read_bytes())
+        self.assertEqual(build.aot_cache_key(prefix, launcher) + "\n", (prefix / "lib/vivenotes/aot-cache.key").read_text())
+        text = launcher.read_text()
+        self.assertIn(". /app/lib/vivenotes/aot-cache.sh\n", text)
+        self.assertIn("vive_aot_prepare /app/lib/vivenotes/aot-cache.key || :\n", text)
+        self.assertEqual(["/app/lib/*"], [path for path in re.findall(r"'(/app/lib/[^']*)'", text)])
 
 
 if __name__ == "__main__":

@@ -83,6 +83,7 @@ def stage(args, appdir):
         shutil.rmtree(unpacked)
     shutil.copy2(HERE / "AppRun", appdir / "AppRun")
     (appdir / "AppRun").chmod(0o755)
+    flatpak.stage_aot_cache(usr, appdir / "AppRun")
     stage_metadata(appdir, version, flatpak.release_date(flatpak.source_epoch()))
     flatpak.run("desktop-file-validate", appdir / f"{APP_ID}.desktop")
     flatpak.run("appstreamcli", "validate", "--no-net", usr / f"share/metainfo/{APP_ID}.metainfo.xml")

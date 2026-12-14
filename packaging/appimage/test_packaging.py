@@ -137,6 +137,36 @@ class AppImagePackagingTest(unittest.TestCase):
             self.assertIn("--add-opens=java.desktop/sun.awt.wl=ALL-UNNAMED", args)
             self.assertEqual(["--debug", "$(literal)", "two words"], args[-3:])
 
+    def test_launcher_records_then_maps_the_aot_cache_of_its_build_from_any_mount_point(self):
+        with tempfile.TemporaryDirectory() as folder:
+            appdir = Path(folder) / "mount point"
+            usr = appdir / "usr"
+            java = usr / "jbr/bin/java"
+            java.parent.mkdir(parents=True)
+            # Writes the cache when asked to record, as the JVM does when the app closes.
+            java.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\ncase $1 in -XX:AOTCacheOutput=*) printf cache > "${1#*=}" ;; esac\n')
+            java.chmod(0o755)
+            for path in [usr / "jbr/lib/server/libjvm.so", usr / "jbr/lib/modules", usr / "lib/0a-app.jar"]:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(path.name)
+            shutil.copy2(HERE / "AppRun", appdir / "AppRun")
+            build.flatpak.stage_aot_cache(usr, appdir / "AppRun")
+            key = (usr / "lib/vivenotes/aot-cache.key").read_text().strip()
+            cache = Path(folder) / "cache/vivenotes/aot"
+            env = {"PATH": os.environ["PATH"], "HOME": str(Path(folder) / "home"), "XDG_CACHE_HOME": str(Path(folder) / "cache")}
+
+            first = subprocess.run([str(appdir / "AppRun"), "--debug"], env=env, capture_output=True, text=True,
+                                   check=True).stdout.splitlines()
+            self.assertRegex(first[0], rf"^-XX:AOTCacheOutput={re.escape(str(cache))}/{key}\.[A-Za-z0-9]{{6}}/app\.aot$")
+            self.assertEqual("--enable-native-access=ALL-UNNAMED", first[1])
+            # The image mounts somewhere new at every launch: the cache belongs to the build, not the path.
+            moved = appdir.rename(Path(folder) / "another mount")
+            second = subprocess.run([str(moved / "AppRun"), "--debug"], env=env, capture_output=True, text=True,
+                                    check=True).stdout.splitlines()
+            self.assertEqual([f"-XX:AOTCache={cache}/{key}.aot", "-XX:+VerifySharedSpaces"], second[:2])
+            self.assertEqual(f"{moved}/usr/lib/*", second[second.index("-cp") + 1])
+            self.assertEqual(["com.vivenotes.desktop.MainKt", "--debug"], second[-2:])
+
     def runtime(self, folder, magic=b"AI\x02", sections=((".note", b"build"), (".upd_info", bytes(1024)))):
         """A 64-bit ELF laid out like the real runtime: its sections, their names, then the section table."""
         names = b"\0" + b"".join(name.encode() + b"\0" for name, _ in sections) + b".shstrtab\0"

@@ -12,6 +12,8 @@ import java.util.Arrays;
  */
 public final class AppImageSmoke {
     public static void premain(String options, Instrumentation instrumentation) {
+        // The app's helper JVMs (search workers, the graphics card check) inherit JAVA_TOOL_OPTIONS.
+        if (!System.getProperty("sun.java.command", "").startsWith("com.vivenotes.desktop.MainKt")) return;
         Thread probe = new Thread(() -> {
             try {
                 probe();

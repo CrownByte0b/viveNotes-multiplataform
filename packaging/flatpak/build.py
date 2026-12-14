@@ -25,6 +25,8 @@ JBR = ("https://cache-redirector.jetbrains.com/intellij-jbr/"
 UV = ("https://github.com/astral-sh/uv/releases/download/0.12.19/"
       "uv-x86_64-unknown-linux-gnu.tar.gz",
       "23bf5552d220e0842b65c862097b2ebaeba0064b74eda5e565e77fd25969d8c8")
+# Sourced by every Linux launcher: the JVM's ahead-of-time cache, recorded on the user's computer.
+AOT_CACHE = HERE / "aot-cache.sh"
 
 
 def run(*args):
@@ -79,6 +81,27 @@ def jar_notices(payload):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(source.read(name))
     (notices / "SHA256SUMS").write_text("\n".join(inventory) + "\n")
+
+
+def aot_cache_key(prefix, launcher):
+    """
+    What an AOT cache recorded by [launcher] from [prefix]'s jbr and lib depends on: the JVM, its
+    class library, the jars and the launcher's own options. A new key makes aot-cache.sh record a
+    new cache, so a changed build never maps classes of the old one.
+    """
+    jbr = prefix / "jbr/lib"
+    digest = hashlib.sha256()
+    for path in [jbr / "server/libjvm.so", jbr / "modules", *sorted((prefix / "lib").glob("*.jar")), launcher]:
+        digest.update(f"{sha256(path)}  {path.name}\n".encode())
+    return digest.hexdigest()[:32]
+
+
+def stage_aot_cache(prefix, launcher):
+    """Installs aot-cache.sh, which [launcher] sources, with the key of this build beside it."""
+    folder = prefix / "lib/vivenotes"
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(AOT_CACHE, folder / AOT_CACHE.name)
+    (folder / "aot-cache.key").write_text(aot_cache_key(prefix, launcher) + "\n")
 
 
 def stage_metadata(output, version, release_date):
@@ -138,6 +161,7 @@ def stage(args, output):
     (payload / "bin").mkdir(exist_ok=True)
     shutil.copy2(HERE / "vivenotes", payload / "bin/vivenotes")
     (payload / "bin/vivenotes").chmod(0o755)
+    stage_aot_cache(payload, payload / "bin/vivenotes")
     stage_metadata(output, version, release_date(source_epoch()))
     shutil.copy2(HERE / f"{APP_ID}.json", output)
     run("desktop-file-validate", payload / f"share/applications/{APP_ID}.desktop")

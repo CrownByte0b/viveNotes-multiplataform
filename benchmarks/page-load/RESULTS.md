@@ -1,4 +1,4 @@
-# Page and notebook load: results of P1–P4 — 2026-12-14
+# Page and notebook load: results of P1–P5 — 2026-12-14
 
 The "after" of [PLAN.md](PLAN.md). P1–P4 are commit `369c395` on `optimizer`. The benchmark,
 fixture, plan and run counts are the same as the before's ([USAGE.md](USAGE.md)). Raw medians
@@ -28,8 +28,10 @@ and settings:
 - **The one deliberate cost.** A page never read before gets its spelling marks 1.5 s later
   (P3b), so flipping through pages reads nothing. Each page is read once; later visits and
   relaunches reuse the stored reading.
-- **P5, measured only:** an AOT cache draws the reopened page at 0.55 s instead of 1.56 s. It is
-  a packaging change and is not done; see [P5](#p5-aot-cache-measured-not-implemented).
+- **P5, done for the AppImage and Flatpak:** the JVM's AOT cache, recorded on the user's computer
+  by the first launch of each build. Packaged launches then show the first page at 0.56 s instead
+  of 1.46 s, and the installers stay the same size. Windows is not done; see
+  [P5](#p5-aot-cache).
 - **P6 is not needed**: P1 already brings the largest page to 0.48 s.
 
 ## How it was measured
@@ -148,9 +150,9 @@ Columns as in PLAN.md: ms from the click, before → after, spelling on.
   (JetBrains Runtime on a private headless weston). The reopened page shows its ink, and the
   launch's own load of it is a cache hit.
 
-## P5: AOT cache, measured, not implemented
+## P5: AOT cache
 
-How it was measured:
+First measured on the benchmark, before choosing how to ship it:
 
 - The class and resource folders on the benchmark classpath were packed into jars, as in the
   packaged app: AOT caches only store classes from jars.
@@ -174,11 +176,48 @@ How it was measured:
 Most of the launch is cold-JVM work. With classes loaded, linked and profiled ahead of time,
 the reopened page is drawn about 1 s sooner. The longest frame drops from 369 ms to 93 ms.
 
-Doing it means a training run in each packaging job: AppImage and Flatpak (JetBrains Runtime)
-and Windows. Each cache must match its runtime build and jars exactly. Each package grows by the
-cache, 114 MB before compression.
+Shipping it would mean a training run in each packaging job and about 110 MB more in each
+package, since a cache only fits the runtime build and jars it was recorded with. Instead the
+user's computer records it:
+
+- The launchers (AppImage `AppRun`, both Flatpaks' `vivenotes`) source
+  `packaging/flatpak/aot-cache.sh`. The first launch of a build runs with `-XX:AOTCacheOutput`.
+  When that session ends, the JVM writes the cache to `$XDG_CACHE_HOME/vivenotes/aot` in the few
+  seconds after the window closes. Later launches map it with `-XX:AOTCache` and
+  `-XX:+VerifySharedSpaces`.
+- The build hashes the JVM, its class library, the jars and the launcher into the cache's key. A
+  changed build records a new cache and never maps the old one's classes. The AppImage's mount
+  point changes at every launch; the JVM accepts the moved jars.
+- The checksum check costs about 15 ms on a 99 MB cache. Without it, a cache damaged on disk
+  crashed the JVM at start (seen with a zero-filled cache); with it, the JVM skips the cache.
+- A recording still running is never touched. One that ended without a cache is retried at most
+  three times. Only the running build's cache is kept.
+
+The real AppDir (JBR 25.0.4.1, X11 on Xvfb, a fresh profile), launched by `AppRun` and closed
+once the page was ready. Five launches with the cache alternated with five with
+`VIVENOTES_AOT_CACHE=0`; medians:
+
+| Packaged launch, ms from start | no cache | AOT cache |
+| --- | ---: | ---: |
+| workspace ready | 549 | 427 |
+| page loaded | 1,460 | 563 |
+| text canvas ready | 1,563 | 593 |
+| process CPU by then | 4,600 | 2,070 |
+| resident memory, MB | 386 | 337 |
+
+The recording launch itself showed its page at 1,819 ms. Closing it took its window away at once
+(185 ms), and the process ended 3.4–3.8 s after the close request, once the 105 MB cache was
+written. Each later launch of that build is about 0.9 s faster. The smoke tests of the AppImage
+and of the release Flatpak launch the app twice and check that the second launch loads the app's
+classes from the cache. Both passed on X11 and on Wayland.
+
+JBR 25.0.4.1 prints four `[warning][aot]` lines when it maps the cache: it rejects its saved
+copies of two adapter stubs and makes them at launch. Turning that caching off
+(`-XX:-AOTAdapterCaching`) changed nothing measurable, but it is a diagnostic option that a later
+JBR may drop, and then the JVM would refuse to start, so the launchers leave it on.
 
 ## Not measured here
 
 As in PLAN.md: closed and cloud notebooks, Windows, machines without a usable graphics card,
-pen input during loads, and real GPU frame times. The Wayland check was functional, not timed.
+pen input during loads, and real GPU frame times. The Wayland check was functional, not timed, and
+so was the Flatpak's AOT cache: its smoke test proves the cache is recorded and mapped.

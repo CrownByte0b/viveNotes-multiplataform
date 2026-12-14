@@ -7,8 +7,9 @@ each change ([USAGE.md](USAGE.md)). Raw medians and settings:
 [`-spelling-off`](../results/2026-12-13-page-load-before-spelling-off) twin.
 
 **Status, 2026-12-14:** P1–P4 are done (`369c395`). Their results are in
-[RESULTS.md](RESULTS.md), against a before measured again the same day. P5 has been measured but
-not implemented. P6 is not needed.
+[RESULTS.md](RESULTS.md), against a before measured again the same day. P5 is done for the
+AppImage and both Flatpaks, with the cache recorded on the user's computer instead of shipped
+(below); Windows is not. P6 is not needed.
 
 ## In short
 
@@ -306,6 +307,10 @@ P4 for launch. P5 and P6 only if still needed.
   Wayland is a different runtime and needs its own cache.
 - **Expect.** The ~530 ms before the database opens and much of the ~350 ms first frame are cold
   JVM. Measure the gain before committing to it.
+- **Done differently (2026-12-14).** Shipping the cache would add about 110 MB to each package, so
+  the first launch of each build records it on the user's computer and later launches map it
+  (`packaging/flatpak/aot-cache.sh`, sourced by the AppImage's and both Flatpaks' launchers).
+  Windows is not done. Results: [RESULTS.md](RESULTS.md#p5-aot-cache).
 
 ### P6 — stream big pages without moves (only if P1 is not enough)
 

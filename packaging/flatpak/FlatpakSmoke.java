@@ -1,13 +1,20 @@
 import java.awt.EventQueue;
 import java.awt.Frame;
 import java.awt.event.WindowEvent;
+import java.lang.instrument.Instrumentation;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 
-/** Runs against the packaged jars inside the sandbox; never installed in the application. */
+/**
+ * A Java agent the smoke test attaches, through JAVA_TOOL_OPTIONS, to the installed app started by
+ * its own launcher inside the sandbox; never installed in the application. Its options name the
+ * window system the test asked for: x11 or wayland.
+ */
 public final class FlatpakSmoke {
-    public static void main(String[] args) throws Exception {
+    public static void premain(String options, Instrumentation instrumentation) throws Exception {
+        // The app's helper JVMs (search workers, the graphics card check) inherit JAVA_TOOL_OPTIONS.
+        if (!System.getProperty("sun.java.command", "").startsWith("com.vivenotes.desktop.MainKt")) return;
         String id = System.getenv("FLATPAK_ID");
         if (!"net.vivenotes.ViveNotes".equals(id)) throw new AssertionError("Missing Flatpak identity: " + id);
         Path data = Path.of(System.getenv("XDG_DATA_HOME"), "vivenotes");
@@ -20,15 +27,30 @@ public final class FlatpakSmoke {
         Files.writeString(config.resolve("ai.properties"), "deletedFormulaModels=UniMerNetSmall\n");
         if (new ProcessBuilder("/app/bin/uv", "--version").inheritIO().start().waitFor() != 0)
             throw new AssertionError("Bundled uv does not run");
-        if (Arrays.asList(args).contains("--x11")) {
+        if ("x11".equals(options)) {
             if (System.getenv("DISPLAY") == null) throw new AssertionError("No sandbox X11 display");
         } else if (System.getenv("WAYLAND_DISPLAY") == null) {
             throw new AssertionError("No sandbox Wayland display");
         }
-        Thread app = new Thread(() -> com.vivenotes.desktop.MainKt.main(args));
-        app.setUncaughtExceptionHandler((thread, error) -> { error.printStackTrace(); System.exit(1); });
-        app.start();
+        Thread probe = new Thread(() -> {
+            try {
+                probe(id, data);
+            } catch (Throwable error) {
+                error.printStackTrace();
+                Runtime.getRuntime().halt(1);
+            }
+        }, "flatpak-smoke");
+        probe.setDaemon(true);
+        probe.start();
+    }
+
+    private static void probe(String id, Path data) throws Exception {
         long deadline = System.nanoTime() + 45_000_000_000L;
+        // Main chooses the toolkit before AWT starts; touching AWT earlier would choose it instead.
+        while (System.getProperty("awt.toolkit.name") == null) {
+            if (System.nanoTime() > deadline) throw new AssertionError("The app never chose a toolkit");
+            Thread.sleep(100);
+        }
         while (System.nanoTime() < deadline) {
             Thread.sleep(200);
             Frame[] shown = new Frame[1];

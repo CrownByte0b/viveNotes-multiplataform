@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Launch the built AppImage through its runtime with disposable storage, then close it again."""
+"""
+Launch the built AppImage through its runtime with disposable storage, then close it again; twice:
+the first launch records the JVM's AOT cache and the second must load the app's classes from it.
+"""
 import argparse
 import importlib.util
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -15,6 +19,10 @@ MARKER = "APPIMAGE_SMOKE_WINDOW_OK"
 spec = importlib.util.spec_from_file_location("appimage_build", HERE / "build.py")
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
+# Its AOT cache checks.
+spec = importlib.util.spec_from_file_location("flatpak_smoke_test", HERE.parent / "flatpak/smoke_test.py")
+flatpak_smoke = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(flatpak_smoke)
 
 
 def agent(folder):
@@ -60,18 +68,35 @@ def main():
     (home / ".local/share/vivenotes/math_engine/removed").write_text("")
     (home / ".config/vivenotes").mkdir(parents=True)
     (home / ".config/vivenotes/ai.properties").write_text("deletedFormulaModels=UniMerNetSmall\n")
+    log = output / "smoke-test.log"
+    log.unlink(missing_ok=True)
+    key = (output / "AppDir/usr/lib/vivenotes/aot-cache.key").read_text().strip()
     with tempfile.TemporaryDirectory(prefix="probe-", dir=output) as folder:
         env = environment(home, agent(Path(folder)), args.wayland)
-        command = [str(images[0]), "--debug"] + ([] if args.wayland else ["--x11"])
-        log = output / "smoke-test.log"
-        with log.open("w") as stream:
-            result = subprocess.run(command, env=env, cwd=home, stdout=stream, stderr=subprocess.STDOUT, timeout=90)
-    text = log.read_text()
-    print(text)
+        launch(images[0], env, home, log, args.wayland, "first launch: records the AOT cache")
+        recorded = flatpak_smoke.recorded_cache(home / ".cache/vivenotes/aot", key)
+        classes = home / "class-load"
+        env["JAVA_TOOL_OPTIONS"] += " " + flatpak_smoke.class_logs(classes)
+        launch(images[0], env, home, log, args.wayland, "second launch: maps it")
+    flatpak_smoke.check_mapped(home / ".cache/vivenotes/aot", key, recorded, classes)
+
+
+def launch(image, env, home, log, wayland, title):
+    command = [str(image), "--debug"] + ([] if wayland else ["--x11"])
+    with log.open("a") as stream:
+        stream.write(f"== {title}\n")
+        stream.flush()
+        start = stream.tell()
+        result = subprocess.run(command, env=env, cwd=home, stdout=stream, stderr=subprocess.STDOUT, timeout=90)
+    with log.open() as stream:
+        stream.seek(start)
+        text = stream.read()
+    print(f"== {title}\n{text}")
     marker = next((line.split() for line in text.splitlines() if line.startswith(MARKER + " ")), None)
     if result.returncode or not marker or "[app] closed" not in text:
         raise SystemExit("AppImage UI smoke test failed")
-    if "Exception" in text or "Error:" in text:
+    # The JVM's own errors too, such as an AOT cache it cannot use: "[0.01s][error][aot] ...".
+    if "Exception" in text or "Error:" in text or re.search(r"\]\[error *\]\[", text):
         raise SystemExit("AppImage reported an error")
     mounts = Path("/proc/self/mounts").read_text().split()
     if marker[2] in mounts:

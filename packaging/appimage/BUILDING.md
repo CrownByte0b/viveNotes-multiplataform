@@ -29,12 +29,33 @@ downloaded tool. A `.sha256` file is written next to it. `--jbr-archive`, `--uv-
 The smoke test runs the real image through its runtime with a disposable `test-home`, kept offline
 by the same seeded math/model markers as the Flatpak smoke test. A Java agent compiled from
 `AppImageSmoke.java` and attached through `JAVA_TOOL_OPTIONS` checks the bundled JBR and uv, the
-window class and the database, then closes the window. The agent is never packaged. Pass `--wayland`
-to use the current `WAYLAND_DISPLAY` (point it at a disposable nested compositor) instead of X11.
+window class and the database, then closes the window. The agent is never packaged. It launches
+twice: the first launch must leave a finished start-up cache, and the second must load the app's
+classes from it (`-Xlog:class+load`). Pass `--wayland` to use the current `WAYLAND_DISPLAY` (point
+it at a disposable nested compositor) instead of X11.
 
 The GitHub **Linux AppImage** workflow runs manually and on `v*` tags: JVM tests, lint, build, the
 X11 smoke test, then an Actions artifact with the AppImage and its checksum. **Attach release
 artifacts** copies both into a manually saved release draft, as it does for the MSI and Flatpak.
+
+## Start-up cache
+
+The first launch of each build records which classes the app loads, and when that session ends
+the JVM writes an ahead-of-time cache of them (JDK 25; about 100 MB, written in the few seconds
+after the window closes) to `$XDG_CACHE_HOME/vivenotes/aot` (`~/.cache/vivenotes/aot`). Later
+launches of that build map it: on a fresh profile the first page showed after 0.56 s instead of
+1.46 s, with less than half the CPU. Nothing of it ships in the image. `AppRun` sources
+`usr/lib/vivenotes/aot-cache.sh` (`packaging/flatpak/aot-cache.sh`, shared with both Flatpaks),
+which names the cache after `usr/lib/vivenotes/aot-cache.key`: `build.py` hashes the JVM, its
+class library, the jars and `AppRun` into it. The cache therefore belongs to the build, not to the
+image's mount point, which changes at every launch, and a new build records again. Only the
+running build's cache is kept, and three recordings that end without one (a full disk, a session
+always cut short) stop the attempts for that build. `VIVENOTES_AOT_CACHE=0` turns it off; deleting
+the folder starts over.
+
+JBR 25.0.4.1 prints four `[warning][aot]` lines on each launch that maps the cache ("Failed to link
+AdapterHandlerEntry"). It rejects its saved copies of two adapter stubs and makes those at launch,
+as it does without a cache.
 
 ## Updates
 
