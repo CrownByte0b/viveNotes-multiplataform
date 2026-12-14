@@ -1,10 +1,17 @@
 package com.vivenotes.data
 
+import androidx.ink.brush.InputToolType
+import androidx.ink.strokes.MutableStrokeInputBatch
+import androidx.ink.strokes.Stroke
+import com.vivenotes.byteink.kit.ViveBrushes
+import com.vivenotes.byteink.kit.ViveInkCodec
+import com.vivenotes.byteink.kit.ViveInkTool
 import com.vivenotes.data.db.*
 import com.vivenotes.ink.InkCodec
 import com.vivenotes.ink.InkFixtures
 import com.vivenotes.ink.InkPageReader
 import com.vivenotes.ink.desktopGeometry
+import com.vivenotes.ink.toEntity
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import kotlin.test.*
@@ -105,6 +112,40 @@ class LoadedInkCacheTest {
         sharedBudget.load { snapshot(page = "a", rows = listOf(row().copy(pageId = "a"))) }
         sharedBudget.load { snapshot(page = "b", rows = listOf(row().copy(pageId = "b"))) }
         assertEquals(1, sharedBudget.retainedPages)
+    }
+
+    @Test
+    fun recentPagesOfSeveralNotebooksAreKeptButReusedOnlyInTheirOwnNotebook() = runTest {
+        val cache = LoadedInkCache(StandardTestDispatcher(testScheduler))
+        suspend fun load(page: String, book: String) = cache.load {
+            snapshot(listOf(row().copy(pageId = page)), page = page, owner = InkCacheOwner(null, book))
+        }
+        val pages = (1..12).map { load("page-$it", if (it % 2 == 0) "even" else "odd") }
+        assertEquals(12, cache.retainedPages)
+        assertSame(pages[0], load("page-1", "odd"))
+        load("page-13", "odd")
+        assertNotSame(pages[1], load("page-2", "even"), "the 13th page evicts the least recent")
+        assertNotSame(pages[4], load("page-5", "moved"), "a page now in another notebook is read again")
+        assertEquals(15, cache.fullLoads); assertEquals(1, cache.hits)
+    }
+
+    @Test
+    fun aDenseHandwrittenPageOfOverAMillionSamplesIsKept() = runTest {
+        val cache = LoadedInkCache(StandardTestDispatcher(testScheduler))
+        val tool = ViveInkTool(ViveBrushes.PRESSURE_PEN, 0, 0xff202020.toInt(), 2f)
+        val rows = List(4_200) { index ->
+            val inputs = MutableStrokeInputBatch().apply {
+                for (point in 0 until 300) add(InputToolType.MOUSE, index % 60 * 16f + point * .05f,
+                    index / 60 * 12f + point % 7, point.toLong())
+            }
+            ViveInkCodec.encodeStroke(Stroke(tool.brush, inputs), "dense-$index", "page", index,
+                ViveBrushes.PRESSURE_PEN, 0, false, 1).toEntity()
+        }
+        assertTrue(snapshot(rows).sourceWeight < 32L * 1024 * 1024, "only the samples are over the old budget")
+        val first = cache.load { snapshot(rows) }
+        assertEquals(1_260_000, first.desktopGeometry().sourceStrokes.sumOf { it.stroke.inputs.size })
+        assertSame(first, cache.load { snapshot(rows) })
+        assertEquals(1, cache.retainedPages); assertEquals(1, cache.hits)
     }
 
     @Test

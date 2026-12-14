@@ -61,15 +61,7 @@ internal class SearchInkIndex(
                         recognizer.recognize(ink.projections, layout, InkRecognitionSources().of(ink), previous)
                     } catch (cancelled: CancellationException) { throw cancelled
                     } catch (_: Exception) { null }
-                    // Ink that reads as nothing is kept only so it is not read again.
-                    val readable = regions.orEmpty().filter { it.hasReading }
-                    val row = InkTextEntity(pageId, InkTextRegionsCodec.encode(regions.orEmpty()), readable.size,
-                        readable.map { it.confidence }.average().takeUnless { it.isNaN() }?.toFloat() ?: 0f,
-                        layout.hash, ENGINE, when {
-                            regions == null -> InkTextStatus.Failed
-                            readable.isEmpty() -> InkTextStatus.Empty
-                            else -> InkTextStatus.Read
-                        }, began.elapsedNow().inWholeMilliseconds, System.currentTimeMillis())
+                    val row = row(pageId, regions, layout.hash, began.elapsedNow().inWholeMilliseconds)
                     writes.withLock { row.takeIf { this@SearchInkIndex.epoch == epoch && repository.saveInkText(it, key.generation) } }
                 }
             }
@@ -102,5 +94,18 @@ internal class SearchInkIndex(
     companion object {
         // /2: regions carry their words, matched to their strokes, and the fingerprints of their ink.
         const val ENGINE = "${DesktopContentSearch.IMAGE_ENGINE}/ink-lines/2"
+
+        /** A page's reading as it is stored, by Search and the spelling checker alike; null [regions] when it failed. */
+        internal fun row(pageId: String, regions: List<InkTextRegion>?, layoutHash: String, durationMs: Long): InkTextEntity {
+            // Ink that reads as nothing is kept only so it is not read again.
+            val readable = regions.orEmpty().filter { it.hasReading }
+            return InkTextEntity(pageId, InkTextRegionsCodec.encode(regions.orEmpty()), readable.size,
+                readable.map { it.confidence }.average().takeUnless { it.isNaN() }?.toFloat() ?: 0f,
+                layoutHash, ENGINE, when {
+                    regions == null -> InkTextStatus.Failed
+                    readable.isEmpty() -> InkTextStatus.Empty
+                    else -> InkTextStatus.Read
+                }, durationMs, System.currentTimeMillis())
+        }
     }
 }

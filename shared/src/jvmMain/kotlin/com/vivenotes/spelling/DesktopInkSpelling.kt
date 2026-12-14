@@ -8,9 +8,12 @@ import com.vivenotes.ai.InkTextRegion
 import com.vivenotes.ai.InkTextRegionsCodec
 import com.vivenotes.ai.inkPageLayout
 import com.vivenotes.byteink.kit.PageStroke
+import com.vivenotes.data.db.InkTextEntity
+import com.vivenotes.data.db.InkTextStatus
 import com.vivenotes.diagnostics.DebugLog
 import com.vivenotes.ink.DesktopInkPage
 import com.vivenotes.ink.desktopGeometry
+import com.vivenotes.model.ink.InkPage
 import com.vivenotes.search.SearchInkIndex
 import com.vivenotes.workspace.PageSummary
 import com.vivenotes.workspace.WorkspaceState
@@ -43,10 +46,14 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
 /**
- * Spell checks the handwriting on the open page, as Android's editor does: the page is read once it
- * opens and again once the writing has paused for [settle], reusing every line and word whose ink is
- * unchanged, so only what changed goes through the recognizer. The editor never stores its readings;
- * Search keeps its own, and lends its last one for the page as a start.
+ * Spell checks the handwriting on the open page, as Android's editor does: the page is read again
+ * once the writing has paused for [settle], reusing every line and word whose ink is unchanged, so
+ * only what changed goes through the recognizer.
+ *
+ * A page read before, here or by Search, is checked as soon as it opens, starting from that reading.
+ * A page never read waits [settle] first as well, so paging through pages reads none of them. A
+ * reading of the page's ink as stored is kept as the page's reading: Search finds its words, and the
+ * next launch reads nothing that has not changed. A reading of unsaved writing is never kept.
  *
  * Marks stay on screen while a new reading is under way, except near the ink that changed.
  */
@@ -62,8 +69,10 @@ class DesktopInkSpelling internal constructor(
     private val dispatcher: CoroutineDispatcher,
     private val settle: Duration,
     private val log: DebugLog,
+    /** Keeps a reading of a page's stored ink as the page's reading; false once storage holds other ink. */
+    private val keepReading: suspend (row: InkTextEntity, ink: InkPage) -> Boolean = { _, _ -> false },
 ) : InkSpelling {
-    /** The app's checker over [workspace], starting from Search's readings in [repository]. */
+    /** The app's checker over [workspace], sharing its page readings with Search's in [repository]. */
     constructor(
         spelling: HandwritingSpelling,
         workspace: StateFlow<WorkspaceState?>,
@@ -71,16 +80,25 @@ class DesktopInkSpelling internal constructor(
         repository: com.vivenotes.data.NotesRepository,
         scope: CoroutineScope,
         log: DebugLog,
-    ) : this(spelling, workspace, engine, { pageId ->
-        repository.lastInkReading(pageId)?.let { StoredReading(it.engine, it.layoutHash, it.regionsJson) }
-    }, scope, Dispatchers.Default, SETTLE, log)
+    ) : this(spelling, workspace, engine, { pageId -> repository.lastInkReading(pageId)?.let(StoredReading::of) },
+        scope, Dispatchers.Default, SETTLE, log, { row, ink -> repository.saveInkReading(row, ink) })
 
-    internal data class StoredReading(val engine: String, val layoutHash: String, val regionsJson: String)
+    internal data class StoredReading(val engine: String, val layoutHash: String, val regionsJson: String, val status: InkTextStatus) {
+        companion object {
+            fun of(row: InkTextEntity) = StoredReading(row.engine, row.layoutHash, row.regionsJson, row.status)
+        }
+    }
+
+    /** A stored reading of a page's layout; [current] when the page's ink has not changed since. */
+    private class Saved(val regions: List<InkTextRegion>, val current: Boolean)
 
     private data class OpenPage(val pageId: String, val layout: InkPageLayout)
 
-    /** The open page's ink once it has loaded. */
-    private data class LiveInk(val pageId: String, val ink: DesktopInkPage) {
+    /**
+     * The open page's ink once it has loaded: [source] as the workspace holds it, laid out as [ink].
+     * Compared by identity: comparing two pages of ink stroke by stroke would cost more than reading.
+     */
+    private class LiveInk(val pageId: String, val source: InkPage, val ink: DesktopInkPage) {
         val strokes: List<PageStroke> get() = ink.projections
     }
 
@@ -109,7 +127,7 @@ class DesktopInkSpelling internal constructor(
         .distinctUntilChanged()
 
     private val live: StateFlow<LiveInk?> = selected
-        .map { page -> page?.takeIf { it.inkReady }?.ink?.let { LiveInk(page.id, it.desktopGeometry()) } }
+        .map { page -> page?.takeIf { it.inkReady }?.ink?.let { LiveInk(page.id, it, it.desktopGeometry()) } }
         .distinctUntilChanged { a, b -> a?.pageId == b?.pageId && a?.ink === b?.ink }
         .stateIn(scope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), null)
 
@@ -119,32 +137,56 @@ class DesktopInkSpelling internal constructor(
 
     private fun readings(page: OpenPage): Flow<Reading> = flow {
         emit(Reading(page, null))
-        var previous = synchronized(recent) { recent[page] } ?: stored(page)
+        val saved = stored(page)
+        val remembered = synchronized(recent) { recent[page] }
+        var previous = remembered ?: saved?.regions.orEmpty()
+        val readBefore = remembered != null || saved != null
+        // Storage already holds the reading of the ink the page opens with.
+        var kept = saved?.current == true
         var opened = true
-        emitAll(live.filter { it?.pageId == page.pageId }.distinctUntilChanged().transformLatest { current ->
+        emitAll(live.filter { it?.pageId == page.pageId }.distinctUntilChanged { a, b -> a?.ink === b?.ink }.transformLatest { current ->
             val ink = current!!.ink
             if (!opened) {
                 emit(Reading(page, null))
                 delay(settle)
+            } else if (!readBefore && ink.projections.isNotEmpty()) {
+                delay(settle)
             }
             opened = false
+            val began = TimeSource.Monotonic.markNow()
             val regions = read(page, ink, previous) ?: return@transformLatest
             previous = regions
             synchronized(recent) { recent[page] = regions }
             emit(Reading(page, regions))
+            if (!kept && ink.projections.isNotEmpty()) keep(page, current.source, regions, began.elapsedNow())
+            kept = false
         })
     }
 
-    /** Search's last reading of [page], over its layout, stale or not: unchanged lines keep it. */
-    private suspend fun stored(page: OpenPage): List<InkTextRegion> = try {
+    /** The last stored reading of [page] over its layout, stale or not: unchanged lines keep it. */
+    private suspend fun stored(page: OpenPage): Saved? = try {
         storedReading(page.pageId)
-            ?.takeIf { it.engine == SearchInkIndex.ENGINE && it.layoutHash == page.layout.hash }
-            ?.let { InkTextRegionsCodec.decode(it.regionsJson) }.orEmpty()
+            ?.takeIf { it.engine == SearchInkIndex.ENGINE && it.layoutHash == page.layout.hash && it.status != InkTextStatus.Failed }
+            ?.let { Saved(InkTextRegionsCodec.decode(it.regionsJson), current = it.status != InkTextStatus.Stale) }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
         log.failure("spelling", "stored reading", error)
-        emptyList()
+        null
+    }
+
+    /** Keeps [regions], read from [ink], as the page's reading while [ink] is still the page's stored ink. */
+    private fun keep(page: OpenPage, ink: InkPage, regions: List<InkTextRegion>, took: Duration) {
+        scope.launch(dispatcher) {
+            try {
+                val row = SearchInkIndex.row(page.pageId, regions, page.layout.hash, took.inWholeMilliseconds)
+                if (keepReading(row, ink)) log.event("spelling") { "reading kept: regions=${regions.size}" }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                log.failure("spelling", "keep reading", error)
+            }
+        }
     }
 
     private suspend fun read(page: OpenPage, ink: DesktopInkPage, previous: List<InkTextRegion>): List<InkTextRegion>? =

@@ -6,6 +6,7 @@ import com.vivenotes.workspace.InkPenSettings
 import com.vivenotes.workspace.InkSettings
 import com.vivenotes.data.NotesLibrary
 import com.vivenotes.data.InkEdit
+import com.vivenotes.data.InkSource
 import com.vivenotes.data.InkWriter
 import com.vivenotes.data.PageLoad
 import com.vivenotes.data.db.InkStrokeEntity
@@ -17,6 +18,7 @@ import com.vivenotes.workspace.InputSettings
 import com.vivenotes.workspace.KeyBindings
 import com.vivenotes.workspace.KeyChord
 import com.vivenotes.workspace.InkTool
+import com.vivenotes.workspace.LastPage
 import com.vivenotes.workspace.PageContent
 import com.vivenotes.workspace.ShortcutAction
 import com.vivenotes.workspace.ShortcutKey
@@ -46,6 +48,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -341,6 +344,39 @@ class DesktopNotesTest {
         assertEquals(added.selectedPageId, openPage(reopened).selectedPageId)
         close(reopened)
         again.cancel()
+    }
+
+    /** The page a launch reopens has its ink read while the window is built, and decoded only once. */
+    @Test
+    fun theReopenedPagesInkIsReadAheadOfTheWindowAndHandedToIt() = runBlocking<Unit> {
+        val file = File(directory, "config/last-page.properties")
+        val last = NotesLibrary.open(directory).use { library ->
+            val repo = library.repository
+            val section = repo.createSection(repo.createNotebook("Notebook"), "Section")
+            val page = repo.createPage(section, "Page")
+            repo.addStroke(inkRow(page))
+            LastPage(section, page)
+        }
+        LastPageFile(file).save(last)
+        val library = NotesLibrary.open(directory)
+        val reads = java.util.Collections.synchronizedList(mutableListOf<InkPage>())
+        val counting = object : InkSource {
+            override suspend fun loadInk(pageId: String) = library.repository.loadInk(pageId).also { reads += it }
+        }
+        val ui = CoroutineScope(coroutineContext + SupervisorJob())
+        val notes = DesktopNotes(library, ui, inkSource = counting, lastPageStore = LastPageFile(file))
+        withTimeout(10_000) { while (reads.isEmpty()) delay(10) }
+        assertEquals(listOf(last.pageId), reads.map { it.pageId }, "read before the window starts")
+
+        notes.start()
+        val opened = withTimeout(10_000) {
+            notes.session.state.first { it?.selectedPageId == last.pageId && it?.selectedPage?.ink != null }!!
+        }
+        assertEquals(2, reads.size)
+        assertSame(reads[0], reads[1], "the window's read found the ink already decoded")
+        assertSame(reads[0], opened.selectedPage!!.ink)
+        close(notes)
+        ui.cancel()
     }
 
     @Test

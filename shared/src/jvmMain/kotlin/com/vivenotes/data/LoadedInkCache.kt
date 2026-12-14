@@ -74,13 +74,19 @@ private fun sameStroke(a: InkStrokeEntity, b: InkStrokeEntity): Boolean =
         a.enc == b.enc && a.createdAt == b.createdAt && a.groupId == b.groupId && a.deletedAt == b.deletedAt &&
         a.points.contentEquals(b.points)
 
-/** Bounded authoritative snapshots, never a replacement for reading storage on a page visit. */
+/**
+ * Bounded authoritative snapshots, never a replacement for reading storage on a page visit.
+ *
+ * It keeps the last [maxPages] pages read, of any of the account's notebooks, so going back to a
+ * recent page skips decoding it again. A dense handwritten page holds over a million input samples
+ * (~127 a stroke), so [maxSamples] leaves room for several.
+ */
 internal class LoadedInkCache(
     private val cpu: CoroutineDispatcher = Dispatchers.Default,
-    private val maxPages: Int = 2,
+    private val maxPages: Int = 12,
     private val maxRows: Int = 80_000,
     private val maxSourceWeight: Long = 32L * 1024 * 1024,
-    private val maxSamples: Long = 1_000_000,
+    private val maxSamples: Long = 4_000_000,
     private val maxProjections: Int = 120_000,
 ) : AutoCloseable {
     private class Entry(val stored: StoredInkSnapshot, val page: InkPage) {
@@ -95,7 +101,7 @@ internal class LoadedInkCache(
     }
     private val lane = Mutex()
     private val entries = LinkedHashMap<String, Entry>()
-    private var owner: InkCacheOwner? = null
+    private var account: String? = null
     private var closed = false
     internal var fullLoads = 0
         private set
@@ -113,9 +119,11 @@ internal class LoadedInkCache(
             currentCoroutineContext().ensureActive()
             val previous = synchronized(entries) {
                 check(!closed)
-                if (owner != stored.owner || stored.owner == null) entries.clear()
-                owner = stored.owner
-                entries.remove(stored.pageId)
+                // Another account's ink is never kept; neither is anything once a page is unavailable.
+                if (stored.owner == null || stored.owner.accountId != account) entries.clear()
+                account = stored.owner?.accountId
+                // A page is reused only under the notebook it was read in.
+                entries.remove(stored.pageId)?.takeIf { it.stored.owner == stored.owner }
             }
             val compatible = previous != null && stored.sameOperations(previous.stored) && stored.hasPrefix(previous.stored)
             val loaded = when {
@@ -157,6 +165,6 @@ internal class LoadedInkCache(
     override fun close() = synchronized(entries) {
         closed = true
         entries.clear()
-        owner = null
+        account = null
     }
 }

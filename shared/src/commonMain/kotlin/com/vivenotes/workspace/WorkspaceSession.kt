@@ -21,6 +21,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -1027,6 +1028,20 @@ class WorkspaceSession(
             bodyObservationPage = pageId
             val first = CompletableDeferred<PageLoad?>()
             var latest: PageLoad? = null
+            // The ink is read alongside the text, and shown once the text is. A failure is kept for
+            // the page to report, so the session's scope never fails with it.
+            val seen = remoteInkGeneration(pageId)
+            val ink = inkSource?.let { source ->
+                scope.async {
+                    try {
+                        Result.success(source.loadInk(pageId))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Result.failure(failure)
+                    }
+                }
+            }
             bodyObservation = scope.launch {
                 try {
                     store.observeDoc(pageId).collect { load ->
@@ -1045,22 +1060,26 @@ class WorkspaceSession(
                 }
             }
             val load = attempt(Strings.this_page_could_not_be_opened) { first.await(); latest }
-            if (loading[pageId] !== request) return@enqueue
-            if (loading[pageId] === request) loading.remove(pageId)
+            if (loading[pageId] !== request) {
+                ink?.cancel()
+                return@enqueue
+            }
+            loading.remove(pageId)
             if (load != null) {
                 log.event("storage") { "page loaded (${if (load is PageLoad.Loaded) "editable" else "unreadable"})" }
                 if (load is PageLoad.Unreadable) log.failure("storage", "page decode", load.cause)
                 accept(pageId, load)
-                if (load is PageLoad.Loaded && inkSource != null) {
-                    val seen = remoteInkGeneration(pageId)
-                    attempt(Strings.this_page_s_ink_could_not_be_read) { inkSource.loadInk(pageId) }
-                        ?.let {
-                            if (bodyObservationToken !== token) return@let
-                            acceptInk(pageId, it)
-                            if (current.value?.selectedPageId == pageId) absorbedInkGeneration = seen
-                        }
-                }
             }
+            if (load !is PageLoad.Loaded || ink == null) {
+                ink?.cancel()
+                return@enqueue
+            }
+            attempt(Strings.this_page_s_ink_could_not_be_read) { ink.await().getOrThrow() }
+                ?.let {
+                    if (bodyObservationToken !== token) return@let
+                    acceptInk(pageId, it)
+                    if (current.value?.selectedPageId == pageId) absorbedInkGeneration = seen
+                }
         }
     }
 

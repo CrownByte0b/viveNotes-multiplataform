@@ -55,6 +55,9 @@ data class DeletionPurgeResult(
         get() = inkErases + inkMoves + inkStrokes + notebooks + sections + pages
 }
 
+/** Ink as [NotesRepository.loadInk] handed it out, held weakly, and the reading generation it was read at. */
+private class LoadedInkGeneration(val ink: java.lang.ref.WeakReference<InkPage>, val generation: Long)
+
 /**
  * Notebooks, pages, their bodies, history and ink, over [NotesDatabase].
  *
@@ -90,6 +93,10 @@ class NotesRepository(
     private val sync = db.syncDao()
     private val documentDecodes = DecodedDocumentCache()
     internal val loadedInk = LoadedInkCache(cpu)
+    /** The ink [loadInk] last handed out for each recent page, and the reading generation it was read at. */
+    private val inkGenerations = object : LinkedHashMap<String, LoadedInkGeneration>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LoadedInkGeneration>) = size > 64
+    }
     private val checkpointWindows = LinkedHashMap<String, Long>()
 
     /** Deterministic integration seam; invoked on [cpu], with no Room lease or transaction held. */
@@ -262,6 +269,18 @@ class NotesRepository(
         val page = pages.byId(row.pageId)
         if (page == null || page.deletedAt != null || inkText.generation(row.pageId) != expectedGeneration) false
         else { inkText.upsert(row); true }
+    }
+
+    /**
+     * Keeps [row], a reading of [ink], as its page's reading: only if [ink] is the very ink
+     * [loadInk] last handed out for the page and storage has not changed since. Ink edited in
+     * memory, or read before a later change, keeps nothing.
+     */
+    suspend fun saveInkReading(row: com.vivenotes.data.db.InkTextEntity, ink: InkPage): Boolean {
+        val generation = synchronized(inkGenerations) {
+            inkGenerations[row.pageId]?.takeIf { it.ink.get() === ink }?.generation
+        } ?: return false
+        return saveInkText(row, generation)
     }
 
     suspend fun retryFailedInkText() = inkText.deleteFailed()
@@ -1013,17 +1032,28 @@ class NotesRepository(
         }
     }
 
-    override suspend fun loadInk(pageId: String): InkPage = loadedInk.load {
-        db.useReaderConnection { connection -> connection.deferredTransaction {
-            val page = pages.byId(pageId)
-            val section = page?.let { sections.byId(it.sectionId) }
-            val notebook = section?.let { notebooks.byId(it.notebookId) }
-            val available = page != null && page.deletedAt == null && section?.deletedAt == null &&
-                notebook != null && notebook.deletedAt == null && notebook.closedAt == null &&
-                notebook.cloudOnlyAt == null && localMetadata.value(deferredNotebookContentKey(notebook.id)) == null
-            StoredInkSnapshot(pageId, if (available) InkCacheOwner(sync.state()?.accountId, notebook.id) else null,
-                inkFor(pageId), partialErasesFor(pageId), inkMovesFor(pageId), latestInkOperationAt(pageId))
-        } }
+    override suspend fun loadInk(pageId: String): InkPage {
+        var generation: Long? = null
+        val ink = loadedInk.load {
+            db.useReaderConnection { connection -> connection.deferredTransaction {
+                val page = pages.byId(pageId)
+                val section = page?.let { sections.byId(it.sectionId) }
+                val notebook = section?.let { notebooks.byId(it.notebookId) }
+                val available = page != null && page.deletedAt == null && section?.deletedAt == null &&
+                    notebook != null && notebook.deletedAt == null && notebook.closedAt == null &&
+                    notebook.cloudOnlyAt == null && localMetadata.value(deferredNotebookContentKey(notebook.id)) == null
+                // Read with the ink, so a reading of this ink is kept only while storage still holds it.
+                generation = if (available) inkText.generation(pageId) else null
+                StoredInkSnapshot(pageId, if (available) InkCacheOwner(sync.state()?.accountId, notebook.id) else null,
+                    inkFor(pageId), partialErasesFor(pageId), inkMovesFor(pageId), latestInkOperationAt(pageId))
+            } }
+        }
+        synchronized(inkGenerations) {
+            val read = generation
+            if (read == null) inkGenerations.remove(pageId)
+            else inkGenerations[pageId] = LoadedInkGeneration(java.lang.ref.WeakReference(ink), read)
+        }
+        return ink
     }
 
     internal fun releaseLoadedInk() = loadedInk.close()

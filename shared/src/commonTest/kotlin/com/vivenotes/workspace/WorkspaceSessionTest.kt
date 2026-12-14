@@ -4,7 +4,9 @@ import com.vivenotes.data.PageLoad
 import com.vivenotes.data.InkEdit
 import com.vivenotes.data.InkSource
 import com.vivenotes.data.PendingInkEdit
+import com.vivenotes.data.NotesStore
 import com.vivenotes.diagnostics.DebugLog
+import com.vivenotes.localization.Strings
 import com.vivenotes.model.Block
 import com.vivenotes.model.Outline
 import com.vivenotes.model.PageDoc
@@ -16,7 +18,10 @@ import com.vivenotes.model.ink.VisibleInkStroke
 import com.vivenotes.richtext.TextSelection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -425,6 +430,110 @@ class WorkspaceSessionTest {
         assertNull(session.state.value!!.selectedSection!!.pages.first { it.id == limits }.ink)
         session.flush()
         assertTrue(store.saves.isEmpty())
+    }
+
+    @Test
+    fun inkIsReadAlongsideTheTextAndShownOnlyOnceTheTextIs() = runTest {
+        val text = CompletableDeferred<Unit>()
+        val observing = object : NotesStore by store {
+            override fun observeDoc(pageId: String): Flow<PageLoad> = flow {
+                text.await()
+                store.observeDoc(pageId).collect { emit(it) }
+            }
+        }
+        val reads = mutableListOf<String>()
+        val source = object : InkSource {
+            override suspend fun loadInk(pageId: String): InkPage {
+                reads += pageId
+                return InkPage(pageId, listOf(stroke("ink")))
+            }
+        }
+        val session = WorkspaceSession(observing, backgroundScope, { "created $it" }, inkSource = source)
+        session.start()
+        runCurrent()
+        assertEquals(listOf(limits), reads, "the ink is read while the text still is")
+        val waiting = session.state.value!!.selectedPage!!
+        assertEquals(PageContent.Unloaded, waiting.content)
+        assertNull(waiting.ink)
+
+        text.complete(Unit)
+        runCurrent()
+        val page = session.state.value!!.selectedPage!!
+        assertEquals("limits", page.body)
+        assertEquals(listOf("ink"), page.ink!!.strokes.map { it.id })
+        assertTrue(page.inkReady)
+        assertEquals(listOf(limits), reads)
+    }
+
+    @Test
+    fun leavingAPageWhileItsTextIsReadStopsItsInkRead() = runTest {
+        val text = CompletableDeferred<Unit>()
+        var holdFirst = true
+        val observing = object : NotesStore by store {
+            override fun observeDoc(pageId: String): Flow<PageLoad> = flow {
+                if (pageId == limits && holdFirst) { holdFirst = false; text.await() }
+                store.observeDoc(pageId).collect { emit(it) }
+            }
+        }
+        val stopped = mutableListOf<String>()
+        val source = object : InkSource {
+            override suspend fun loadInk(pageId: String): InkPage {
+                if (pageId == limits) try { awaitCancellation() } finally { stopped += pageId }
+                return InkPage(pageId, listOf(stroke("$pageId-ink")))
+            }
+        }
+        val session = WorkspaceSession(observing, backgroundScope, { "created $it" }, inkSource = source)
+        session.start()
+        runCurrent()
+        session.update { it.selectPage(series) }
+        runCurrent()
+        assertEquals(listOf(limits), stopped)
+        val page = session.state.value!!.selectedPage!!
+        assertEquals("series", page.body)
+        assertEquals(listOf("$series-ink"), page.ink!!.strokes.map { it.id })
+        assertNull(session.state.value!!.storageError)
+    }
+
+    @Test
+    fun aPageWhoseTextCannotBeReadShowsNoInkAndNoInkError() = runTest {
+        val source = object : InkSource {
+            override suspend fun loadInk(pageId: String): InkPage = InkPage(pageId, listOf(stroke("ink")))
+        }
+        store.storeBody(limits, PageLoad.Unreadable("{", IllegalStateException("not a page")))
+        val unreadable = WorkspaceSession(store, backgroundScope, { "created $it" }, inkSource = source)
+        unreadable.start()
+        runCurrent()
+        assertEquals(PageContent.Unreadable, unreadable.state.value!!.selectedPage!!.content)
+        assertNull(unreadable.state.value!!.selectedPage!!.ink)
+        assertNull(unreadable.state.value!!.storageError)
+
+        val failing = object : NotesStore by store {
+            override fun observeDoc(pageId: String): Flow<PageLoad> = flow { error("The disk is gone") }
+        }
+        val failed = WorkspaceSession(failing, backgroundScope, { "created $it" }, inkSource = source)
+        failed.start()
+        runCurrent()
+        assertNull(failed.state.value!!.selectedPage!!.ink)
+        assertTrue(failed.state.value!!.storageError!!.startsWith(Strings.this_page_could_not_be_opened))
+    }
+
+    @Test
+    fun anInkReadFailureShowsTheTextWithTheInkErrorAndTheSessionCarriesOn() = runTest {
+        val source = object : InkSource {
+            override suspend fun loadInk(pageId: String): InkPage =
+                if (pageId == limits) error("Broken ink") else InkPage(pageId, listOf(stroke("ink")))
+        }
+        val session = WorkspaceSession(store, backgroundScope, { "created $it" }, inkSource = source)
+        session.start()
+        runCurrent()
+        val state = session.state.value!!
+        assertEquals("limits", state.selectedPage!!.body)
+        assertNull(state.selectedPage!!.ink)
+        assertTrue(state.storageError!!.startsWith(Strings.this_page_s_ink_could_not_be_read))
+
+        session.update { it.selectPage(series) }
+        runCurrent()
+        assertEquals(listOf("ink"), session.state.value!!.selectedPage!!.ink!!.strokes.map { it.id })
     }
 
     @Test

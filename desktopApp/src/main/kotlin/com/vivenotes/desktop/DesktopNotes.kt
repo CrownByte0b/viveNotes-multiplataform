@@ -140,12 +140,31 @@ internal class DesktopNotes(
         private set
     var inkSettings by mutableStateOf(inkStore?.load() ?: InkSettings())
         private set
+    /** The page this launch reopens, as the last one left it. */
+    private val lastPage = lastPageStore?.load()
+
+    init {
+        // Its ink is read while the window is built: the window's own read then finds it decoded.
+        lastPage?.let { page ->
+            scope.launch(Dispatchers.Default) {
+                try {
+                    inkSource.loadInk(page.pageId)
+                    log.event("storage") { "last page's ink read ahead" }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    log.failure("storage", "read the last page's ink ahead", error)
+                }
+            }
+        }
+    }
+
     val session = WorkspaceSession(library.repository, CoroutineScope(scope.coroutineContext + sessionJob), ::formatCreated,
         updatedLabel = { formatUpdated(it) }, editorDefaults = editorDefaults,
         shapeSettings = shapeSettings, inkSettings = inkSettings, log = log, inkSource = inkSource,
         maySeedStarter = sync?.accounts?.let { accounts -> { accounts.maySeedStarter() } },
         remoteInk = sync?.accounts?.remoteInk, notebookCloud = sync?.notebookCloud,
-        lastPage = lastPageStore?.load(), onLastPage = ::rememberLastPage,
+        lastPage = lastPage, onLastPage = ::rememberLastPage,
         lastPageDelayMillis = lastPageDelay.inWholeMilliseconds)
 
     /**
