@@ -1,0 +1,38 @@
+{
+  "label": "before-recheck",
+  "capturedAt": "2026-12-14T08:07:40.536470+00:00",
+  "commit": "3e36b0a8c1ef2ceb7d1b4ff1d09a204f5505a716",
+  "dirtyFiles": [],
+  "runs": 5,
+  "spelling": "on",
+  "display": ":147",
+  "java": "azul_systems__inc_-27-amd64-linux.2",
+  "planSha256": "70feed4511529d4ff33eb5fdc92d1cc2cb5dd04f0b7d638638737a0ab10e2d6e",
+  "fixtureNotesDbSha256": "5507c721f5d8b4a7affdf53f7b7ebb2888b6e1c0676a501be5cdcd3b4f45c80d",
+  "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+  "kernel": "7.3.8-200.fc44.x86_64",
+  "jvmArgs": [],
+  "relaunch": true,
+  "plan": {
+    "launchPage": "ink-2512",
+    "cycles": 2,
+    "quietMillis": 500,
+    "steps": [
+      "page ink-1497 same section",
+      "page ink-2512 back",
+      "section chapter-3 first page ink-211",
+      "page ink-1942 text-12k",
+      "page ink-826 text-11k",
+      "section other notebook first page empty",
+      "page ink-9555",
+      "section other section first page ink-115",
+      "page pictures-3 rich text",
+      "section chapter-2 first page ink-578",
+      "page ink-901 text-15k",
+      "section chapter-5 first page ink-686",
+      "page ink-2512"
+    ]
+  },
+  "runtime": "27+35",
+  "processors": 24
+}

@@ -79,6 +79,19 @@ python3 benchmarks/page-load/run.py compare build/perf-load/captures/before buil
 python3 benchmarks/page-load/run.py publish build/perf-load/captures/after benchmarks/results/<date>-page-load-after
 ```
 
+Capture the before and the after on the same day. The machine's speed drifts: on 2026-12-14
+the JVM reached `main()` 10% later than the day before, with no code change. To capture an
+earlier commit's before again, use a worktree next to the repository. There, the build finds
+the OneNote converter at the same `../converter/vive-converter`:
+
+```sh
+git worktree add --detach ../vive-before <base-commit>
+mkdir -p ../vive-before/build/perf-load && cp -al build/perf-load/fixture ../vive-before/build/perf-load/
+(cd ../vive-before && python3 benchmarks/page-load/run.py capture --label before --runs 5 --relaunch)
+python3 benchmarks/page-load/run.py compare ../vive-before/build/perf-load/captures/before build/perf-load/captures/after
+git worktree remove ../vive-before
+```
+
 Other options:
 
 - `--spelling off`: the same workload with spelling switched off. Compare it only with another

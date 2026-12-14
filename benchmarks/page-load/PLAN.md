@@ -6,6 +6,10 @@ each change ([USAGE.md](USAGE.md)). Raw medians and settings:
 [`results/2026-12-13-page-load-before`](../results/2026-12-13-page-load-before) and its
 [`-spelling-off`](../results/2026-12-13-page-load-before-spelling-off) twin.
 
+**Status, 2026-12-14:** P1–P4 are done (`369c395`). Their results are in
+[RESULTS.md](RESULTS.md), against a before measured again the same day. P5 has been measured but
+not implemented. P6 is not needed.
+
 ## In short
 
 1. **Ink decoding runs on one thread.** It costs ~0.1–0.15 ms per stroke, and every page not in
