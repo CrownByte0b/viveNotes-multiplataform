@@ -98,6 +98,7 @@ import com.vivenotes.model.ink.LineType
 import com.vivenotes.model.ink.Ruler
 import com.vivenotes.model.ink.RulerPoint
 import com.vivenotes.model.ink.ShapeArm
+import com.vivenotes.model.ink.ShapeCandidate
 import com.vivenotes.model.ink.ShapeKind
 import com.vivenotes.model.ink.vertexNear
 import com.vivenotes.ui.canvas.CurveVertexMode
@@ -221,6 +222,8 @@ internal fun PageCanvas(
     onPreparedPaste: (WorkspaceState, WorkspaceState) -> Unit,
     onCreateShape: (Float, Float, Float, Float) -> Unit,
     onStraightenStroke: (StraightLine, InkPenSettings) -> Unit = { _, _ -> },
+    onShapeRecognized: (ShapeCandidate, InkPenSettings) -> Unit = { _, _ -> },
+    onForceShapeRecognition: (InkSelection) -> Unit = {},
     onCreateTextBox: (Float, Float) -> Unit,
     onPlaceEmptyTextBox: (String, Float, Float) -> Unit,
     onMoveTextBox: (String, Float, Float, Boolean) -> Unit,
@@ -240,6 +243,7 @@ internal fun PageCanvas(
     onShapeLineType: (LineType) -> Unit,
     onShapeWidth: (Int) -> Unit,
     onShapeFill: (Int?) -> Unit,
+    onShapeKind: (ShapeKind) -> Unit = {},
     onMoveShapeEnd: (String, Boolean, Float, Float, Boolean) -> Unit,
     onMoveShapeArm: (String, ShapeArm, Float, Boolean) -> Unit,
     onMoveShapeVertex: (String, Int, Float, Float, Boolean) -> Unit = { _, _, _, _, _ -> },
@@ -283,7 +287,7 @@ internal fun PageCanvas(
     val page = state.selectedPage
     val interaction = rememberCanvasInteractionState(page, state, zoom)
     val selectedCurve = (state.selectedPrimeObjects.singleOrNull() as? Outline.Shape)?.takeIf {
-        it.kind == ShapeKind.Curve && it.lockGroup == null && state.selectedInk == null &&
+        it.kind.isCurvePath && it.lockGroup == null && state.selectedInk == null &&
             state.selectedTextOutlineIds.isEmpty() && page?.editable == true &&
             !state.notebookTransfer.running && !state.filePane.busy && state.inkTool == null &&
             !state.textToolArmed && state.drawPlacement == null
@@ -777,13 +781,13 @@ internal fun PageCanvas(
             currentRuler?.grabs(RulerPoint(point.x, point.y)) == true -> FingerRole.Content
             // Every other finger moves the page, and nothing under it is asked.
             currentReadMode -> FingerRole.Pan
-            toolArmed && currentDrawWithFinger -> FingerRole.Tool
             // What the free hand picked up under a drawing tool: the ink layer is over it, so the page
             // moves it. Not ink, which moves through its own preview, nor what is locked in place.
             snapshot.inkTool != null && snapshot.selectedInk == null && !snapshot.selectedObjectsLocked &&
                 primeObjectAt(point, snapshot)?.id?.let { it in snapshot.selectedObjectIds } == true -> FingerRole.Hold
             hitsSelectedTransform(point, snapshot) || hitsSelectionToolbar(point, snapshot, reach = 80f) ->
                 FingerRole.Content
+            toolArmed && currentDrawWithFinger -> FingerRole.Tool
             toolArmed -> FingerRole.Pan
             hitsContent(point, snapshot) -> FingerRole.Content
             else -> FingerRole.PanAfterSlop
@@ -1146,7 +1150,13 @@ internal fun PageCanvas(
                         !readMode
                     InkLayer(page.ink, canvasSize, shapeInk, visibleWindow, page.id,
                         state.inkTool.takeIf { inkEnabled && it != InkTool.Laser }, page.document.style.titleFloor, onInkEdit, zoom,
-                        state.eraserMode, state.inkSettings, state.selectedInk, interaction.inkDragOffset, state.activePenIndex, ruler, onStraightenStroke)
+                        state.eraserMode, state.inkSettings, state.selectedInk, interaction.inkDragOffset, state.activePenIndex,
+                        ruler, recognition = state.recognitionSettings, onStraightenStroke) { candidate, pen ->
+                        interaction.awaitingRecognitionStyle =
+                            com.vivenotes.ui.ribbon.draw.shapeStyleVariants(candidate.kind).isNotEmpty()
+                        interaction.objectMenu = null
+                        onShapeRecognized(candidate, pen)
+                    }
                     interaction.searchInkBounds?.let { bounds ->
                         Box(Modifier.offset(bounds.left.dp, bounds.top.dp)
                             .size((bounds.right - bounds.left).coerceAtLeast(1f).dp,
@@ -1263,7 +1273,9 @@ internal fun PageCanvas(
                             } finally { interaction.inkMoveBusy = false }
                         }
                     }
-                })
+                },
+                showForceRecognition = true,
+                onForceRecognition = { onForceShapeRecognition(selection) })
             }
         }
         // Where pastes from another app will land on this page, while they are read and downloaded.
@@ -1285,6 +1297,30 @@ internal fun PageCanvas(
                     interaction.pastePoint = null
                 }, modifier = Modifier.testTag(WorkspaceTestTags.CanvasPaste))
         }
+        // A recognized shape arrives as a normal selection one composition later. Open its style menu
+        // then; any other command that changes the selection leaves the flag untouched.
+        if (interaction.awaitingRecognitionStyle) {
+            val freshId = state.selectedObjectIds.singleOrNull()
+            LaunchedEffect(freshId, page.id) {
+                interaction.awaitingRecognitionStyle = false
+                if (freshId != null) interaction.recognitionStyleShapeId = freshId
+            }
+        }
+        val styleShape = state.selectedPrimeObjects.firstOrNull { it.id == interaction.recognitionStyleShapeId }
+            as? Outline.Shape
+        if (styleShape == null && interaction.recognitionStyleShapeId != null) {
+            SideEffect { interaction.recognitionStyleShapeId = null }
+        }
+        val styleAnchor = styleShape?.let { shape ->
+            Offset((shape.x + shape.width / 2f) * zoom * density.density - horizontalScroll.value,
+                (shape.y + shape.height / 2f) * zoom * density.density - verticalScroll.value)
+        }
+        ShapeStylePopup(styleAnchor, styleShape?.kind, page.editable, { kind ->
+            interaction.recognitionStyleShapeId = null
+            onShapeKind(kind)
+        }) {
+            interaction.recognitionStyleShapeId = null
+        }
         // Nothing left to act on — an undo, or the objects gone in a sync — closes it for good, so a
         // later selection does not bring it back.
         if (interaction.objectMenu != null && !state.hasObjectSelection) SideEffect { interaction.objectMenu = null }
@@ -1294,11 +1330,24 @@ internal fun PageCanvas(
             state.selectedObjectIds.size == 1 && state.selectedTextOutlineIds.isEmpty() && state.selectedInk == null
         }
         val menuCell = interaction.objectMenuCell
+        val menuShape = (state.selectedPrimeObjects.singleOrNull() as? Outline.Shape)?.takeIf {
+            state.selectedObjectIds.size == 1 && state.selectedTextOutlineIds.isEmpty() && state.selectedInk == null
+        }
         ObjectContextMenu(
-            own = if (menuTable == null || menuCell == null) null else { {
-                TableGridMenuItems(menuTable, menuCell.first, menuCell.second, page.editable) { edit ->
-                    interaction.objectMenu = null
-                    onTableEdit(edit)
+            own = if (menuTable == null &&
+                (menuShape == null || com.vivenotes.ui.ribbon.draw.shapeStyleVariants(menuShape.kind).isEmpty())
+            ) null else { {
+                if (menuTable != null && menuCell != null) {
+                    TableGridMenuItems(menuTable, menuCell.first, menuCell.second, page.editable) { edit ->
+                        interaction.objectMenu = null
+                        onTableEdit(edit)
+                    }
+                }
+                if (menuShape != null) {
+                    ShapeStyleMenuItems(menuShape.kind, page.editable) { kind ->
+                        interaction.objectMenu = null
+                        onShapeKind(kind)
+                    }
                 }
             } },
             anchor = interaction.objectMenu?.takeIf { state.hasObjectSelection }?.let { point ->

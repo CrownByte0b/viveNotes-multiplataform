@@ -31,6 +31,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.testTag
 import com.vivenotes.data.rememberTextClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -70,6 +71,7 @@ import com.vivenotes.workspace.InputSettings
 import com.vivenotes.workspace.KeyBindings
 import com.vivenotes.workspace.NavigationActions
 import com.vivenotes.workspace.RibbonTab
+import com.vivenotes.workspace.ShapeRecognitionSettings
 import com.vivenotes.workspace.ShapeToolSettings
 import com.vivenotes.workspace.ShortcutAction
 import com.vivenotes.workspace.ShortcutScope
@@ -102,6 +104,7 @@ internal fun WorkspaceContent(
     onEditorDefaultsChange: (EditorDefaults) -> Unit,
     onShapeSettingsChange: (ShapeToolSettings) -> Unit,
     onInkSettingsChange: (InkSettings) -> Unit,
+    onRecognitionSettingsChange: (ShapeRecognitionSettings) -> Unit,
     accountConnected: Boolean,
     serverUnreachable: Boolean,
     onOpenAccount: () -> Unit,
@@ -170,6 +173,8 @@ internal fun WorkspaceContent(
     var pictureDialog by remember { mutableStateOf<PictureDialog?>(null) }
     var confirmResetShortcuts by remember { mutableStateOf(false) }
     var bestModelReport by remember { mutableStateOf<com.vivenotes.ai.HardwareReport?>(null) }
+    var shapeRecognitionNotice by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var shapeRecognitionNoticeId by remember { mutableIntStateOf(0) }
     val currentView by rememberUpdatedState(view)
     val currentThemePreference by rememberUpdatedState(themePreference)
     val currentOnViewChange by rememberUpdatedState(onViewChange)
@@ -377,6 +382,13 @@ internal fun WorkspaceContent(
             }
             StorageErrorBanner(state.storageError)
             state.graphError?.let { StatusBanner(it) }
+            shapeRecognitionNotice?.let { (noticeId, message) ->
+                LaunchedEffect(noticeId) {
+                    kotlinx.coroutines.delay(4_000)
+                    if (shapeRecognitionNotice?.first == noticeId) shapeRecognitionNotice = null
+                }
+                StatusBanner(message, Modifier.testTag(WorkspaceTestTags.ShapeRecognitionNotice))
+            }
             pictureConversions?.let { conversions ->
                 com.vivenotes.ui.ribbon.PictureConversionMessage(conversions)
                 com.vivenotes.ui.ribbon.PictureConversionBar(conversions)
@@ -449,6 +461,24 @@ internal fun WorkspaceContent(
                             formulaReady = formulaReady,
                             onInkMath = { selection -> if (formulaReady && state.inkAndLinesSelection && state.selectedInk === selection) {
                                 inkMath = InkMathRequest(selection, state.selectedFormulaLines); openPane = DockedPane.Math } },
+                            onShapeRecognized = { candidate, pen ->
+                                onStateChange { it.createRecognizedShape(candidate, pen) }
+                                debugLog.event("ink") { "recognised shape" }
+                            },
+                            onForceShapeRecognition = { selection ->
+                                var reason: String? = null
+                                onStateChange {
+                                    val result = it.forceShapeRecognition(selection)
+                                    reason = result.reason
+                                    result.state
+                                }
+                                reason?.let { message ->
+                                    shapeRecognitionNotice = (++shapeRecognitionNoticeId) to message
+                                } ?: run {
+                                    shapeRecognitionNotice = null
+                                }
+                                debugLog.event("ink") { if (reason == null) "forced shape recognition" else "forced shape recognition failed: $reason" }
+                            },
                             applyEditorCommand = ::applyEditorCommand,
                             onLinkRequest = { linkEditor = it },
                             onEditGraphSliders = { graphSliders = it },
@@ -478,6 +508,8 @@ internal fun WorkspaceContent(
                         onEditorDefaultsChange = onEditorDefaultsChange,
                         input = input,
                         onInputChange = onInputChange,
+                        recognitionSettings = state.recognitionSettings,
+                        onRecognitionSettingsChange = onRecognitionSettingsChange,
                         bindings = bindings,
                         onEditShortcut = { editingShortcut = it },
                         onBindingsChange = onBindingsChange,
@@ -584,4 +616,4 @@ internal fun WorkspaceContent(
 }
 
 
-internal enum class DockedPane { PaperSize, Hardware, Models, Search, Math, Dictionary }
+internal enum class DockedPane { PaperSize, Hardware, Recognition, Models, Search, Math, Dictionary }

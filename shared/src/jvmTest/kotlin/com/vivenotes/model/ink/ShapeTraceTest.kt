@@ -234,7 +234,7 @@ class ShapeTraceTest {
 
         assertEquals(ShapeKind.entries.toSet(), paged.toSet())
         assertEquals("a kind is on two pages at once", ShapeKind.entries.size, paged.size)
-        assertEquals(12, ShapeKind.onPage(PAGE_BASIC).size)
+        assertEquals(14, ShapeKind.onPage(PAGE_BASIC).size)
         assertEquals(9, ShapeKind.onPage(PAGE_SOLID).size)
         assertTrue(ShapeKind.onPage(PAGE_SOLID).all(ShapeKind::isSolid))
     }
