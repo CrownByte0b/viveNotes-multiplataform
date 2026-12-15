@@ -8,7 +8,8 @@ import com.vivenotes.model.ink.ShapeKind
  * exactly one family: recognition compares only [templates], the mother shapes, while [kinds] are
  * the variants the style menu can turn a recognized shape into.
  *
- * Line/arrow/curve/L are independent: each is its own recognized kind with no style variant.
+ * Paths are independent where direction and geometry differ; other families map enabled variants
+ * back to their recognition templates.
  * 3D solids are deliberately absent: they are drawn from the shape toolkit, never recognized.
  *
  * [ShapeRecognitionSettings.enabledKinds] stays the persisted source of truth, so older documents
@@ -48,6 +49,14 @@ enum class ShapeRecognitionGroup(
         enabledKinds = if (enabled) settings.enabledKinds + kinds else settings.enabledKinds - kinds,
     )
 
+    fun templateFor(kind: ShapeKind): ShapeKind? = when {
+        kind !in kinds -> null
+        kind in templates -> kind
+        this == Quadrilaterals -> ShapeKind.Rectangle
+        this == Polygons && kind == ShapeKind.RightTriangle -> ShapeKind.Triangle
+        else -> null
+    }
+
     companion object {
         init {
             val seen = hashSetOf<ShapeKind>()
@@ -65,5 +74,8 @@ enum class ShapeRecognitionGroup(
         }
 
         fun groupOf(kind: ShapeKind): ShapeRecognitionGroup? = entries.firstOrNull { kind in it.kinds }
+
+        fun templatesForEnabledKinds(enabledKinds: Set<ShapeKind>): Set<ShapeKind> =
+            enabledKinds.mapNotNull { kind -> groupOf(kind)?.templateFor(kind) }.toSet()
     }
 }

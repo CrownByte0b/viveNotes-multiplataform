@@ -1334,7 +1334,9 @@ internal fun PageCanvas(
             state.selectedObjectIds.size == 1 && state.selectedTextOutlineIds.isEmpty() && state.selectedInk == null
         }
         ObjectContextMenu(
-            own = if (menuTable == null && menuShape == null) null else { {
+            own = if (menuTable == null &&
+                (menuShape == null || com.vivenotes.ui.ribbon.draw.shapeStyleVariants(menuShape.kind).isEmpty())
+            ) null else { {
                 if (menuTable != null && menuCell != null) {
                     TableGridMenuItems(menuTable, menuCell.first, menuCell.second, page.editable) { edit ->
                         interaction.objectMenu = null

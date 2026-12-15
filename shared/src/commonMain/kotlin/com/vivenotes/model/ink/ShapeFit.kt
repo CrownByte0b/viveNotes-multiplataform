@@ -19,9 +19,9 @@ import kotlin.math.min
  * `null`. A wrong shape committed to the page is worse than no shape at all.
  *
  * Only mother shapes are compared, never every variant: a rounded rectangle and a diamond are read
- * as `Rectangle`, a drawn arrow as `Line`, and a right triangle as `Triangle`. The user picks the
- * exact variant from the style menu that follows recognition. 3D solids are drawn from the shape
- * toolkit but are never recognized.
+ * as `Rectangle`, and a right triangle as `Triangle`; arrows are recognized directly. The user
+ * picks a variant from the style menu only for families that offer one. 3D solids are drawn from
+ * the shape toolkit but are never recognized.
  */
 object ShapeFit {
 
@@ -60,10 +60,7 @@ object ShapeFit {
 
     private const val MAX_SAMPLED_POINTS = 256
 
-    /**
-     * One representative per recognized family. Variants (rounded/diamond, arrow, right triangle,
-     * …) are chosen by the user after recognition, not guessed here. Solids are not recognized.
-     */
+    /** Closed-shape templates; additional variants are chosen from the family's style menu. */
     private val CLOSED_KINDS = listOf(
         ShapeKind.Rectangle, ShapeKind.Ellipse,
         ShapeKind.Triangle, ShapeKind.Pentagon, ShapeKind.Hexagon,
@@ -180,7 +177,8 @@ object ShapeFit {
         val solidScore = ShapeKind.onPage(PAGE_SOLID).minOf { kind ->
             score(sampled, trace(kind, left, top, right, bottom).solid, diagonal)
         }
-        if (solidScore <= flat.score) return null
+        val isDirectedPath = flat.candidate.kind == ShapeKind.Line || flat.candidate.kind == ShapeKind.Arrow
+        if (!isDirectedPath && solidScore <= flat.score) return null
         return flat.candidate
     }
 

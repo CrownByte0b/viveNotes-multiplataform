@@ -2,6 +2,7 @@ package com.vivenotes.ui.canvas
 
 import com.vivenotes.workspace.InkSettings
 import com.vivenotes.workspace.ShapeRecognitionSettings
+import com.vivenotes.workspace.ShapeRecognitionGroup
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -402,8 +403,9 @@ internal actual fun PlatformInkLayer(
                 val slop = viewConfiguration.touchSlop / density
                 val straightHold = if (tool == InkTool.Pen && capturedPreset.holdForStraightLine && capturedRuler == null)
                     StraightenHold(slop) else null
-                val shapeKinds = if (capturedPreset.holdForStraightLine) capturedRecognition.enabledKinds
-                    else capturedRecognition.enabledKinds - ShapeKind.Line
+                val recognitionTemplates = ShapeRecognitionGroup.templatesForEnabledKinds(capturedRecognition.enabledKinds)
+                val shapeKinds = if (capturedPreset.holdForStraightLine) recognitionTemplates
+                    else recognitionTemplates - ShapeKind.Line
                 val shapeEnabled = capturedRecognition.automatic && shapeKinds.isNotEmpty()
                 val shapeHold = if (tool == InkTool.Pen && capturedPreset.holdForShape &&
                     shapeEnabled && capturedRuler == null

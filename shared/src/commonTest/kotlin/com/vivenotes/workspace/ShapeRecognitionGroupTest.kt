@@ -41,6 +41,16 @@ class ShapeRecognitionGroupTest {
     }
 
     @Test
+    fun anyEnabledVariantEnablesItsRecognitionTemplate() {
+        assertEquals(setOf(ShapeKind.Rectangle),
+            ShapeRecognitionGroup.templatesForEnabledKinds(setOf(ShapeKind.RoundedRectangle)))
+        assertEquals(setOf(ShapeKind.Triangle),
+            ShapeRecognitionGroup.templatesForEnabledKinds(setOf(ShapeKind.RightTriangle)))
+        assertEquals(setOf(ShapeKind.Arrow),
+            ShapeRecognitionGroup.templatesForEnabledKinds(setOf(ShapeKind.Arrow)))
+    }
+
+    @Test
     fun aFamilyToggleEnablesAndDisablesOnlyItsVariants() {
         val default = ShapeRecognitionSettings.Default
         val group = ShapeRecognitionGroup.Line

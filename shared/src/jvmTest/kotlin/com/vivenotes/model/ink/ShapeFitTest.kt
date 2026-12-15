@@ -39,6 +39,18 @@ class ShapeFitTest {
     }
 
     @Test
+    fun `horizontal and vertical strokes are recognized as lines`() {
+        listOf(
+            line(100f, 160f, 400f, 160f),
+            line(240f, 100f, 240f, 400f),
+        ).forEach { stroke ->
+            val fitted = ShapeFit.classify(stroke, setOf(ShapeKind.Line))
+            assertNotNull(fitted)
+            assertEquals(ShapeKind.Line, fitted!!.kind)
+        }
+    }
+
+    @Test
     fun `a clean rectangle is a rectangle`() {
         val fitted = ShapeFit.classify(rectangle(100f, 120f, 300f, 280f))
 

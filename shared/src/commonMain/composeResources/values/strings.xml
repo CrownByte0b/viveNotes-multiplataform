@@ -313,8 +313,6 @@
     <string name="automatic_shape_recognition">Automatic shape recognition</string>
     <string name="automatic_shape_recognition_hint">Turn a held ink stroke into a selected shape. The pen's own Hold for shape switch still applies.</string>
     <string name="shapes_to_recognize">Shapes to recognize</string>
-    <string name="basic_shapes">Basic shapes</string>
-    <string name="solid_shapes">Solid shapes</string>
     <string name="recognition_paths">Paths</string>
     <string name="recognition_quadrilaterals">Quadrilaterals</string>
     <string name="recognition_conics">Conics</string>
