@@ -32,6 +32,17 @@ settings, downloaded models and Python live in `%APPDATA%/ViveNotes`, separately
 installed files, and survive uninstall. The installer does not register `.vive` files:
 open them through File → Import Notebook.
 
+The installed app records the JVM's start-up (AOT) cache on the user's computer; the
+installer ships none. The first launch of each build hands over to a second launcher,
+`vivenotes-aot.exe`, which has no shortcut and runs the same app with `-XX:AOTCacheOutput`.
+After that session's window closes, the JVM writes the cache to
+`%LOCALAPPDATA%\ViveNotes\Cache\aot\KEY.aot`, and later launches of `Vive Notes.exe` map
+it. KEY hashes the runtime, the jars and the launch options
+(`desktopApp/build.gradle.kts`, `PrepareWindowsAotCache`), so no build maps another
+build's classes. To write the cache, the JVM starts the runtime's `bin\java.exe`, which
+jlink leaves out; the build copies `javaw.exe` there under that name, so no console
+window opens. Set `VIVENOTES_AOT_CACHE=0` to stop recordings.
+
 The production profile talks to the production sync endpoint. Desktop Google OAuth still
 needs its existing build properties configured to enable Google sign-in. This packaging
 does not implement the pending Windows camera/touch adapters.
@@ -48,8 +59,9 @@ redistribution audit.
 and on pushes changing the Windows packaging or its Gradle configuration.
 It pins published ByteInk `0.2.0`, runs the full JVM suite and lint, builds the MSI,
 silently installs it into build-directory storage, launches the actual installed executable
-with isolated test data, checks its window/SQLite/clean close, then uninstalls it and checks
-that notes remain. Only the isolated smoke profile suppresses first-run downloads.
+with isolated test data, checks its window/SQLite/clean close, launches it again and checks
+that the second launch maps the start-up cache the first one recorded, then uninstalls it and
+checks that notes remain. Only the isolated smoke profile suppresses first-run downloads.
 Download the `ViveNotes-Windows-x64` Actions artifact for the MSI, checksum and smoke logs.
 Tag builds do not publish anything. For a `v*` tag, the manual **Attach release artifacts**
 workflow checks that artifact's checksum and copies `ViveNotes-x64.msi` and

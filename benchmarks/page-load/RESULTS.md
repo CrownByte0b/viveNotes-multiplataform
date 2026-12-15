@@ -28,9 +28,11 @@ and settings:
 - **The one deliberate cost.** A page never read before gets its spelling marks 1.5 s later
   (P3b), so flipping through pages reads nothing. Each page is read once; later visits and
   relaunches reuse the stored reading.
-- **P5, done for the AppImage and Flatpak:** the JVM's AOT cache, recorded on the user's computer
-  by the first launch of each build. Packaged launches then show the first page at 0.56 s instead
-  of 1.46 s, and the installers stay the same size. Windows is not done; see
+- **P5, done for the AppImage, the Flatpaks and the Windows MSI:** the JVM's AOT cache, recorded
+  on the user's computer by the first launch of each build. Packaged Linux launches then show the
+  first page at 0.56 s instead of 1.46 s; on the Windows test VM, at 0.79 s instead of 1.99 s.
+  The installers stay the same size, give or take a second 0.9 MB launcher. On Windows, the
+  recording launch itself is slow: its window appears after about 9–11 s instead of 1.9 s. See
   [P5](#p5-aot-cache).
 - **P6 is not needed**: P1 already brings the largest page to 0.48 s.
 
@@ -216,8 +218,57 @@ copies of two adapter stubs and makes them at launch. Turning that caching off
 (`-XX:-AOTAdapterCaching`) changed nothing measurable, but it is a diagnostic option that a later
 JBR may drop, and then the JVM would refuse to start, so the launchers leave it on.
 
+### Windows
+
+The MSI's runtime is jlinked without a `java` command and launched by jpackage's `Vive Notes.exe`,
+which reads its options from a fixed `.cfg` file. A shell script like `aot-cache.sh` cannot
+decide anything before Java starts, so the app does it at the start of `main`
+(`desktop/aot/AotCacheLaunch.kt`):
+
+- `Vive Notes.exe` always passes `-XX:AOTCache` for its build's key. When the cache is missing,
+  the JVM prints `[error][aot]` lines that no console shows, and runs without it.
+- The app then starts a second launcher, `vivenotes-aot.exe`, and exits. That launcher has no
+  shortcut and the same options, except that it records with `-XX:AOTCacheOutput`. The hand-over
+  takes about 0.2 s.
+- To write the cache, the JVM starts `runtime\bin\java.exe`. The build copies `javaw.exe` there
+  under that name, so no console window opens.
+- The key, the folder (`%LOCALAPPDATA%\ViveNotes\Cache\aot`), the three-recording limit,
+  `VIVENOTES_AOT_CACHE=0` and the clean-up of other builds' caches work as on Linux.
+
+Measured on the Windows 11 test VM (KVM, 10 threads, no graphics card of its own; Oracle JDK
+27.0.1 runtime; a profile with one notebook). The app image was launched by `Vive Notes.exe
+--debug`, its lines timed from the launch, and closed 2 s after the text canvas was ready. Two
+rounds of five launches with the cache alternated with five with `VIVENOTES_AOT_CACHE=0` and the
+cache moved away. Medians of 14 cached and 10 uncached launches:
+
+| Windows launch, ms from start | no cache | AOT cache |
+| --- | ---: | ---: |
+| `main()` reached | 207 | 173 |
+| window shown | 1,907 | 707 |
+| workspace ready | 879 | 673 |
+| page loaded | 1,991 | 789 |
+| text canvas ready | 2,155 | 856 |
+
+The recording launch is the cost. Its window appeared after 7.9–11.0 s (page loaded at
+11.3–13.2 s) in eight recordings, against 1.9 s without a cache, and its JVM used 16–17 s of CPU
+instead of 5–6 s. That is the JVM's record mode on Windows, not the hand-over or the runtime:
+
+- `vivenotes-aot.exe` started directly was as slow.
+- So was the same classpath under the full Oracle JDK with its default CDS archive, and under
+  Zulu 27 and Temurin 25.
+- Giving back the GC threads that record mode takes away (`ParallelGCThreads` 9 → 1) changed
+  nothing.
+- Record mode spent 1.75 s in a `PopulateDumpSharedSpace` safepoint 2.5 s into the launch, and
+  twice the C2 compile time (5.2 s instead of 2.4 s).
+
+On Linux the same mode costs 25–40%. The window of the recording launch closed in about 50 ms
+after the close request, and its processes ended 5.0–8.0 s later, once the 95–97 MB cache was
+written. Each later launch of the build shows its page about 1.2 s sooner, so the slow first
+launch pays for itself after about eight launches of a build.
+
 ## Not measured here
 
-As in PLAN.md: closed and cloud notebooks, Windows, machines without a usable graphics card,
+As in PLAN.md: closed and cloud notebooks, Windows on real hardware (only the AOT cache was
+measured, on the test VM), machines without a usable graphics card,
 pen input during loads, and real GPU frame times. The Wayland check was functional, not timed, and
 so was the Flatpak's AOT cache: its smoke test proves the cache is recorded and mapped.

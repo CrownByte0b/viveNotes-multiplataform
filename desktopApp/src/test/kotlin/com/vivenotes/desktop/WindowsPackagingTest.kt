@@ -22,17 +22,7 @@ class WindowsPackagingTest {
         // This offline Gradle fixture uses the Unix launcher. The real MSI lifecycle runs in
         // windows-msi.yml on Windows, where an installer can actually be executed.
         assumeTrue(!System.getProperty("os.name").startsWith("Windows"))
-        val root = File(System.getProperty("vivenotes.test.projectRoot"))
-        val fixture = temp.newFolder("app")
-        for (path in listOf(
-            "settings.gradle.kts", "build.gradle.kts", "gradle.properties", "gradle/libs.versions.toml",
-            "shared/build.gradle.kts", "webApp/build.gradle.kts", "desktopApp/build.gradle.kts",
-            "gradle/karma/managed-chromium.js", "gradle/karma/ink-engine.js",
-            "gradle/browser-test-page.gradle.kts", "gradle/ink-engine.gradle.kts",
-            "gradle/onenote-converter.gradle.kts", "gradle/test-display.gradle.kts",
-            "gradle/tests/ratex-webpack.cjs", "webApp/webpack.config.d/ratex.js",
-            "gradle/tests/dev-server-static.cjs", "webApp/webpack.config.d/dev-server.js",
-        )) File(root, path).copyTo(File(fixture, path).apply { parentFile.mkdirs() })
+        val fixture = buildFixture()
         val archive = File(fixture, "uv.zip")
         zip(archive, mapOf("uv.exe" to "fake Windows helper", "unwanted.exe" to "not shipped"))
         val jar = File(fixture, "dependency.jar")
@@ -178,9 +168,116 @@ class WindowsPackagingTest {
         }
     }
 
-    private fun runGradle(fixture: File, init: File): Int {
-        val command = listOf(File(System.getProperty("vivenotes.test.gradleHome"), "bin/gradle").path,
-            ":desktopApp:prepareWindowsResources", "--rerun-tasks", "--offline", "--console=plain",
+    /**
+     * The installed app's start-up cache (desktop/aot): the build's key hashes the runtime, the jars
+     * and the launch options; the main launcher maps the cache, and a second launcher, without
+     * shortcuts, records it with exactly the main launcher's options otherwise. Windows itself builds
+     * and installs the MSI in windows-msi.yml, whose smoke test launches it twice.
+     */
+    @Test
+    fun theStartUpCacheIsKeyedByTheBuildAndRecordedByASecondLauncherWithTheSameOptions() {
+        assumeTrue(!System.getProperty("os.name").startsWith("Windows"))
+        val root = File(System.getProperty("vivenotes.test.projectRoot"))
+        assertEquals("win-shortcut=false\nwin-menu=false\n", File(root, "packaging/windows/vivenotes-aot.properties").readText(),
+            "The recording launcher gets no shortcut and the main launcher's options")
+        val fixture = buildFixture()
+        val runtime = File(fixture, "runtime")
+        val runtimeFiles = listOf("bin/server/jvm.dll", "lib/modules", "bin/java.exe")
+        runtimeFiles.forEach { File(runtime, it).apply { parentFile.mkdirs(); writeText("runtime $it") } }
+        val jars = listOf("b.jar", "a.jar").map { name -> File(fixture, name).apply { writeText("classes of $name") } }
+        val options = listOf("--enable-native-access=ALL-UNNAMED", "--add-exports=java.desktop/sun.awt=ALL-UNNAMED")
+        // As jpackage writes them on Windows; it gives the added launcher the main one's options.
+        val main = """
+            [Application]
+            app.classpath=${'$'}APPDIR\a.jar;${'$'}APPDIR\b.jar
+            app.mainclass=com.vivenotes.desktop.MainKt
+
+            [JavaOptions]
+            java-options=-Djpackage.app-version=1.2.5
+            java-options=--enable-native-access=ALL-UNNAMED
+            java-options=-Dcompose.application.resources.dir=${'$'}APPDIR\resources
+        """.trimIndent().replace("\n", "\r\n") + "\r\n"
+        File(fixture, "main.cfg").writeText(main)
+        File(fixture, "other.cfg").writeText(main.replace("MainKt", "OtherKt"))
+        File(fixture, "cached.cfg").writeText(main.replace("version=1.2.5", "version=1.2.5\r\njava-options=-XX:AOTCache=old.aot"))
+        val init = File(fixture, "probe.gradle").apply {
+            writeText("""
+                gradle.projectsEvaluated {
+                    def p = gradle.rootProject.project(':desktopApp')
+                    p.tasks.named('prepareReleaseWindowsAotCache').configure {
+                        runtimeImage.set(gradle.rootProject.file('runtime'))
+                        jars.setFrom(gradle.rootProject.files('b.jar', 'a.jar'))
+                        jvmArgs.set(${options.joinToString(", ", "[", "]") { "'$it'" }})
+                        launcherName.set('Vive Notes')
+                    }
+                    p.tasks.register('probeLauncherConfigurations') {
+                        doLast {
+                            def setup = p.tasks.named('prepareReleaseWindowsAotCache').get().class
+                            while (setup.simpleName != 'PrepareWindowsAotCache') setup = setup.superclass
+                            def builder = setup.getField('Companion').get(null)
+                            def root = gradle.rootProject.projectDir
+                            def text = { new File(root, it).text }
+                            def key = 'abababababababababababababababab'
+                            def written = builder.launcherConfigurations(text('main.cfg'), text('main.cfg'), 'Vive Notes', key)
+                            new File(root, 'main-out.cfg').text = written.first
+                            new File(root, 'recorder-out.cfg').text = written.second
+                            ['other.cfg', 'cached.cfg'].each { name ->
+                                try {
+                                    builder.launcherConfigurations(text(name == 'cached.cfg' ? name : 'main.cfg'), text(name), 'Vive Notes', key)
+                                    new File(root, name + '.out').text = 'accepted'
+                                } catch (IllegalStateException refused) {
+                                    new File(root, name + '.out').text = refused.message
+                                }
+                            }
+                        }
+                    }
+                }
+            """.trimIndent())
+        }
+
+        assertEquals(0, runGradle(fixture, init, ":desktopApp:prepareReleaseWindowsAotCache", ":desktopApp:probeLauncherConfigurations"),
+            File(fixture, "probe.log").readText())
+
+        val identity = runtimeFiles.map { "runtime $it ${sha256("runtime $it".toByteArray())}" } +
+            jars.map(::sha256).sorted().map { "jar $it" } + options.map { "option $it" } + "launcher Vive Notes"
+        assertEquals(sha256(identity.joinToString("\n").toByteArray()).take(32) + "\n",
+            File(fixture, "desktopApp/build/windows/aot-cache/prepareReleaseWindowsAotCache/key").readText())
+
+        val cache = "${'$'}LOCALAPPDATA/ViveNotes/Cache/aot/abababababababababababababababab.aot"
+        val application = "[Application]\r\napp.classpath=${'$'}APPDIR\\a.jar;${'$'}APPDIR\\b.jar\r\n" +
+            "app.mainclass=com.vivenotes.desktop.MainKt\r\n\r\n[JavaOptions]\r\njava-options=-Djpackage.app-version=1.2.5\r\n" +
+            "java-options=--enable-native-access=ALL-UNNAMED\r\njava-options=-Dcompose.application.resources.dir=${'$'}APPDIR\\resources\r\n"
+        assertEquals(application + "java-options=-XX:AOTCache=$cache\r\njava-options=-XX:+VerifySharedSpaces\r\n" +
+            "java-options=-Dvivenotes.aot.cache=$cache\r\njava-options=-Dvivenotes.aot.recorder=${'$'}ROOTDIR/vivenotes-aot.exe\r\n",
+            File(fixture, "main-out.cfg").readText())
+        assertEquals(application + "java-options=-XX:AOTCacheOutput=$cache\r\njava-options=-Dvivenotes.aot.recording=$cache\r\n" +
+            "java-options=-Dvivenotes.launcher=${'$'}ROOTDIR/Vive Notes.exe\r\n",
+            File(fixture, "recorder-out.cfg").readText())
+        assertTrue(File(fixture, "other.cfg.out").readText().startsWith("The recording launcher must start the app as the main one does"),
+            File(fixture, "other.cfg.out").readText())
+        assertTrue(File(fixture, "cached.cfg.out").readText().startsWith("The launchers name a start-up cache already"),
+            File(fixture, "cached.cfg.out").readText())
+    }
+
+    /** A copy of the build scripts, enough for Gradle to configure the desktop project offline. */
+    private fun buildFixture(): File {
+        val root = File(System.getProperty("vivenotes.test.projectRoot"))
+        val fixture = temp.newFolder("app")
+        for (path in listOf(
+            "settings.gradle.kts", "build.gradle.kts", "gradle.properties", "gradle/libs.versions.toml",
+            "shared/build.gradle.kts", "webApp/build.gradle.kts", "desktopApp/build.gradle.kts",
+            "gradle/karma/managed-chromium.js", "gradle/karma/ink-engine.js",
+            "gradle/browser-test-page.gradle.kts", "gradle/ink-engine.gradle.kts",
+            "gradle/onenote-converter.gradle.kts", "gradle/test-display.gradle.kts",
+            "gradle/tests/ratex-webpack.cjs", "webApp/webpack.config.d/ratex.js",
+            "gradle/tests/dev-server-static.cjs", "webApp/webpack.config.d/dev-server.js",
+        )) File(root, path).copyTo(File(fixture, path).apply { parentFile.mkdirs() })
+        return fixture
+    }
+
+    private fun runGradle(fixture: File, init: File, vararg tasks: String = arrayOf(":desktopApp:prepareWindowsResources")): Int {
+        val command = listOf(File(System.getProperty("vivenotes.test.gradleHome"), "bin/gradle").path) + tasks +
+            listOf("--rerun-tasks", "--offline", "--console=plain",
             "-Pversion=1.0.2-dev.0", "--no-configuration-cache", "--init-script", init.path, "--gradle-user-home",
             System.getProperty("vivenotes.test.gradleUserHome"))
         val log = File(fixture, "probe.log")

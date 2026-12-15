@@ -2,8 +2,11 @@ import java.io.File
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Properties
+import java.util.concurrent.Callable
 import java.util.zip.ZipFile
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask
+import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 abstract class PrepareWindowsResources : DefaultTask() {
@@ -59,6 +62,117 @@ abstract class PrepareWindowsResources : DefaultTask() {
         }
         licenses.resolve("SHA256SUMS").writeText(inventory.joinToString("\n", postfix = "\n"))
         licenses.resolve("NOTICES.tsv").writeText(noticeIndex.joinToString("\n", postfix = "\n"))
+    }
+}
+
+/**
+ * The installed Windows app's start-up cache (desktop/aot/AotCacheLaunch.kt, memory/windows.md): the
+ * key of this build's cache. As with the Linux launchers' packaging/flatpak/aot-cache.sh, nothing of
+ * the cache ships; the user's computer records it.
+ *
+ * The key hashes what a cache depends on: the JVM, its class library, the jars and the launch
+ * options. `Vive Notes.exe` maps `%LOCALAPPDATA%\ViveNotes\Cache\aot\KEY.aot`; a second launcher,
+ * `vivenotes-aot.exe` (jpackage's `--add-launcher`, packaging/windows/vivenotes-aot.properties),
+ * records it. Both get their cache options once jpackage has written them ([launcherConfigurations]).
+ */
+abstract class PrepareWindowsAotCache : DefaultTask() {
+    /** The jlinked runtime of the app image, with the `bin/java.exe` the JVM starts to write a cache. */
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val runtimeImage: DirectoryProperty
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val jars: ConfigurableFileCollection
+    @get:Input abstract val jvmArgs: ListProperty<String>
+    /** The main launcher's name, `Vive Notes`. */
+    @get:Input abstract val launcherName: Property<String>
+    /** Holds `key`. */
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun prepare() {
+        fun sha256(file: File): String = MessageDigest.getInstance("SHA-256").let { digest ->
+            file.inputStream().use { input ->
+                val buffer = ByteArray(1 shl 20)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }
+        val runtime = runtimeImage.get().asFile
+        val identity = buildList {
+            for (path in RUNTIME_FILES) {
+                val file = runtime.resolve(path)
+                check(file.isFile) { "The runtime image lacks $path: $file" }
+                add("runtime $path ${sha256(file)}")
+            }
+            jars.files.map(::sha256).sorted().forEach { add("jar $it") }
+            jvmArgs.get().forEach { add("option $it") }
+            add("launcher ${launcherName.get()}")
+        }
+        val key = MessageDigest.getInstance("SHA-256").digest(identity.joinToString("\n").toByteArray())
+            .joinToString("") { "%02x".format(it) }.take(32)
+        outputDirectory.get().asFile.apply { mkdirs() }.resolve("key").writeText("$key\n")
+    }
+
+    companion object {
+        const val RECORDER = "vivenotes-aot"
+        val RUNTIME_FILES = listOf("bin/server/jvm.dll", "lib/modules", "bin/java.exe")
+
+        /** Gives the launchers of the Windows app image [image] their options for the cache of build [key]. */
+        fun finishImage(image: File, launcherName: String, key: String) {
+            val main = image.resolve("app/$launcherName.cfg")
+            val recorder = image.resolve("app/$RECORDER.cfg")
+            val (mainText, recorderText) = launcherConfigurations(main.readText(), recorder.readText(), launcherName, key)
+            main.writeText(mainText)
+            recorder.writeText(recorderText)
+        }
+
+        /**
+         * The `.cfg` files of the main launcher and the recording one, as jpackage wrote them ([main],
+         * [recorder]), with the options for the cache of build [key]: the main launcher maps it, the
+         * recording one records it. jpackage gives an added launcher the main one's Java options or
+         * replaces them all, and Compose adds options of its own. So the recording launcher gets the
+         * main launcher's options as written; a difference but the cache's would make the JVM refuse it.
+         */
+        fun launcherConfigurations(main: String, recorder: String, launcherName: String, key: String): Pair<String, String> {
+            fun sections(text: String): Map<String, List<String>> {
+                val sections = linkedMapOf<String, MutableList<String>>()
+                var current: MutableList<String>? = null
+                for (line in text.lines().map(String::trimEnd).filter(String::isNotEmpty)) {
+                    if (line.startsWith("[") && line.endsWith("]")) {
+                        current = sections.getOrPut(line, ::mutableListOf)
+                    } else {
+                        current = checkNotNull(current) { "A launcher configuration line outside a section: $line" }
+                        current += line
+                    }
+                }
+                return sections
+            }
+            val mainSections = sections(main)
+            val recorderSections = sections(recorder)
+            val options = "[JavaOptions]"
+            check(mainSections - options == recorderSections - options) {
+                "The recording launcher must start the app as the main one does:\n$main\n---\n$recorder"
+            }
+            val shared = mainSections[options].orEmpty()
+            check(shared.none { "-XX:AOT" in it || "vivenotes.aot" in it }) { "The launchers name a start-up cache already:\n$main" }
+            check(key.length == 32 && key.all { it in '0'..'9' || it in 'a'..'f' }) { "Not a start-up cache key: $key" }
+            // jpackage's launchers expand $LOCALAPPDATA and $ROOTDIR (the installation's folder) as they start.
+            val cache = "\$LOCALAPPDATA/ViveNotes/Cache/aot/$key.aot"
+            val mapping = listOf("-XX:AOTCache=$cache",
+                // A cache damaged on disk is then skipped instead of crashing the JVM at every launch.
+                "-XX:+VerifySharedSpaces",
+                "-Dvivenotes.aot.cache=$cache", "-Dvivenotes.aot.recorder=\$ROOTDIR/$RECORDER.exe")
+            val recording = listOf("-XX:AOTCacheOutput=$cache", "-Dvivenotes.aot.recording=$cache",
+                "-Dvivenotes.launcher=\$ROOTDIR/$launcherName.exe")
+            val lineEnd = if ("\r\n" in main) "\r\n" else "\n"
+            fun text(sections: Map<String, List<String>>, added: List<String>) =
+                (sections + (options to shared + added.map { "java-options=$it" })).entries
+                    .joinToString(lineEnd + lineEnd, postfix = lineEnd) { (name, lines) -> (listOf(name) + lines).joinToString(lineEnd) }
+            return text(mainSections, mapping) to text(recorderSections, recording)
+        }
     }
 }
 
@@ -247,6 +361,49 @@ compose.desktop {
         // preverification drops every method's frames.
         buildTypes.release.proguard {
             isEnabled = false
+        }
+    }
+}
+
+// The installed Windows app's start-up cache (PrepareWindowsAotCache): one key per app image.
+val windowsAotCacheTasks = mapOf(
+    "createDistributableImpl" to "prepareWindowsAotCache",
+    "createReleaseDistributableImpl" to "prepareReleaseWindowsAotCache",
+)
+fun windowsAotCacheDirectory(setup: String) = layout.buildDirectory.dir("windows/aot-cache/$setup")
+for ((image, setup) in windowsAotCacheTasks) {
+    tasks.register<PrepareWindowsAotCache>(setup) {
+        description = "Computes the key of the Windows start-up cache for $image"
+        val packaging = tasks.named<AbstractJPackageTask>(image)
+        runtimeImage.set(packaging.flatMap { it.runtimeImage })
+        // Their own producers, never the packaging task, which in turn reads this task's output.
+        jars.from(Callable { packaging.get().files }, packaging.flatMap { it.launcherMainJar })
+        jvmArgs.set(packaging.flatMap { it.launcherJvmArgs })
+        launcherName.set(packaging.flatMap { it.packageName })
+        outputDirectory.set(windowsAotCacheDirectory(setup))
+    }
+}
+if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+    tasks.withType<AbstractJLinkTask>().configureEach {
+        val jdk = javaHome
+        val runtime = destinationDir
+        doLast("addJavaLauncherForAotCache") {
+            // jlink's --strip-native-commands removed bin\java.exe, which the JVM starts to write a
+            // recorded cache. javaw.exe under that name: the same launcher, never a console window.
+            File(jdk.get(), "bin/javaw.exe").copyTo(runtime.get().asFile.resolve("bin/java.exe"), overwrite = true)
+        }
+    }
+    val recorderProperties = rootProject.file("packaging/windows/${PrepareWindowsAotCache.RECORDER}.properties")
+    tasks.withType<AbstractJPackageTask>().configureEach {
+        val setup = windowsAotCacheTasks[name] ?: return@configureEach
+        dependsOn(setup)
+        // Compose writes these unquoted into jpackage's argument file, where a backslash escapes within quotes.
+        freeArgs.addAll("--add-launcher", "\"${PrepareWindowsAotCache.RECORDER}=${recorderProperties.absolutePath.replace('\\', '/')}\"")
+        val key = windowsAotCacheDirectory(setup).map { it.file("key") }
+        val image = destinationDir.zip(packageName) { directory, name -> directory.asFile.resolve(name) }
+        val launcher = packageName
+        doLast("setStartUpCacheOptions") {
+            PrepareWindowsAotCache.finishImage(image.get(), launcher.get(), key.get().asFile.readText().trim())
         }
     }
 }

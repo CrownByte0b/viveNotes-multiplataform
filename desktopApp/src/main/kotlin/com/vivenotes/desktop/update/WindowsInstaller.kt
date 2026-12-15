@@ -10,9 +10,13 @@ internal data class InstalledApp(val launcher: File, val processIds: List<Long>)
     companion object {
         /**
          * The running app, when its jpackage launcher started it: the launcher names itself in
-         * `jpackage.app-path`. Null under Gradle, which is never an installation to replace.
+         * `jpackage.app-path`. A launch recording the start-up cache runs `vivenotes-aot.exe`, which
+         * names the app's own launcher in `vivenotes.launcher` (desktop/aot). Null under Gradle, which
+         * is never an installation to replace.
          */
-        fun current(appPath: String? = System.getProperty("jpackage.app-path")): InstalledApp? {
+        fun current(
+            appPath: String? = System.getProperty("vivenotes.launcher") ?: System.getProperty("jpackage.app-path"),
+        ): InstalledApp? {
             val launcher = appPath?.takeIf(String::isNotBlank)?.let(::File)?.takeIf(File::isFile) ?: return null
             val self = ProcessHandle.current()
             val command = self.info().command().orElse(null)

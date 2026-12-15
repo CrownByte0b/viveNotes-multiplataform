@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.vivenotes.desktop.aot.handOverToAotRecording
 import com.vivenotes.desktop.titlebar.TitleBar
 import com.vivenotes.desktop.touch.DesktopTouch
 import com.vivenotes.desktop.update.DesktopUpdates
@@ -48,6 +49,8 @@ internal fun selectWindowBackend(
 fun main(args: Array<String>) {
     val options = parseLaunchOptions(args)
     val log = DebugLog(options.debug)
+    // The installed Windows app without its build's start-up cache records it in a launch of its own.
+    if (handOverToAotRecording(args.toList(), log)) return
     val profile = DesktopProfile.fromProperty()
     val backend = selectWindowBackend(
         args = args,

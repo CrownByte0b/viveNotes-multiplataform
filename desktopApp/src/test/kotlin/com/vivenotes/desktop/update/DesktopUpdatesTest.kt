@@ -461,6 +461,25 @@ class DesktopUpdatesTest {
         assertNull(InstalledApp.current(File(temp.root, "missing.exe").path))
     }
 
+    /** A launch recording the start-up cache runs `vivenotes-aot.exe`; an update reopens the app's own launcher. */
+    @Test
+    fun aRecordingLaunchNamesTheAppsOwnLauncher() {
+        val folder = temp.newFolder("Vive Notes")
+        val launcher = File(folder, "Vive Notes.exe").apply { writeText("launcher") }
+        val recorder = File(folder, "vivenotes-aot.exe").apply { writeText("recorder") }
+        val saved = listOf("vivenotes.launcher", "jpackage.app-path").associateWith(System::getProperty)
+        try {
+            System.setProperty("jpackage.app-path", recorder.path)
+            System.setProperty("vivenotes.launcher", launcher.path)
+            assertEquals(launcher, assertNotNull(InstalledApp.current()).launcher)
+
+            System.clearProperty("vivenotes.launcher")
+            assertEquals(recorder, assertNotNull(InstalledApp.current()).launcher)
+        } finally {
+            saved.forEach { (name, value) -> if (value == null) System.clearProperty(name) else System.setProperty(name, value) }
+        }
+    }
+
     private fun release(version: String, notes: String = "") = ReleaseVersion.parse(version)!!.let { v ->
         Release(v, notes,
             ReleaseAsset(INSTALLER_NAME, URI("https://github.com/x/releases/download/v$v/$INSTALLER_NAME"), 229_876_426),
