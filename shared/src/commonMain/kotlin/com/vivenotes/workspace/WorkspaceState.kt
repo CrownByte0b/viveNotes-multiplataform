@@ -94,6 +94,13 @@ enum class PageContent {
     Unreadable,
 }
 
+data class ForceShapeRecognitionResult(
+    val state: WorkspaceState,
+    val reason: String? = null,
+) {
+    val converted: Boolean get() = reason == null
+}
+
 data class PageSummary(
     val id: String,
     val title: String,
@@ -653,12 +660,12 @@ data class WorkspaceState(
      * per-kind settings: the user asked for this stroke to become a shape now. Deleting the ink and
      * placing the shape share one undo step, so neither can be left behind on its own.
      */
-    fun forceShapeRecognition(selection: com.vivenotes.model.ink.InkSelection): WorkspaceState {
-        val page = editablePage ?: return this
+    fun forceShapeRecognition(selection: com.vivenotes.model.ink.InkSelection): ForceShapeRecognitionResult {
+        val page = editablePage ?: return failure(Strings.shape_recognition_failed_no_selection)
         if (!page.inkReady || notebookTransfer.running || filePane.busy ||
-            selectedInk !== selection || page.ink !== selection.page) return this
-        val points = selection.recognitionPoints() ?: return this
-        val candidate = ShapeFit.classify(points) ?: return this
+            selectedInk !== selection || page.ink !== selection.page) return failure(Strings.shape_recognition_failed_no_selection)
+        val points = selection.recognitionPoints() ?: return failure(Strings.shape_recognition_failed_multiple_strokes)
+        val candidate = ShapeFit.classify(points) ?: return failure(Strings.shape_recognition_failed_not_recognized)
         val base = inkSettings.pen(activePenIndex).normalized()
         val selectedStrokes = selection.page.strokes.filter { it.id in selection.targetIds }
         val size = selectedStrokes.map { it.sizeDp }.distinct().singleOrNull()
@@ -669,11 +676,11 @@ data class WorkspaceState(
             colorArgb = color?.let { it or 0xff000000.toInt() } ?: base.colorArgb,
             colorFollowsTheme = color?.let { selection.colorFollowsTheme } ?: base.colorFollowsTheme,
         )
-        val shape = buildRecognizedShape(candidate, pen) ?: return this
-        val change = selection.delete() ?: return this
+        val shape = buildRecognizedShape(candidate, pen) ?: return failure(Strings.shape_recognition_failed_invalid_position)
+        val change = selection.delete() ?: return failure(Strings.shape_recognition_failed_no_selection)
         val document = page.document.copy(outlines = page.document.outlines + shape)
         val history = InkHistoryChange(page.ink, change.after, change.undo, change.redo, document)
-        return updatePage(page.id) { it.withDocument(document).copy(ink = change.after) }.copy(
+        val next = updatePage(page.id) { it.withDocument(document).copy(ink = change.after) }.copy(
             selectedInk = null,
             selectedObjectIds = setOf(shape.id),
             selectedTextOutlineIds = emptySet(),
@@ -683,7 +690,10 @@ data class WorkspaceState(
             structuralUndo = (structuralUndo + StructuralSnapshot(page.id, page.document, history)).takeLast(100),
             structuralRedo = emptyList(),
         )
+        return ForceShapeRecognitionResult(next)
     }
+
+    private fun failure(reason: String) = ForceShapeRecognitionResult(this, reason)
 
     private fun buildRecognizedShape(candidate: ShapeCandidate, pen: InkPenSettings): Outline.Shape? {
         val floor = editablePage?.document?.style?.titleFloor ?: return null

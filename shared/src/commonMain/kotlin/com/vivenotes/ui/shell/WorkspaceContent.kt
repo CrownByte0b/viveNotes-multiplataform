@@ -31,6 +31,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.testTag
 import com.vivenotes.data.rememberTextClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -172,6 +173,8 @@ internal fun WorkspaceContent(
     var pictureDialog by remember { mutableStateOf<PictureDialog?>(null) }
     var confirmResetShortcuts by remember { mutableStateOf(false) }
     var bestModelReport by remember { mutableStateOf<com.vivenotes.ai.HardwareReport?>(null) }
+    var shapeRecognitionNotice by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var shapeRecognitionNoticeId by remember { mutableIntStateOf(0) }
     val currentView by rememberUpdatedState(view)
     val currentThemePreference by rememberUpdatedState(themePreference)
     val currentOnViewChange by rememberUpdatedState(onViewChange)
@@ -379,6 +382,13 @@ internal fun WorkspaceContent(
             }
             StorageErrorBanner(state.storageError)
             state.graphError?.let { StatusBanner(it) }
+            shapeRecognitionNotice?.let { (noticeId, message) ->
+                LaunchedEffect(noticeId) {
+                    kotlinx.coroutines.delay(4_000)
+                    if (shapeRecognitionNotice?.first == noticeId) shapeRecognitionNotice = null
+                }
+                StatusBanner(message, Modifier.testTag(WorkspaceTestTags.ShapeRecognitionNotice))
+            }
             pictureConversions?.let { conversions ->
                 com.vivenotes.ui.ribbon.PictureConversionMessage(conversions)
                 com.vivenotes.ui.ribbon.PictureConversionBar(conversions)
@@ -456,8 +466,18 @@ internal fun WorkspaceContent(
                                 debugLog.event("ink") { "recognised shape" }
                             },
                             onForceShapeRecognition = { selection ->
-                                onStateChange { it.forceShapeRecognition(selection) }
-                                debugLog.event("ink") { "forced shape recognition" }
+                                var reason: String? = null
+                                onStateChange {
+                                    val result = it.forceShapeRecognition(selection)
+                                    reason = result.reason
+                                    result.state
+                                }
+                                reason?.let { message ->
+                                    shapeRecognitionNotice = (++shapeRecognitionNoticeId) to message
+                                } ?: run {
+                                    shapeRecognitionNotice = null
+                                }
+                                debugLog.event("ink") { if (reason == null) "forced shape recognition" else "forced shape recognition failed: $reason" }
                             },
                             applyEditorCommand = ::applyEditorCommand,
                             onLinkRequest = { linkEditor = it },

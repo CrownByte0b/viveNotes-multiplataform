@@ -306,6 +306,10 @@
     <string name="draw_a_shape_and_pause_with_the_pen_still_down_for">Draw a shape and pause with the pen still down for a second: the stroke is replaced by a shape you can move and resize. Lift without pausing and the freehand stroke stays.</string>
     <string name="shape_recognition">Shape recognition</string>
     <string name="force_shape_recognition">Force shape recognition</string>
+    <string name="shape_recognition_failed_no_selection">Select a single ink stroke first.</string>
+    <string name="shape_recognition_failed_multiple_strokes">Shape recognition can convert only one stroke at a time.</string>
+    <string name="shape_recognition_failed_not_recognized">This ink stroke does not match a supported shape.</string>
+    <string name="shape_recognition_failed_invalid_position">This shape is outside the editable area.</string>
     <string name="automatic_shape_recognition">Automatic shape recognition</string>
     <string name="automatic_shape_recognition_hint">Turn a held ink stroke into a selected shape. The pen's own Hold for shape switch still applies.</string>
     <string name="shapes_to_recognize">Shapes to recognize</string>

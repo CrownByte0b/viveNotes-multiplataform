@@ -113,6 +113,7 @@ object WorkspaceTestTags {
     const val StructuralUndo = "workspace-structural-undo"
     const val StructuralRedo = "workspace-structural-redo"
     const val StorageError = "workspace-storage-error"
+    const val ShapeRecognitionNotice = "workspace-shape-recognition-notice"
     const val UnreadablePage = "workspace-unreadable-page"
     fun primeObject(id: String): String = "workspace-prime-object-$id"
     fun objectCorner(id: String, corner: Int): String = "workspace-object-corner-$id-$corner"

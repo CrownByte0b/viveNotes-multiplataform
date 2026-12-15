@@ -26,10 +26,12 @@ import com.vivenotes.model.ink.VisibleInkStroke
 import com.vivenotes.model.ink.ends
 import com.vivenotes.model.ink.arms
 import com.vivenotes.model.JsonDocumentCodec
+import com.vivenotes.localization.Strings
 import com.vivenotes.richtext.TextSelection
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
@@ -49,7 +51,7 @@ class WorkspaceStateTest {
             assertEquals(LineType.Dashed, shape.lineType)
             assertEquals(7f, shape.borderWidth)
             assertEquals(settings.borderArgb, shape.borderArgb)
-            assertEquals(if (kind in setOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.Curve, ShapeKind.L)) null
+            assertEquals(if (kind.isCurvePath || kind in setOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.L)) null
                 else settings.fillArgb, shape.fillArgb)
             assertEquals(shape, JsonDocumentCodec.decode(
                 JsonDocumentCodec.encode(placed.selectedPage!!.document)).outlines.last())
@@ -808,7 +810,9 @@ class WorkspaceStateTest {
     fun forcedShapeRecognitionReplacesSelectedInkInOneUndoStep() {
         val (ready, selection, beforeInk) = forcedRecognitionState(setOf(ShapeKind.Rectangle))
 
-        val placed = ready.forceShapeRecognition(selection)
+        val result = ready.forceShapeRecognition(selection)
+        assertNull(result.reason)
+        val placed = result.state
         val shape = placed.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().single()
         assertEquals(ShapeKind.Rectangle, shape.kind)
         assertEquals(100f, shape.x, 0.01f)
@@ -831,7 +835,9 @@ class WorkspaceStateTest {
     fun forcedShapeRecognitionIgnoresDisabledKindsAndTheAutomaticSwitch() {
         val (ready, selection, _) = forcedRecognitionState(emptySet())
 
-        val placed = ready.forceShapeRecognition(selection)
+        val result = ready.forceShapeRecognition(selection)
+        assertNull(result.reason)
+        val placed = result.state
         assertEquals(ShapeKind.Rectangle,
             placed.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().single().kind)
     }
@@ -841,7 +847,9 @@ class WorkspaceStateTest {
         val scribble = floatArrayOf(100f, 100f, 300f, 260f, 100f, 260f, 300f, 100f, 200f, 180f)
         val (ready, selection, _) = forcedRecognitionState(ShapeKind.entries.toSet(), scribble)
 
-        assertSame(ready, ready.forceShapeRecognition(selection))
+        val result = ready.forceShapeRecognition(selection)
+        assertEquals(Strings.shape_recognition_failed_not_recognized, result.reason)
+        assertSame(ready, result.state)
     }
 
     private class HeldRecognition(

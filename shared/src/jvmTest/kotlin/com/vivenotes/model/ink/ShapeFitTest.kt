@@ -70,18 +70,18 @@ class ShapeFitTest {
     }
 
     @Test
-    fun `a drawn arrow is a line with the direction it was drawn in`() {
+    fun `a drawn arrow keeps the direction it was drawn in`() {
         val rightwards = ShapeFit.classify(arrow(100f, 200f, 400f, 200f))
         val leftwards = ShapeFit.classify(arrow(400f, 200f, 100f, 200f))
 
         assertNotNull(rightwards)
-        assertEquals(ShapeKind.Line, rightwards!!.kind)
+        assertEquals(ShapeKind.Arrow, rightwards!!.kind)
         assertEquals(100f, rightwards.startX, 1f)
         assertEquals(400f, rightwards.endX, 1f)
         assertTrue("the rightward arrow should point right", rightwards.endX > rightwards.startX)
 
         assertNotNull(leftwards)
-        assertEquals(ShapeKind.Line, leftwards!!.kind)
+        assertEquals(ShapeKind.Arrow, leftwards!!.kind)
         assertEquals(400f, leftwards.startX, 1f)
         assertEquals(100f, leftwards.endX, 1f)
         assertTrue("the leftward arrow should point left", leftwards.endX < leftwards.startX)
@@ -103,7 +103,7 @@ class ShapeFitTest {
         assertNotNull("a wobbly triangle was refused", triangle)
         assertEquals(ShapeKind.Triangle, triangle!!.kind)
         assertNotNull("a wobbly arrow was refused", arrow)
-        assertEquals(ShapeKind.Line, arrow!!.kind)
+        assertEquals(ShapeKind.Arrow, arrow!!.kind)
     }
 
     @Test

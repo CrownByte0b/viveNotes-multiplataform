@@ -781,13 +781,13 @@ internal fun PageCanvas(
             currentRuler?.grabs(RulerPoint(point.x, point.y)) == true -> FingerRole.Content
             // Every other finger moves the page, and nothing under it is asked.
             currentReadMode -> FingerRole.Pan
-            toolArmed && currentDrawWithFinger -> FingerRole.Tool
             // What the free hand picked up under a drawing tool: the ink layer is over it, so the page
             // moves it. Not ink, which moves through its own preview, nor what is locked in place.
             snapshot.inkTool != null && snapshot.selectedInk == null && !snapshot.selectedObjectsLocked &&
                 primeObjectAt(point, snapshot)?.id?.let { it in snapshot.selectedObjectIds } == true -> FingerRole.Hold
             hitsSelectedTransform(point, snapshot) || hitsSelectionToolbar(point, snapshot, reach = 80f) ->
                 FingerRole.Content
+            toolArmed && currentDrawWithFinger -> FingerRole.Tool
             toolArmed -> FingerRole.Pan
             hitsContent(point, snapshot) -> FingerRole.Content
             else -> FingerRole.PanAfterSlop

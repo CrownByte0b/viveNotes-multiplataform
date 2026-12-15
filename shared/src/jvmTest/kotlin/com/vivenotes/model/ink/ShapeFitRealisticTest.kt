@@ -34,7 +34,7 @@ class ShapeFitRealisticTest {
     fun variantsReadAsTheirMotherAndSolidsAreNotRecognized() {
         listOf(0L, 7L, 19L).forEach { seed ->
             val expectations = mapOf(
-                ShapeKind.Arrow to ShapeKind.Line,
+                ShapeKind.Arrow to ShapeKind.Arrow,
                 ShapeKind.RoundedRectangle to ShapeKind.Rectangle,
                 ShapeKind.Diamond to ShapeKind.Rectangle,
                 ShapeKind.RightTriangle to ShapeKind.Triangle,

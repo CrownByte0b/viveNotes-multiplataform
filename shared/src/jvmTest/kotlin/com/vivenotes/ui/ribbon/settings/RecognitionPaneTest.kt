@@ -99,7 +99,7 @@ class RecognitionPaneTest {
     fun aPartlyEnabledGroupShowsAsOffUntilItsLastKindIsOn() =
         runDesktopComposeUiTest(width = 1600, height = 900) {
             var observed = WorkspaceState.demo().copy(activeTab = RibbonTab.Settings,
-                recognitionSettings = ShapeRecognitionSettings(enabledKinds = setOf(ShapeKind.Line)))
+                recognitionSettings = ShapeRecognitionSettings(enabledKinds = setOf(ShapeKind.Rectangle)))
             setContent {
                 var state by remember { mutableStateOf(observed) }
                 ViveNotesTheme(darkTheme = true) {
@@ -108,11 +108,14 @@ class RecognitionPaneTest {
             }
 
             onNodeWithTag(RecognitionTags.Open).performClick()
-            val paths = onNodeWithTag(RecognitionTags.group(ShapeRecognitionGroup.Paths)).performScrollTo()
-            paths.assertIsOff()
-            paths.performClick().assertIsOn()
+            val quadrilaterals = onNodeWithTag(
+                RecognitionTags.group(ShapeRecognitionGroup.Quadrilaterals)).performScrollTo()
+            quadrilaterals.assertIsOff()
+            quadrilaterals.performClick().assertIsOn()
             runOnIdle {
-                assertTrue(ShapeRecognitionGroup.Paths.kinds.all { it in observed.recognitionSettings.enabledKinds })
+                assertTrue(ShapeRecognitionGroup.Quadrilaterals.kinds.all {
+                    it in observed.recognitionSettings.enabledKinds
+                })
             }
         }
 }
