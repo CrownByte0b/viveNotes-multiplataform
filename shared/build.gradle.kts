@@ -216,7 +216,7 @@ kotlin {
             implementation("org.apache.pdfbox:pdfbox:3.0.8")
             runtimeOnly("io.github.darriousliu:ratex-native-linux-x86-64:0.1.16")
             runtimeOnly("io.github.darriousliu:ratex-native-linux-aarch64:0.1.16")
-            runtimeOnly("io.github.darriousliu:ratex-native-windows-x86-64:0.1.16")
+            runtimeOnly("io.github.darriousliu:ratex-native-windows-x86-64:0.1.16.1")
         }
         jvmMain {
             resources.srcDir(files(layout.buildDirectory.dir("generated/mathEngineResources"))
