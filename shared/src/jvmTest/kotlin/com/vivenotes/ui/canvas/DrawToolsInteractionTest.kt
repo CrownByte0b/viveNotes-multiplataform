@@ -82,7 +82,7 @@ class DrawToolsInteractionTest {
         val lines = mutableListOf<StraightLine>()
         val edits = mutableListOf<InkEdit>()
         setContent { InkLayer(InkPage("page", emptyList()), DpSize(256.dp, 256.dp), Color.Black,
-            tool = InkTool.Pen, onStraighten = { line, _ -> lines += line }, onEdit = { edit, _ -> edits += edit }) }
+            tool = InkTool.Pen, onStraighten = { line, _ -> lines += line; true }, onEdit = { edit, _ -> edits += edit }) }
         onNodeWithTag(INK_LAYER_TAG).performMouseInput {
             updatePointerTo(Offset(20f, 100f)); press(); moveTo(Offset(200f, 102f), delayMillis = 80)
         }
@@ -92,6 +92,112 @@ class DrawToolsInteractionTest {
         runOnIdle {
             assertEquals(listOf(StraightLine(20f, 100f, 20f + kotlin.math.hypot(180f, 2f), 100f)), lines)
             assertTrue(edits.isEmpty())
+        }
+    }
+
+    @Test
+    fun holdingARectangleReplacesWetInkOnceAndLiftingDoesNotCommitTheOriginalStroke() = runDesktopComposeUiTest(width = 256, height = 256) {
+        val shapes = mutableListOf<ShapeCandidate>()
+        val edits = mutableListOf<InkEdit>()
+        setContent { InkLayer(InkPage("page", emptyList()), DpSize(256.dp, 256.dp), Color.Black,
+            tool = InkTool.Pen, onShapeRecognized = { candidate, _ -> shapes += candidate; true },
+            onEdit = { edit, _ -> edits += edit }) }
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput {
+            updatePointerTo(Offset(30f, 40f)); press()
+            moveTo(Offset(110f, 40f), delayMillis = 10); moveTo(Offset(200f, 40f), delayMillis = 10)
+            moveTo(Offset(200f, 110f), delayMillis = 10); moveTo(Offset(200f, 180f), delayMillis = 10)
+            moveTo(Offset(115f, 180f), delayMillis = 10); moveTo(Offset(30f, 180f), delayMillis = 10)
+            moveTo(Offset(30f, 110f), delayMillis = 10); moveTo(Offset(30f, 40f), delayMillis = 10)
+        }
+        mainClock.advanceTimeBy(1100)
+        waitUntil(timeoutMillis = 5000) { shapes.isNotEmpty() }
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput { release() }
+        runOnIdle {
+            assertEquals(1, shapes.size)
+            assertEquals(ShapeKind.Rectangle, shapes.single().kind)
+            assertTrue(edits.isEmpty())
+        }
+    }
+
+    @Test
+    fun rejectedHeldShapeRemainsInk() = runDesktopComposeUiTest(width = 256, height = 256) {
+        val edits = mutableListOf<InkEdit>()
+        var attempts = 0
+        setContent { InkLayer(InkPage("page", emptyList()), DpSize(256.dp, 256.dp), Color.Black,
+            tool = InkTool.Pen, onShapeRecognized = { _, _ -> attempts++; false },
+            onEdit = { edit, _ -> edits += edit }) }
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput {
+            updatePointerTo(Offset(30f, 40f)); press()
+            moveTo(Offset(110f, 40f), delayMillis = 10); moveTo(Offset(200f, 40f), delayMillis = 10)
+            moveTo(Offset(200f, 110f), delayMillis = 10); moveTo(Offset(200f, 180f), delayMillis = 10)
+            moveTo(Offset(115f, 180f), delayMillis = 10); moveTo(Offset(30f, 180f), delayMillis = 10)
+            moveTo(Offset(30f, 110f), delayMillis = 10); moveTo(Offset(30f, 40f), delayMillis = 10)
+        }
+        mainClock.advanceTimeBy(1100)
+        waitUntil(timeoutMillis = 5000) { attempts > 0 }
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput { release() }
+        runOnIdle { assertEquals(1, edits.size); assertIs<InkEdit.AddStroke>(edits.single()) }
+    }
+
+    @Test
+    fun rejectedHeldLineRemainsInk() = runDesktopComposeUiTest(width = 256, height = 256) {
+        val edits = mutableListOf<InkEdit>()
+        var attempts = 0
+        setContent { InkLayer(InkPage("page", emptyList()), DpSize(256.dp, 256.dp), Color.Black,
+            tool = InkTool.Pen, onStraighten = { _, _ -> attempts++; false },
+            onEdit = { edit, _ -> edits += edit }) }
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput {
+            updatePointerTo(Offset(20f, 100f)); press(); moveTo(Offset(200f, 102f), delayMillis = 80)
+        }
+        mainClock.advanceTimeBy(1100)
+        waitUntil(timeoutMillis = 5000) { attempts > 0 }
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput { release() }
+        runOnIdle { assertEquals(1, edits.size); assertIs<InkEdit.AddStroke>(edits.single()) }
+    }
+
+    @Test
+    fun recognitionSwitchedOffLeavesTheHeldRectangleAsInk() = runDesktopComposeUiTest(width = 256, height = 256) {
+        val shapes = mutableListOf<ShapeCandidate>()
+        val edits = mutableListOf<InkEdit>()
+        setContent { InkLayer(InkPage("page", emptyList()), DpSize(256.dp, 256.dp), Color.Black,
+            tool = InkTool.Pen, recognition = ShapeRecognitionSettings(automatic = false),
+            onShapeRecognized = { candidate, _ -> shapes += candidate; true },
+            onEdit = { edit, _ -> edits += edit }) }
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput {
+            updatePointerTo(Offset(30f, 40f)); press()
+            moveTo(Offset(110f, 40f), delayMillis = 10); moveTo(Offset(200f, 40f), delayMillis = 10)
+            moveTo(Offset(200f, 110f), delayMillis = 10); moveTo(Offset(200f, 180f), delayMillis = 10)
+            moveTo(Offset(115f, 180f), delayMillis = 10); moveTo(Offset(30f, 180f), delayMillis = 10)
+            moveTo(Offset(30f, 110f), delayMillis = 10); moveTo(Offset(30f, 40f), delayMillis = 10)
+        }
+        mainClock.advanceTimeBy(1100)
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput { release() }
+        runOnIdle {
+            assertTrue(shapes.isEmpty(), "the main switch must stop shape recognition entirely")
+            assertEquals(1, edits.size, "the freehand stroke is kept when recognition is off")
+        }
+    }
+
+    @Test
+    fun recognitionFiltersTheKindsTheUserDisabled() = runDesktopComposeUiTest(width = 256, height = 256) {
+        val shapes = mutableListOf<ShapeCandidate>()
+        val edits = mutableListOf<InkEdit>()
+        setContent { InkLayer(InkPage("page", emptyList()), DpSize(256.dp, 256.dp), Color.Black,
+            tool = InkTool.Pen, recognition = ShapeRecognitionSettings(enabledKinds = setOf(ShapeKind.Ellipse)),
+            onShapeRecognized = { candidate, _ -> shapes += candidate; true },
+            onEdit = { edit, _ -> edits += edit }) }
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput {
+            updatePointerTo(Offset(30f, 40f)); press()
+            moveTo(Offset(110f, 40f), delayMillis = 10); moveTo(Offset(200f, 40f), delayMillis = 10)
+            moveTo(Offset(200f, 110f), delayMillis = 10); moveTo(Offset(200f, 180f), delayMillis = 10)
+            moveTo(Offset(115f, 180f), delayMillis = 10); moveTo(Offset(30f, 180f), delayMillis = 10)
+            moveTo(Offset(30f, 110f), delayMillis = 10); moveTo(Offset(30f, 40f), delayMillis = 10)
+        }
+        mainClock.advanceTimeBy(1100)
+        onNodeWithTag(INK_LAYER_TAG).performMouseInput { release() }
+        runOnIdle {
+            assertTrue(shapes.isEmpty(), "a disabled kind cannot be committed")
+            assertEquals(1, edits.size)
         }
     }
 

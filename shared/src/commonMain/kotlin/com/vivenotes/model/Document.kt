@@ -400,6 +400,12 @@ sealed interface Outline {
         val height: Float = DEFAULT_HEIGHT,
         val kind: ShapeKind = ShapeKind.DEFAULT,
         val segments: List<ShapeSegment> = emptyList(),
+        /**
+         * Full periods of a Sine/Cosine shape. Stored rather than inferred from the segment count so
+         * editing a single on-path point cannot change the wave's frequency by accident. Default 1
+         * also reads shapes saved before waves had an explicit frequency.
+         */
+        val waveFrequency: Int = 1,
         val borderArgb: Int = 0xFF000000.toInt(),
         /**
          * Whether [borderArgb] was the automatic colour rather than one the user picked.

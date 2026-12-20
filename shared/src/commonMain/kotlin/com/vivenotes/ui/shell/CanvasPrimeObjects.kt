@@ -197,7 +197,8 @@ internal fun CanvasPrimeObjects(
                 .testTag(WorkspaceTestTags.primeObject(outline.id))
                 // A picture shows its own edges; only its selection is outlined. A table's is dashed, in its chrome.
                 .then(if (drawnObject && (!selected || groupBounds != null || outline is Outline.Table ||
-                    outline is Outline.Shape && outline.kind == ShapeKind.Curve && outline.lockGroup == null)) Modifier else Modifier.border(
+                    outline is Outline.Shape && (outline.kind == ShapeKind.Curve || outline.kind.isWave) &&
+                    outline.lockGroup == null)) Modifier else Modifier.border(
                     if (selected && groupBounds == null) 2.dp else 1.dp,
                     if (selected && groupBounds == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                     MaterialTheme.shapes.small))
@@ -312,7 +313,7 @@ internal fun CanvasPrimeObjects(
                 onMenu = handleMenuAt)
         }
         if (selected && outline.lockGroup == null && groupBounds == null && state.selectedTextOutlineIds.isEmpty() &&
-            outline !is Outline.Table && (outline !is Outline.Shape || !outline.kind.hasEnds && outline.kind != ShapeKind.Curve)) {
+            outline !is Outline.Table && (outline !is Outline.Shape || !outline.kind.hasEnds && !outline.kind.isCurvePath)) {
             val corners = listOf(
                 x to y, x + width to y, x to y + height, x + width to y + height,
             )

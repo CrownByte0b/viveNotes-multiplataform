@@ -39,7 +39,7 @@ fun Outline.Shape.curveRemovalPoints(): List<CurveRemovalPoint> {
 
 /** Remove the chosen vertex and refit through the remaining points, keeping at least two. */
 fun Outline.Shape.withRemovedVertex(segmentId: String, atEnd: Boolean): Outline.Shape {
-    if (kind != ShapeKind.Curve || lockGroup != null) return this
+    if (!kind.isCurvePath || lockGroup != null) return this
     val points = vertices()
     if (points.size <= 2) return this
     val span = segments.indexOfFirst { it.id == segmentId }
@@ -55,7 +55,7 @@ fun Outline.Shape.withRemovedVertex(segmentId: String, atEnd: Boolean): Outline.
 }
 
 fun Outline.Shape.curveInsertionPoints(): List<CurveInsertionPoint> {
-    if (kind != ShapeKind.Curve || lockGroup != null) return emptyList()
+    if (!kind.isCurvePath || lockGroup != null) return emptyList()
     return segments.mapNotNull { span ->
         span.cubic?.let { c ->
             CurveInsertionPoint(
@@ -68,7 +68,7 @@ fun Outline.Shape.curveInsertionPoints(): List<CurveInsertionPoint> {
 }
 
 fun Outline.Shape.vertices(): List<ShapeVertex> {
-    if (kind != ShapeKind.Curve || segments.isEmpty()) return emptyList()
+    if (!kind.isCurvePath || segments.isEmpty()) return emptyList()
     return segments.mapIndexed { index, segment -> ShapeVertex(index, segment.x1, segment.y1) } +
         segments.last().let { ShapeVertex(segments.size, it.x2, it.y2) }
 }
@@ -166,7 +166,7 @@ private fun smoothCurve(points: List<ShapeVertex>, segments: List<ShapeSegment>)
 
 /** Split the chosen span at its midpoint with de Casteljau subdivision: the path stays identical. */
 fun Outline.Shape.withAddedVertex(segmentId: String, nextId: () -> String): Outline.Shape {
-    if (kind != ShapeKind.Curve || lockGroup != null) return this
+    if (!kind.isCurvePath || lockGroup != null) return this
     val index = segments.indexOfFirst { it.id == segmentId }
     if (index < 0) return this
     val segment = segments[index]
@@ -192,11 +192,89 @@ fun Outline.Shape.withAddedVertex(segmentId: String, nextId: () -> String): Outl
 /** Three on-path points, two smooth spans, using the same geometry for picker and insertion. */
 internal fun seedCurve(left: Float, top: Float, right: Float, bottom: Float, nextId: () -> String): List<ShapeSegment> {
     val mid = (left + right) / 2f
+    return seedCurve(listOf(left to bottom, mid to top, right to bottom), nextId)
+}
+
+internal fun seedCurve(points: List<Pair<Float, Float>>, nextId: () -> String): List<ShapeSegment> {
+    val vertices = points.mapIndexed { index, point -> ShapeVertex(index, point.first, point.second) }
     return smoothCurve(
-        listOf(ShapeVertex(0, left, bottom), ShapeVertex(1, mid, top), ShapeVertex(2, right, bottom)),
-        listOf(
-            ShapeSegment(nextId(), left, bottom, mid, top),
-            ShapeSegment(nextId(), mid, top, right, bottom),
-        ),
+        vertices,
+        vertices.zipWithNext { a, b -> ShapeSegment(nextId(), a.x, a.y, b.x, b.y) },
     )
+}
+
+const val MIN_WAVE_FREQUENCY = 1
+const val MAX_WAVE_FREQUENCY = 8
+
+/** Shortest run a wave may be dragged to, so its two end handles never land on one point. */
+const val MIN_WAVE_LENGTH = 32f
+
+/** Sine/cosine wave as a smooth cubic path, editable like a curve. [periods] defaults to 1. */
+internal fun seedWave(kind: ShapeKind, left: Float, top: Float, right: Float, bottom: Float, nextId: () -> String, periods: Int = MIN_WAVE_FREQUENCY): List<ShapeSegment> {
+    val points = wavePoints(kind, left, top, right, bottom, periods)
+    val edges = points.zipWithNext { a, b -> ShapeSegment(nextId(), a.x, a.y, b.x, b.y) }
+    return smoothCurve(points, edges)
+}
+
+/** On-path vertices for a sine/cosine wave spanning [periods] full periods. */
+internal fun wavePoints(kind: ShapeKind, left: Float, top: Float, right: Float, bottom: Float, periods: Int = MIN_WAVE_FREQUENCY): List<ShapeVertex> {
+    val midY = (top + bottom) / 2f
+    val w = right - left
+    val p = periods.coerceIn(MIN_WAVE_FREQUENCY, MAX_WAVE_FREQUENCY)
+    val totalSteps = p * 4
+    val points = ArrayList<ShapeVertex>(totalSteps + 1)
+    for (i in 0..totalSteps) {
+        val t = i.toFloat() / totalSteps
+        val x = left + w * t
+        val phase = (i % 4)
+        val y = when (kind) {
+            ShapeKind.Cosine -> when (phase) { 0 -> top; 1 -> midY; 2 -> bottom; 3 -> midY; else -> top }
+            else -> when (phase) { 0 -> midY; 1 -> top; 2 -> midY; 3 -> bottom; else -> midY } // Sine
+        }
+        // For full periods the last point of each period repeats the start phase; that's fine.
+        // Adjust endpoint for non-exact cases: last point should match period end.
+        val yy = if (i == totalSteps) {
+            when (kind) {
+                ShapeKind.Cosine -> top
+                else -> midY
+            }
+        } else y
+        points += ShapeVertex(i, x, yy)
+    }
+    return points
+}
+
+/** Rebuild a wave with [frequency] full periods, inside the same box and with the same style. */
+fun Outline.Shape.withWaveFrequency(frequency: Int, nextId: () -> String): Outline.Shape {
+    if (!kind.isWave || lockGroup != null) return this
+    val count = frequency.coerceIn(MIN_WAVE_FREQUENCY, MAX_WAVE_FREQUENCY)
+    if (count == waveFrequency && segments.size == count * 4) return this
+    val reuse = segments.reuseWaveIds(nextId)
+    return copy(segments = seedWave(kind, x, y, x + width, y + height, reuse, count), waveFrequency = count)
+        .withRecomputedBounds()
+}
+
+/**
+ * Stretch the wave's run by moving one end along the x axis. Amplitude and frequency stay put; the
+ * new length is reseeded through [seedWave] so every cubic follows the new spacing.
+ */
+internal fun Outline.Shape.withWaveLength(atEnd: Boolean, x: Float): Outline.Shape {
+    if (!kind.isWave || lockGroup != null || !x.isFinite()) return this
+    val points = vertices()
+    val left = points.minOf { it.x }
+    val right = points.maxOf { it.x }
+    val nextLeft = if (atEnd) left else minOf(x, right - MIN_WAVE_LENGTH)
+    val nextRight = if (atEnd) maxOf(x, left + MIN_WAVE_LENGTH) else right
+    if (nextLeft == left && nextRight == right) return this
+    // The span count does not change, so existing ids can be carried through a length drag.
+    var used = 0
+    val reuse: () -> String = { segments.getOrNull(used++)?.id ?: "$id-wave-${used}" }
+    return copy(segments = seedWave(kind, nextLeft, this.y, nextRight, this.y + height,
+        reuse, waveFrequency)).withRecomputedBounds()
+}
+
+/** Keep the old segment ids where the reseeded path has the same spans; allocate only the extra ones. */
+private fun List<ShapeSegment>.reuseWaveIds(nextId: () -> String): () -> String {
+    var index = 0
+    return { getOrNull(index++)?.id ?: nextId() }
 }

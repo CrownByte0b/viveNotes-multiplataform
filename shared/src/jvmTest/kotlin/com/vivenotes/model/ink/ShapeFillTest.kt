@@ -10,9 +10,9 @@ import org.junit.Test
  * What a fill colour paints.
  *
  * The question is "which shapes have an inside, and where is it", and every wrong answer draws
- * something rather than failing: a cube filled along its twelve edges is a self-crossing mess, an L
- * filled as if closed is a triangle nobody drew, and a fill that misses the border by a few units
- * looks like a rendering bug rather than a geometry one.
+ * something rather than failing: a cube filled along its twelve edges is a self-crossing mess, an
+ * open wave filled as if closed is a shape nobody drew, and a fill that misses the border by a few
+ * units looks like a rendering bug rather than a geometry one.
  */
 class ShapeFillTest {
 
@@ -49,21 +49,11 @@ class ShapeFillTest {
 
     @Test
     fun `an open shape has no inside`() {
-        listOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.Curve, ShapeKind.L).forEach { kind ->
+        listOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.Curve, ShapeKind.Sine, ShapeKind.Cosine).forEach { kind ->
             val shape = shape(kind)
             assertFalse("$kind offered a fill it has no room for", shape.canFill)
             assertTrue("$kind produced a region anyway", shape.fillRegion().isEmpty())
         }
-    }
-
-    @Test
-    fun `an L dragged into a cross still has no inside`() {
-        // Two crossing lines enclose nothing, however much they look like they surround four corners.
-        val ell = shape(ShapeKind.L)
-        val crossed = ell.withArm(ell.arms().single { it.axis == ShapeAxis.Horizontal && it.outward < 0f }, -60f)
-
-        assertFalse(crossed.canFill)
-        assertTrue(crossed.fillRegion().isEmpty())
     }
 
     @Test

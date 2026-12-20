@@ -1,5 +1,6 @@
 package com.vivenotes.model.ink
 
+import com.vivenotes.model.Outline
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -22,6 +23,7 @@ fun seedSegments(
     endX: Float,
     endY: Float,
     wallThickness: Int = DEFAULT_SOLID_WALL_THICKNESS,
+    waveFrequency: Int = MIN_WAVE_FREQUENCY,
     nextId: () -> String,
 ): List<ShapeSegment> {
     val left = minOf(startX, endX)
@@ -46,6 +48,7 @@ fun seedSegments(
         // from where the drag began to where it ended, which is why `trace` takes a drag.
         ShapeKind.Line -> listOf(straight(startX, startY, endX, endY))
         ShapeKind.Curve -> seedCurve(left, top, right, bottom, nextId)
+        ShapeKind.Sine, ShapeKind.Cosine -> seedWave(kind, left, top, right, bottom, nextId, waveFrequency)
 
         // The head is two more segments meeting at the tip, so its wings get handles of their own
         // and an arrowhead can be widened without redrawing the arrow.
@@ -73,11 +76,6 @@ fun seedSegments(
         ShapeKind.Pentagon -> closedChain(*regularPoints(left, top, right, bottom, 5, -HALF_PI))
         ShapeKind.Hexagon -> closedChain(*regularPoints(left, top, right, bottom, 6, 0f))
 
-        // One segment per arm, which is the whole point of the kind: a segment is what an arm handle
-        // grabs, so the vertical and the horizontal have to be two records rather than one polyline.
-        // They meet at the bottom-left corner, so that corner is the only endpoint either of them
-        // shares — which is how `arms()` finds the two free ends without being told about L.
-        ShapeKind.L -> chain(left, top, left, bottom, right, bottom)
 
         ShapeKind.Ellipse -> ellipseRing(left, top, right, bottom, nextId)
 
@@ -272,3 +270,31 @@ private fun arc(id: String, x1: Float, y1: Float, x2: Float, y2: Float): ShapeSe
 private const val ELLIPSE_ARCS = 16
 
 private const val PI_F = 3.1415927f
+
+/**
+ * Replaces [this] shape's geometry with the variant [kind], keeping its identity, style and lock.
+ *
+ * Recognition produces one mother shape; the style menu lets the user pick the exact variant. The
+ * seeded geometry fills the current bounds, so a variant swap is an in-place replacement rather
+ * than a restyle of the same segments.
+ */
+fun Outline.Shape.reseedAs(kind: ShapeKind, nextId: () -> String): Outline.Shape {
+    if (this.kind == kind) return this
+    // A wave's first span is one small step of its run, not a shaft: reseeding it from that span
+    // would squeeze the whole oscillation into a few pixels. Waves use their bounds instead.
+    val (sx, sy, ex, ey) = if (kind.hasEnds && !kind.isWave && !this.kind.isWave) {
+        val shaft = segments.firstOrNull()
+        if (this.kind.hasEnds && shaft != null) {
+            floatArrayOf(shaft.x1, shaft.y1, shaft.x2, shaft.y2)
+        } else {
+            floatArrayOf(x, y, x + width, y + height)
+        }
+    } else {
+        floatArrayOf(x, y, x + width, y + height)
+    }
+    val seeded = seedSegments(kind, sx, sy, ex, ey, waveFrequency = waveFrequency, nextId = nextId)
+    val fill = fillArgb.takeUnless { kind.isCurvePath || kind == ShapeKind.Line || kind == ShapeKind.Arrow }
+    return copy(kind = kind, segments = seeded,
+        waveFrequency = if (kind.isWave) waveFrequency else 1,
+        fillArgb = fill).withRecomputedBounds()
+}

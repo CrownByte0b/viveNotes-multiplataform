@@ -51,7 +51,9 @@ internal fun ShapeObjectTools(shape: Outline.Shape, onLineType: (LineType) -> Un
                               onWidth: (Int) -> Unit, onFill: (Int?) -> Unit,
                               vertexMode: CurveVertexMode? = null,
                               onVertexMode: ((CurveVertexMode) -> Unit)? = null) {
-    if (shape.kind == ShapeKind.Curve && shape.lockGroup == null && onVertexMode != null) {
+    // A wave's handles are its two ends and its frequency; loose on-path vertices would hide the
+    // period count behind an arbitrary number of draggable points.
+    if (shape.kind.isCurvePath && !shape.kind.isWave && shape.lockGroup == null && onVertexMode != null) {
         CurveVertexAction(Strings.shape_add_vertex, OBJECT_ADD_VERTEX_TAG, ObjectSymbols.Keep,
             vertexMode == CurveVertexMode.Add) { onVertexMode(CurveVertexMode.Add) }
         if (shape.segments.size > 1) CurveVertexAction(Strings.shape_remove_vertex, OBJECT_REMOVE_VERTEX_TAG,

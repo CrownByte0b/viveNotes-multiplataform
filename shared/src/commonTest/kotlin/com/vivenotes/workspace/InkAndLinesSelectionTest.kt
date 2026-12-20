@@ -36,7 +36,7 @@ class InkAndLinesSelectionTest {
 
     private val outlines = listOf(
         shape("line", ShapeKind.Line), shape("arrow", ShapeKind.Arrow, 50f),
-        shape("box", ShapeKind.Rectangle), shape("ell", ShapeKind.L), shape("unheld", ShapeKind.Line, 200f),
+        shape("box", ShapeKind.Rectangle), shape("tri", ShapeKind.Triangle), shape("unheld", ShapeKind.Line, 200f),
         newTable(2, 2).copy(id = "table"), Outline.Equation("equation", 0f, 0f, 80f, 40f, "x"),
         Outline.Image("image", 0f, 0f, 80f, attachmentId = "attachment", height = 60f),
         Outline.Text(id = "text", blocks = listOf(Block.of("note"))),
