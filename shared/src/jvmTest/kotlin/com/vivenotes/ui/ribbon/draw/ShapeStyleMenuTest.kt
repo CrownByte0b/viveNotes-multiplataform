@@ -46,6 +46,8 @@ class ShapeStyleMenuTest {
         onNodeWithTag(ShapeStyleMenuTags.variant(ShapeKind.Triangle)).assertIsDisplayed()
         onNodeWithTag(ShapeStyleMenuTags.variant(ShapeKind.RightTriangle)).assertIsDisplayed()
         onNodeWithTag(ShapeStyleMenuTags.variant(ShapeKind.Rectangle)).assertDoesNotExist()
+        onNodeWithTag(ShapeStyleMenuTags.variant(ShapeKind.Pentagon)).assertDoesNotExist()
+        onNodeWithTag(ShapeStyleMenuTags.variant(ShapeKind.Hexagon)).assertDoesNotExist()
         onNodeWithTag(ShapeStyleMenuTags.variant(ShapeKind.RightTriangle)).performClick()
         assertEquals(ShapeKind.RightTriangle, chosen)
     }

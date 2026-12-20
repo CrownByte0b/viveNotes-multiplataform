@@ -70,8 +70,8 @@ internal actual fun PlatformInkLayer(
     penIndex: Int,
     ruler: com.vivenotes.model.ink.Ruler?,
     recognition: ShapeRecognitionSettings,
-    onStraighten: (com.vivenotes.model.ink.StraightLine, com.vivenotes.workspace.InkPenSettings) -> Unit,
-    onShapeRecognized: (ShapeCandidate, com.vivenotes.workspace.InkPenSettings) -> Unit,
+    onStraighten: (com.vivenotes.model.ink.StraightLine, com.vivenotes.workspace.InkPenSettings) -> Boolean,
+    onShapeRecognized: (ShapeCandidate, com.vivenotes.workspace.InkPenSettings) -> Boolean,
 ) {
     if (pageId.isEmpty()) return
     val snapshot = page ?: remember(pageId) { InkPage(pageId, emptyList()) }
@@ -134,22 +134,23 @@ internal actual fun PlatformInkLayer(
             listOf(line.startX, line.startY, line.endX, line.endY).all { it.isFinite() && it >= 0f } &&
             minOf(line.startY, line.endY) >= titleFloor
         ) {
-            candidate.spendBoth()
-            controller.cancel()
-            frameRevision++
-            candidate.commitLine(line)
+            if (candidate.commitLine(line)) {
+                candidate.spendBoth()
+                controller.cancel()
+                frameRevision++
+            }
             return@LaunchedEffect
         }
         val shape = candidate.shape?.candidate()
         if (shape != null &&
             listOf(shape.left, shape.top, shape.right, shape.bottom, shape.startX, shape.startY, shape.endX, shape.endY)
                 .all { it.isFinite() && it >= 0f } &&
-            minOf(shape.top, shape.startY, shape.endY) >= titleFloor
+            minOf(shape.top, shape.startY, shape.endY) >= titleFloor &&
+            candidate.commitShape(shape, candidate.pen)
         ) {
             candidate.spendBoth()
             controller.cancel()
             frameRevision++
-            candidate.commitShape(shape, candidate.pen)
         }
     }
     val currentPage by rememberUpdatedState(remember(snapshot, native) {
@@ -549,8 +550,8 @@ private class HoldCandidate(
     val straight: StraightenHold?,
     val shape: ShapeHold?,
     val pen: com.vivenotes.workspace.InkPenSettings,
-    val commitLine: (com.vivenotes.model.ink.StraightLine) -> Unit,
-    val commitShape: (ShapeCandidate, com.vivenotes.workspace.InkPenSettings) -> Unit,
+    val commitLine: (com.vivenotes.model.ink.StraightLine) -> Boolean,
+    val commitShape: (ShapeCandidate, com.vivenotes.workspace.InkPenSettings) -> Boolean,
 ) {
     fun spendBoth() {
         straight?.spend()

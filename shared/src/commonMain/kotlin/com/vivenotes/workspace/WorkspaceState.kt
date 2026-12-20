@@ -650,7 +650,7 @@ data class WorkspaceState(
         outlines.map { outline ->
             if (outline.id !in selectedObjectIds || outline !is Outline.Shape ||
                 outline.lockGroup != null ||
-                ShapeRecognitionGroup.groupOf(outline.kind) != ShapeRecognitionGroup.groupOf(kind)) outline
+                kind !in shapeVariants(outline.kind)) outline
             else outline.reseedAs(kind, nextId = ::newId)
         }
     }
@@ -704,7 +704,9 @@ data class WorkspaceState(
         val settings = pen.normalized()
         val keepDirection = candidate.kind == ShapeKind.Line || candidate.kind == ShapeKind.Arrow
         val drawnCorners = candidate.vertices?.takeIf { it.size >= 3 }
-        val segments = if (drawnCorners != null) {
+        val segments = if (drawnCorners != null && candidate.kind == ShapeKind.Curve) {
+            com.vivenotes.model.ink.seedCurve(drawnCorners, ::newId)
+        } else if (drawnCorners != null) {
             // Keep drawn/matched corners so recognition preserves orientation and drawn shape.
             val closed = candidate.kind != ShapeKind.L && !candidate.kind.isCurvePath
             val count = if (closed) drawnCorners.size else (drawnCorners.size - 1).coerceAtLeast(0)

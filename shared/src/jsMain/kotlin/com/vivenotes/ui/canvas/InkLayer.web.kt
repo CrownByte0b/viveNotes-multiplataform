@@ -22,6 +22,6 @@ internal actual fun PlatformInkLayer(
     penIndex: Int,
     ruler: com.vivenotes.model.ink.Ruler?,
     recognition: ShapeRecognitionSettings,
-    onStraighten: (com.vivenotes.model.ink.StraightLine, com.vivenotes.workspace.InkPenSettings) -> Unit,
-    onShapeRecognized: (com.vivenotes.model.ink.ShapeCandidate, com.vivenotes.workspace.InkPenSettings) -> Unit,
+    onStraighten: (com.vivenotes.model.ink.StraightLine, com.vivenotes.workspace.InkPenSettings) -> Boolean,
+    onShapeRecognized: (com.vivenotes.model.ink.ShapeCandidate, com.vivenotes.workspace.InkPenSettings) -> Boolean,
 ) { /* ByteInk has no Kotlin/JS build; the browser preview's ink is the Wasm target's. */ }

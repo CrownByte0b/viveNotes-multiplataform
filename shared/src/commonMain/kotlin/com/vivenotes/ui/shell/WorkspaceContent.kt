@@ -462,8 +462,15 @@ internal fun WorkspaceContent(
                             onInkMath = { selection -> if (formulaReady && state.inkAndLinesSelection && state.selectedInk === selection) {
                                 inkMath = InkMathRequest(selection, state.selectedFormulaLines); openPane = DockedPane.Math } },
                             onShapeRecognized = { candidate, pen ->
-                                onStateChange { it.createRecognizedShape(candidate, pen) }
-                                debugLog.event("ink") { "recognised shape" }
+                                var accepted = false
+                                onStateChange {
+                                    val next = if (it.selectedPageId == state.selectedPageId)
+                                        it.createRecognizedShape(candidate, pen) else it
+                                    accepted = next !== it
+                                    next
+                                }
+                                if (accepted) debugLog.event("ink") { "recognised shape" }
+                                accepted
                             },
                             onForceShapeRecognition = { selection ->
                                 var reason: String? = null

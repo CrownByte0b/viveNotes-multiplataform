@@ -7,9 +7,8 @@ package com.vivenotes.model.ink
  * keep the direction the stroke was drawn in — which is the only thing that tells a left-pointing
  * arrow from a right-pointing one.
  *
- * [vertices] carries the drawn corners when recognition found a shape the fixed `kind` template
- * cannot express, such as a scalene or rotated triangle. The inserted outline then keeps those
- * corners instead of snapping back to the template's box.
+ * [vertices] carries drawn corners or matched curve points when the shape's orientation or
+ * geometry cannot be represented by its bounding box alone.
  */
 data class ShapeCandidate(
     val kind: ShapeKind,

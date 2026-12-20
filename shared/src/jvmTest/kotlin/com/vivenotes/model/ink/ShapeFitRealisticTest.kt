@@ -134,6 +134,39 @@ class ShapeFitRealisticTest {
         }
     }
 
+    @Test
+    fun trianglesStartedMidEdgeAreNotQuadrilaterals() {
+        val vertices = listOf(105f to 275f, 185f to 121f, 318f to 263f)
+        vertices.indices.forEach { index ->
+            val a = vertices[index]
+            val b = vertices[(index + 1) % 3]
+            listOf(0.25f, 0.5f, 0.75f).forEach { fraction ->
+                val start = (a.first + (b.first - a.first) * fraction) to
+                    (a.second + (b.second - a.second) * fraction)
+                val path = listOf(start, b, vertices[(index + 2) % 3], a, start)
+                listOf(0L, 7L, 19L).forEach { seed ->
+                    val stroke = jitterAndUneven(densify(path, 5f), 2f, seed, closed = true)
+                    val result = ShapeFit.classify(stroke)
+                    assertNotNull("edge $index, fraction $fraction, seed $seed", result)
+                    assertEquals("edge $index, fraction $fraction, seed $seed", ShapeKind.Triangle, result!!.kind)
+                    assertEquals(3, result.vertices?.size)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun curveTemplatesCarryTheirMatchedOrientation() {
+        val arch = trace(ShapeKind.Curve, 100f, 120f, 320f, 280f).solid.first()
+        val bowl = arch.copyOf()
+        for (i in 1 until bowl.size step 2) bowl[i] = 400f - bowl[i]
+        val result = ShapeFit.classify(bowl, setOf(ShapeKind.Curve))
+        assertNotNull(result)
+        val vertices = result!!.vertices!!
+        kotlin.test.assertTrue(vertices[1].second > vertices[0].second)
+        kotlin.test.assertTrue(vertices[1].second > vertices[2].second)
+    }
+
     private fun rotate(points: List<Pair<Float, Float>>, degrees: Float, cx: Float, cy: Float): List<Pair<Float, Float>> {
         val a = Math.toRadians(degrees.toDouble())
         val cos = cos(a).toFloat()

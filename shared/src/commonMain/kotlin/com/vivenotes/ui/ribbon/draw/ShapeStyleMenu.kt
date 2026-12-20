@@ -12,7 +12,6 @@ import com.vivenotes.ui.components.ContextMenuDivider
 import com.vivenotes.ui.components.ContextSubmenu
 import com.vivenotes.ui.icons.DrawSymbols
 import com.vivenotes.ui.icons.ObjectSymbols
-import com.vivenotes.workspace.ShapeRecognitionGroup
 
 /** Test tags for the variant menu shown after recognition and from the object's right-click menu. */
 internal object ShapeStyleMenuTags {
@@ -23,7 +22,7 @@ internal object ShapeStyleMenuTags {
 
 /** The variants offered for a shape from a recognized family; solids keep their drawn geometry. */
 internal fun shapeStyleVariants(kind: ShapeKind): List<ShapeKind> {
-    val variants = ShapeRecognitionGroup.groupOf(kind)?.kinds?.sortedBy { it.ordinal } ?: emptyList()
+    val variants = com.vivenotes.workspace.shapeVariants(kind).sortedBy { it.ordinal }
     return variants.takeIf { it.size > 1 } ?: emptyList()
 }
 

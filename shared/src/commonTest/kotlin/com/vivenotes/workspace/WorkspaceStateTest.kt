@@ -133,6 +133,20 @@ class WorkspaceStateTest {
     }
 
     @Test
+    fun recognizedCurveUsesTheMatchedOrientationAndRemainsSmooth() {
+        val initial = WorkspaceState.demo().selectInkTool(InkTool.Pen)
+        val vertices = listOf(100f to 200f, 200f to 300f, 300f to 200f)
+        val candidate = ShapeCandidate(ShapeKind.Curve, 100f, 200f, 300f, 300f,
+            100f, 200f, 300f, 200f, 0.9f, vertices)
+        val curve = initial.createRecognizedShape(candidate, InkPenSettings())
+            .selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().last()
+
+        assertEquals(2, curve.segments.size)
+        assertEquals(300f, curve.segments.first().y2)
+        assertTrue(curve.segments.all { it.cubic != null })
+    }
+
+    @Test
     fun recognizedScaleneTriangleKeepsItsDrawnCorners() {
         val initial = WorkspaceState.demo().selectInkTool(InkTool.Pen)
         val corners = listOf(105f to 275f, 185f to 121f, 318f to 263f)
@@ -199,6 +213,17 @@ class WorkspaceStateTest {
         }.copy(selectedObjectIds = setOf("shape"))
 
         assertSame(base, base.setSelectedShapeKind(ShapeKind.Ellipse))
+    }
+
+    @Test
+    fun polygonStyleCannotChangeCornerCount() {
+        val initial = WorkspaceState.demo().toggleShapeTool()
+            .setShapeSettings(ShapeToolSettings(kind = ShapeKind.Triangle))
+            .createShape(200f, 300f, 400f, 430f)
+        assertSame(initial, initial.setSelectedShapeKind(ShapeKind.Pentagon))
+        assertSame(initial, initial.setSelectedShapeKind(ShapeKind.Hexagon))
+        val changed = initial.setSelectedShapeKind(ShapeKind.RightTriangle)
+        assertEquals(ShapeKind.RightTriangle, (changed.selectedPrimeObjects.single() as Outline.Shape).kind)
     }
 
     @Test

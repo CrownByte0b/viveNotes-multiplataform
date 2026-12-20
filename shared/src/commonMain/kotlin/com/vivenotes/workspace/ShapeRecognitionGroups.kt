@@ -5,8 +5,8 @@ import com.vivenotes.model.ink.ShapeKind
 
 /**
  * The families offered by Settings → Shape recognition. Every basic [ShapeKind] belongs to
- * exactly one family: recognition compares only [templates], the mother shapes, while [kinds] are
- * the variants the style menu can turn a recognized shape into.
+ * exactly one family: recognition compares only [templates], the mother shapes, while [kinds]
+ * control the settings grouped under that family.
  *
  * Paths are independent where direction and geometry differ; other families map enabled variants
  * back to their recognition templates.
@@ -68,6 +68,7 @@ enum class ShapeRecognitionGroup(
                     "A family's recognition templates must be variants of that family"
                 }
             }
+
             require(seen == ShapeKind.onPage(com.vivenotes.model.ink.PAGE_BASIC).toSet()) {
                 "Every basic ShapeKind must belong to a shape recognition family"
             }
@@ -78,4 +79,11 @@ enum class ShapeRecognitionGroup(
         fun templatesForEnabledKinds(enabledKinds: Set<ShapeKind>): Set<ShapeKind> =
             enabledKinds.mapNotNull { kind -> groupOf(kind)?.templateFor(kind) }.toSet()
     }
+}
+
+internal fun shapeVariants(kind: ShapeKind): Set<ShapeKind> = when (kind) {
+    ShapeKind.Triangle, ShapeKind.RightTriangle -> setOf(ShapeKind.Triangle, ShapeKind.RightTriangle)
+    ShapeKind.Rectangle, ShapeKind.RoundedRectangle, ShapeKind.Diamond ->
+        setOf(ShapeKind.Rectangle, ShapeKind.RoundedRectangle, ShapeKind.Diamond)
+    else -> setOf(kind)
 }

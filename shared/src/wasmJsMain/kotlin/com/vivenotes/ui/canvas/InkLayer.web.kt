@@ -71,8 +71,8 @@ internal actual fun PlatformInkLayer(
     penIndex: Int,
     ruler: com.vivenotes.model.ink.Ruler?,
     recognition: ShapeRecognitionSettings,
-    onStraighten: (com.vivenotes.model.ink.StraightLine, com.vivenotes.workspace.InkPenSettings) -> Unit,
-    onShapeRecognized: (com.vivenotes.model.ink.ShapeCandidate, com.vivenotes.workspace.InkPenSettings) -> Unit,
+    onStraighten: (com.vivenotes.model.ink.StraightLine, com.vivenotes.workspace.InkPenSettings) -> Boolean,
+    onShapeRecognized: (com.vivenotes.model.ink.ShapeCandidate, com.vivenotes.workspace.InkPenSettings) -> Boolean,
 ) {
     if (pageId.isEmpty()) return
     LaunchedEffect(Unit) { WebInk.load() }

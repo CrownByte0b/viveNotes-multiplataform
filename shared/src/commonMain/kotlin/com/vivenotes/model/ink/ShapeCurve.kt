@@ -192,12 +192,14 @@ fun Outline.Shape.withAddedVertex(segmentId: String, nextId: () -> String): Outl
 /** Three on-path points, two smooth spans, using the same geometry for picker and insertion. */
 internal fun seedCurve(left: Float, top: Float, right: Float, bottom: Float, nextId: () -> String): List<ShapeSegment> {
     val mid = (left + right) / 2f
+    return seedCurve(listOf(left to bottom, mid to top, right to bottom), nextId)
+}
+
+internal fun seedCurve(points: List<Pair<Float, Float>>, nextId: () -> String): List<ShapeSegment> {
+    val vertices = points.mapIndexed { index, point -> ShapeVertex(index, point.first, point.second) }
     return smoothCurve(
-        listOf(ShapeVertex(0, left, bottom), ShapeVertex(1, mid, top), ShapeVertex(2, right, bottom)),
-        listOf(
-            ShapeSegment(nextId(), left, bottom, mid, top),
-            ShapeSegment(nextId(), mid, top, right, bottom),
-        ),
+        vertices,
+        vertices.zipWithNext { a, b -> ShapeSegment(nextId(), a.x, a.y, b.x, b.y) },
     )
 }
 

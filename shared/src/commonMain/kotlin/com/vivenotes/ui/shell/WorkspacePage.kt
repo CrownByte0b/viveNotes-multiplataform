@@ -83,7 +83,7 @@ internal fun WorkspacePage(
     formulaReady: Boolean,
     drawMath: DrawMath?,
     onInkMath: (InkSelection) -> Unit,
-    onShapeRecognized: (ShapeCandidate, InkPenSettings) -> Unit = { _, _ -> },
+    onShapeRecognized: (ShapeCandidate, InkPenSettings) -> Boolean = { _, _ -> false },
     onForceShapeRecognition: (InkSelection) -> Unit = {},
     applyEditorCommand: ((WorkspaceState) -> WorkspaceState) -> Unit,
     onLinkRequest: (LinkEditorRequest) -> Unit,
@@ -193,7 +193,15 @@ internal fun WorkspacePage(
         } },
         onPreparedPaste = { before, prepared -> onStateChange { it.applyPreparedCanvasPaste(before, prepared) } },
         onCreateShape = { sx, sy, ex, ey -> onStateChange { it.createShape(sx, sy, ex, ey) } },
-        onStraightenStroke = { line, pen -> onStateChange { it.createStraightLine(line, pen) } },
+        onStraightenStroke = { line, pen ->
+            var accepted = false
+            onStateChange {
+                val next = if (it.selectedPageId == state.selectedPageId) it.createStraightLine(line, pen) else it
+                accepted = next !== it
+                next
+            }
+            accepted
+        },
         onShapeRecognized = onShapeRecognized,
         onForceShapeRecognition = onForceShapeRecognition,
         onCreateTextBox = { x, y ->

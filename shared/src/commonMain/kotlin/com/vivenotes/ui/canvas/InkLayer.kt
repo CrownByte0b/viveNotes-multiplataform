@@ -30,8 +30,8 @@ internal fun InkLayer(
     penIndex: Int = 0,
     ruler: com.vivenotes.model.ink.Ruler? = null,
     recognition: ShapeRecognitionSettings = ShapeRecognitionSettings.Default,
-    onStraighten: (com.vivenotes.model.ink.StraightLine, com.vivenotes.workspace.InkPenSettings) -> Unit = { _, _ -> },
-    onShapeRecognized: (ShapeCandidate, com.vivenotes.workspace.InkPenSettings) -> Unit = { _, _ -> },
+    onStraighten: (com.vivenotes.model.ink.StraightLine, com.vivenotes.workspace.InkPenSettings) -> Boolean = { _, _ -> false },
+    onShapeRecognized: (ShapeCandidate, com.vivenotes.workspace.InkPenSettings) -> Boolean = { _, _ -> false },
 ) = PlatformInkLayer(page, canvasSize, canvasInk, visibleWindow, pageId, tool, titleFloorDp, onEdit, zoom, eraserMode, settings, selection, selectionOffset, penIndex, ruler, recognition, onStraighten, onShapeRecognized)
 
 @Composable
@@ -46,8 +46,8 @@ internal expect fun PlatformInkLayer(
     penIndex: Int,
     ruler: com.vivenotes.model.ink.Ruler?,
     recognition: ShapeRecognitionSettings,
-    onStraighten: (com.vivenotes.model.ink.StraightLine, com.vivenotes.workspace.InkPenSettings) -> Unit,
-    onShapeRecognized: (ShapeCandidate, com.vivenotes.workspace.InkPenSettings) -> Unit,
+    onStraighten: (com.vivenotes.model.ink.StraightLine, com.vivenotes.workspace.InkPenSettings) -> Boolean,
+    onShapeRecognized: (ShapeCandidate, com.vivenotes.workspace.InkPenSettings) -> Boolean,
 )
 
 internal fun InkPage.contentEdge(): Offset = geometry?.let { Offset(it.rightDp, it.bottomDp) }

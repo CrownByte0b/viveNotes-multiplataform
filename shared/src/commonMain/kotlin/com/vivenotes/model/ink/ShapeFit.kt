@@ -237,6 +237,11 @@ object ShapeFit {
                 for (i in 0 until path.size step 2) points += path[i] to path[i + 1]
                 points.takeIf { it.size >= 3 }
             }
+            ShapeKind.Curve -> if (path.size >= 6) {
+                val middle = (path.size / 4) * 2
+                listOf(path[0] to path[1], path[middle] to path[middle + 1],
+                    path[path.size - 2] to path[path.size - 1])
+            } else null
             else -> null
         }
     }
@@ -391,22 +396,12 @@ object ShapeFit {
         )
         if (gap > CLOSURE_FRACTION * diagonal) return null
         val corners = simplified.dropLast(1).toMutableList()
-        if (corners.size == expected + 1) {
-            // A closed stroke can start mid-edge, so RDP keeps the start point as an extra corner.
-            // Drop the most collinear point when it lies on its edge.
-            val idx = corners.indices.minByOrNull { i ->
-                val a = corners[(i - 1 + corners.size) % corners.size]
-                val b = corners[i]
-                val c = corners[(i + 1) % corners.size]
-                distanceToSegment(b.first, b.second, a.first, a.second, c.first, c.second)
-            } ?: -1
-            if (idx >= 0) {
-                val a = corners[(idx - 1 + corners.size) % corners.size]
-                val b = corners[idx]
-                val c = corners[(idx + 1) % corners.size]
-                if (distanceToSegment(b.first, b.second, a.first, a.second, c.first, c.second) <= CORNER_FRACTION * diagonal) {
-                    corners.removeAt(idx)
-                }
+        if (corners.size > 3) {
+            val a = corners.last()
+            val b = corners.first()
+            val c = corners[1]
+            if (distanceToSegment(b.first, b.second, a.first, a.second, c.first, c.second) <= CORNER_FRACTION * diagonal) {
+                corners.removeAt(0)
             }
         }
         if (corners.size != expected) return null

@@ -221,8 +221,8 @@ internal fun PageCanvas(
     onInkRecolor: (InkSelection, Int, Boolean, InkSelectionChange?) -> Unit,
     onPreparedPaste: (WorkspaceState, WorkspaceState) -> Unit,
     onCreateShape: (Float, Float, Float, Float) -> Unit,
-    onStraightenStroke: (StraightLine, InkPenSettings) -> Unit = { _, _ -> },
-    onShapeRecognized: (ShapeCandidate, InkPenSettings) -> Unit = { _, _ -> },
+    onStraightenStroke: (StraightLine, InkPenSettings) -> Boolean = { _, _ -> false },
+    onShapeRecognized: (ShapeCandidate, InkPenSettings) -> Boolean = { _, _ -> false },
     onForceShapeRecognition: (InkSelection) -> Unit = {},
     onCreateTextBox: (Float, Float) -> Unit,
     onPlaceEmptyTextBox: (String, Float, Float) -> Unit,
@@ -1152,10 +1152,13 @@ internal fun PageCanvas(
                         state.inkTool.takeIf { inkEnabled && it != InkTool.Laser }, page.document.style.titleFloor, onInkEdit, zoom,
                         state.eraserMode, state.inkSettings, state.selectedInk, interaction.inkDragOffset, state.activePenIndex,
                         ruler, recognition = state.recognitionSettings, onStraightenStroke) { candidate, pen ->
-                        interaction.awaitingRecognitionStyle =
-                            com.vivenotes.ui.ribbon.draw.shapeStyleVariants(candidate.kind).isNotEmpty()
-                        interaction.objectMenu = null
-                        onShapeRecognized(candidate, pen)
+                        val accepted = onShapeRecognized(candidate, pen)
+                        if (accepted) {
+                            interaction.awaitingRecognitionStyle =
+                                com.vivenotes.ui.ribbon.draw.shapeStyleVariants(candidate.kind).isNotEmpty()
+                            interaction.objectMenu = null
+                        }
+                        accepted
                     }
                     interaction.searchInkBounds?.let { bounds ->
                         Box(Modifier.offset(bounds.left.dp, bounds.top.dp)
