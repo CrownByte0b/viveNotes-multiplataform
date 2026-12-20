@@ -91,14 +91,6 @@ fun trace(
         // Points left and right, which is the orientation that gives the flat top a hexagon is
         // recognised by.
         ShapeKind.Hexagon -> closedShape(regular(left, top, right, bottom, 6, 0f))
-        // Corner at the bottom left, one arm up and one to the right — the two axes, which is what
-        // an L is for. Open, so like the line and the arrow it reports no fill region.
-        //
-        // Normalised like every closed kind rather than read off the drag like the line: the L
-        // always opens the same way, so which corner of the box the drag began in says nothing. The
-        // arms are adjusted one at a time afterwards, which is the affordance that replaces it.
-        ShapeKind.L -> ShapeTracing(listOf(floatArrayOf(left, top, left, bottom, right, bottom)))
-
         ShapeKind.Cube -> cube(left, top, right, bottom)
         ShapeKind.Pyramid -> pyramid(left, top, right, bottom)
         ShapeKind.Wedge -> wedge(left, top, right, bottom)

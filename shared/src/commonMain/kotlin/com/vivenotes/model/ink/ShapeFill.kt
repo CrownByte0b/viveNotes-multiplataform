@@ -18,8 +18,8 @@ import com.vivenotes.model.Outline
  *   unlike re-tracing at the current bounds it cannot drift: a cube stretched unevenly has a depth
  *   its own points still agree on.
  *
- * Everything else — a line, an arrow, an L, an L dragged out into a cross — reports nothing, which
- * makes [canFill] false and takes Fill out of the toolkit for it.
+ * Everything else — a line, an arrow, a curve or a wave — reports nothing, which makes [canFill]
+ * false and takes Fill out of the toolkit for it.
  */
 fun Outline.Shape.fillRegion(): List<FloatArray> {
     if (kind.isCurvePath) return emptyList()

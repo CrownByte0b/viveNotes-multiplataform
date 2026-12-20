@@ -23,9 +23,7 @@ enum class ShapeRecognitionGroup(
     Line({ Strings.line }, setOf(ShapeKind.Line), setOf(ShapeKind.Line)),
     Arrow({ Strings.arrow }, setOf(ShapeKind.Arrow), setOf(ShapeKind.Arrow)),
     Curve({ Strings.shape_curve }, setOf(ShapeKind.Curve), setOf(ShapeKind.Curve)),
-    Sine({ Strings.shape_sine }, setOf(ShapeKind.Sine), setOf(ShapeKind.Sine)),
-    Cosine({ Strings.shape_cosine }, setOf(ShapeKind.Cosine), setOf(ShapeKind.Cosine)),
-    L({ Strings.l_shape }, setOf(ShapeKind.L), setOf(ShapeKind.L)),
+    Waves({ "${Strings.shape_sine} / ${Strings.shape_cosine}" }, setOf(ShapeKind.Sine, ShapeKind.Cosine), setOf(ShapeKind.Sine, ShapeKind.Cosine)),
     Quadrilaterals({ Strings.recognition_quadrilaterals }, setOf(
         ShapeKind.Rectangle, ShapeKind.RoundedRectangle, ShapeKind.Diamond,
     ), setOf(ShapeKind.Rectangle)),
@@ -85,5 +83,6 @@ internal fun shapeVariants(kind: ShapeKind): Set<ShapeKind> = when (kind) {
     ShapeKind.Triangle, ShapeKind.RightTriangle -> setOf(ShapeKind.Triangle, ShapeKind.RightTriangle)
     ShapeKind.Rectangle, ShapeKind.RoundedRectangle, ShapeKind.Diamond ->
         setOf(ShapeKind.Rectangle, ShapeKind.RoundedRectangle, ShapeKind.Diamond)
+    ShapeKind.Sine, ShapeKind.Cosine -> setOf(ShapeKind.Sine, ShapeKind.Cosine)
     else -> setOf(kind)
 }

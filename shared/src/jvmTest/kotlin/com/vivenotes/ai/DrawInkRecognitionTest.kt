@@ -96,10 +96,10 @@ class DrawInkRecognitionTest {
         val ink = InkPageReader.read("page", listOf(selectionLine()), emptyList(), emptyList()).desktopGeometry().projections
         renderDrawInk(ink, 10f).use { inkAlone ->
             val notMarks = listOf(shape("box", ShapeKind.Rectangle, 10f, 230f, 110f, 280f),
-                shape("ell", ShapeKind.L, 10f, 230f, 110f, 280f))
+                shape("tri", ShapeKind.Triangle, 10f, 230f, 110f, 280f))
             renderDrawInk(ink, 10f, notMarks).use { rendered ->
                 assertEquals(inkAlone.width, rendered.width); assertEquals(inkAlone.height, rendered.height)
-                assertContentEquals(inkAlone.argbPixels(), rendered.argbPixels(), "a rectangle or an L is no part of an equation")
+                assertContentEquals(inkAlone.argbPixels(), rendered.argbPixels(), "a rectangle is no part of an equation")
             }
         }
         val plain = shape("bar", ShapeKind.Line, 10f, 240f, 110f, 240f)

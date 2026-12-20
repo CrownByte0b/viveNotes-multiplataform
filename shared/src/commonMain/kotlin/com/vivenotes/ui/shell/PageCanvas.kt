@@ -244,6 +244,7 @@ internal fun PageCanvas(
     onShapeWidth: (Int) -> Unit,
     onShapeFill: (Int?) -> Unit,
     onShapeKind: (ShapeKind) -> Unit = {},
+    onWaveFrequency: (String, Int) -> Unit = { _, _ -> },
     onMoveShapeEnd: (String, Boolean, Float, Float, Boolean) -> Unit,
     onMoveShapeArm: (String, ShapeArm, Float, Boolean) -> Unit,
     onMoveShapeVertex: (String, Int, Float, Float, Boolean) -> Unit = { _, _, _, _, _ -> },
@@ -287,7 +288,7 @@ internal fun PageCanvas(
     val page = state.selectedPage
     val interaction = rememberCanvasInteractionState(page, state, zoom)
     val selectedCurve = (state.selectedPrimeObjects.singleOrNull() as? Outline.Shape)?.takeIf {
-        it.kind.isCurvePath && it.lockGroup == null && state.selectedInk == null &&
+        it.kind.isCurvePath && !it.kind.isWave && it.lockGroup == null && state.selectedInk == null &&
             state.selectedTextOutlineIds.isEmpty() && page?.editable == true &&
             !state.notebookTransfer.running && !state.filePane.busy && state.inkTool == null &&
             !state.textToolArmed && state.drawPlacement == null
@@ -1318,12 +1319,18 @@ internal fun PageCanvas(
             Offset((shape.x + shape.width / 2f) * zoom * density.density - horizontalScroll.value,
                 (shape.y + shape.height / 2f) * zoom * density.density - verticalScroll.value)
         }
-        ShapeStylePopup(styleAnchor, styleShape?.kind, page.editable, { kind ->
-            interaction.recognitionStyleShapeId = null
-            onShapeKind(kind)
-        }) {
-            interaction.recognitionStyleShapeId = null
-        }
+        ShapeStylePopup(
+            anchor = styleAnchor,
+            kind = styleShape?.kind,
+            enabled = page.editable,
+            onPick = { kind ->
+                interaction.recognitionStyleShapeId = null
+                onShapeKind(kind)
+            },
+            onDismiss = { interaction.recognitionStyleShapeId = null },
+            waveFrequency = styleShape?.waveFrequency ?: 1,
+            onWaveFrequency = styleShape?.id?.let { id -> { frequency -> onWaveFrequency(id, frequency) } },
+        )
         // Nothing left to act on — an undo, or the objects gone in a sync — closes it for good, so a
         // later selection does not bring it back.
         if (interaction.objectMenu != null && !state.hasObjectSelection) SideEffect { interaction.objectMenu = null }
@@ -1347,10 +1354,16 @@ internal fun PageCanvas(
                     }
                 }
                 if (menuShape != null) {
-                    ShapeStyleMenuItems(menuShape.kind, page.editable) { kind ->
-                        interaction.objectMenu = null
-                        onShapeKind(kind)
-                    }
+                    ShapeStyleMenuItems(menuShape.kind, page.editable,
+                        onPick = { kind ->
+                            interaction.objectMenu = null
+                            onShapeKind(kind)
+                        },
+                        waveFrequency = menuShape.waveFrequency,
+                        onWaveFrequency = { frequency ->
+                            interaction.objectMenu = null
+                            onWaveFrequency(menuShape.id, frequency)
+                        })
                 }
             } },
             anchor = interaction.objectMenu?.takeIf { state.hasObjectSelection }?.let { point ->

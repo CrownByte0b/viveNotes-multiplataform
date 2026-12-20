@@ -67,7 +67,7 @@ object ShapeFit {
     )
 
     /** Open flat shapes: they have two dimensions but no closure requirement. */
-    private val OPEN_KINDS = listOf(ShapeKind.L, ShapeKind.Curve)
+    private val OPEN_KINDS = listOf(ShapeKind.Curve)
 
     /**
      * [enabledKinds] filters recognition before ambiguity is decided, so a disabled kind cannot win
@@ -162,11 +162,27 @@ object ShapeFit {
                 firstX, firstY, lastX, lastY, matches)
         }
 
-        // Open flat shapes need two dimensions but deliberately do not close: the L and the curve.
-        if (!closed && twoDimensional) {
-            addTemplates(OPEN_KINDS, left, top, right, bottom, sampled, diagonal,
-                firstX, firstY, lastX, lastY, matches)
+        // Open flat shapes need two dimensions. Waves are detected first (more specific); any other
+        // smooth open curve falls back to a general Curve (exponentials/logs/parabolas/arcs/S-curves).
+        // Also try when the stroke is "almost closed" by gap metric but no closed shape matched.
+        if (twoDimensional) {
+            val beforeWave = matches.size
             addWaveMatch(sampled, diagonal, left, top, right, bottom, firstX, firstY, lastX, lastY, matches)
+            val hasWave = matches.size > beforeWave
+            if (!hasWave) {
+                // A stroke that reads as the classic arch keeps its orientation and three template
+                // vertices. Only the curves no template describes (exponential, log, S, parabola)
+                // fall back to a control polyline fitted to the stroke itself.
+                val beforeTemplate = matches.size
+                addTemplates(OPEN_KINDS, left, top, right, bottom, sampled, diagonal,
+                    firstX, firstY, lastX, lastY, matches)
+                val hasCurveTemplate = matches.size > beforeTemplate
+                val hasClosedMatch = matches.any { it.candidate.kind in CLOSED_KINDS }
+                if (!hasCurveTemplate && (!closed || !hasClosedMatch)) {
+                    addGeneralCurveMatch(sampled, diagonal, left, top, right, bottom,
+                        firstX, firstY, lastX, lastY, matches)
+                }
+            }
         }
 
         val allowed = matches.filter { it.candidate.kind in enabledKinds }
@@ -230,11 +246,6 @@ object ShapeFit {
             ShapeKind.Triangle, ShapeKind.Rectangle, ShapeKind.Pentagon, ShapeKind.Hexagon -> {
                 val points = ArrayList<Pair<Float, Float>>(path.size / 2)
                 for (i in 0 until path.size - 2 step 2) points += path[i] to path[i + 1]
-                points.takeIf { it.size >= 3 }
-            }
-            ShapeKind.L -> {
-                val points = ArrayList<Pair<Float, Float>>(path.size / 2)
-                for (i in 0 until path.size step 2) points += path[i] to path[i + 1]
                 points.takeIf { it.size >= 3 }
             }
             ShapeKind.Curve -> if (path.size >= 6) {
@@ -351,30 +362,151 @@ object ShapeFit {
             lastDy = dy
         }
         if (turns < 3) return // less than ~1.5 periods
+        // Two vertical turning points make a full period: top then bottom, or the other way round.
+        // The count is the wave's frequency, so the edited shape keeps the rhythm the stroke had.
+        val frequency = (kotlin.math.round(turns / 2f).toInt()).coerceIn(MIN_WAVE_FREQUENCY, MAX_WAVE_FREQUENCY)
         // Determine sine/cosine by start position: cosine starts near an extreme, sine near mid.
         val startNearMid = kotlin.math.abs(firstY - midY) < amp * 0.45f
         val kind = if (startNearMid) ShapeKind.Sine else ShapeKind.Cosine
-        val template = waveTemplate(kind, left, top, right, bottom, turns)
+        val template = waveTemplate(kind, left, top, right, bottom, frequency)
         val score = score(sampled, template, diagonal)
         if (score > MAX_MATCH_SCORE * 1.2f) return // a bit more permissive for freehand waves
         matches += Match(
-            ShapeCandidate(kind, left, top, right, bottom, firstX, firstY, lastX, lastY, confidence(score)),
+            ShapeCandidate(kind, left, top, right, bottom, firstX, firstY, lastX, lastY, confidence(score),
+                waveFrequency = frequency),
             score,
         )
     }
 
+    /**
+     * Recognises a general smooth open curve (exponential, log, parabola arc, S, etc.).
+     *
+     * A curve is accepted when the stroke is open (closure already ruled out by caller), spans two
+     * dimensions, is not a scribble, and is smooth enough to be described by a simplified polyline.
+     * The template is that simplification of the stroke itself, so the symmetric distance score
+     * measures "is this a clean curve?" rather than matching one named function.
+     */
+    private fun addGeneralCurveMatch(
+        sampled: FloatArray,
+        diagonal: Float,
+        left: Float, top: Float, right: Float, bottom: Float,
+        firstX: Float, firstY: Float, lastX: Float, lastY: Float,
+        matches: ArrayList<Match>,
+    ) {
+        val pairs = (sampled.indices step 2).map { sampled[it] to sampled[it + 1] }
+        if (pairs.size < 8) return
+        val w = right - left
+        val h = bottom - top
+        if (w < MIN_SPAN_FRACTION * diagonal || h < MIN_SPAN_FRACTION * diagonal) return
+
+        val endGap = hypot(lastX - firstX, lastY - firstY)
+        val pathLen = strokeLength(sampled)
+        if (pathLen <= 0f) return
+        // Reject near-straight strokes (line handles them) and tiny scribbles that go nowhere.
+        val linearity = endGap / pathLen
+        if (linearity > 0.998f) return
+        if (endGap < 0.015f * diagonal && pathLen > diagonal * 0.35f) return
+
+        // A real curve departs from its chord or bends enough along its path.
+        val maxChordDev = maxDistanceFromChord(pairs)
+        val bending = 1f - linearity
+        // Either test alone disqualifies a stroke: a wobbly line bends enough along its path but
+        // never departs far from its chord, while a gentle curve departs but may be nearly direct.
+        if (maxChordDev < 0.02f * diagonal || bending < 0.02f) return
+
+        // Simplify to a clean control polyline. Retry with finer epsilon for gentle curves.
+        var simplified = simplify(pairs, 0.02f * diagonal)
+        if (simplified.size < 3 && bending > 0.01f) {
+            simplified = simplify(pairs, 0.01f * diagonal)
+        }
+        if (simplified.size < 3 && bending > 0.005f) {
+            simplified = simplify(pairs, 0.007f * diagonal)
+        }
+        if (simplified.size < 2) return
+        // Too many control points means a wiggly/scribbly stroke, not a single curve.
+        if (simplified.size > 48) return
+
+        // Reject scribbles/polylines using the simplified shape (jitter-free).
+        var reversals = 0
+        var sharpCorners = 0
+        for (i in 1 until simplified.size - 1) {
+            val ax = simplified[i].first - simplified[i - 1].first
+            val ay = simplified[i].second - simplified[i - 1].second
+            val bx = simplified[i + 1].first - simplified[i].first
+            val by = simplified[i + 1].second - simplified[i].second
+            val aLen = hypot(ax, ay)
+            val bLen = hypot(bx, by)
+            if (aLen <= 0f || bLen <= 0f) continue
+            val cos = ((ax * bx + ay * by) / (aLen * bLen)).coerceIn(-1f, 1f)
+            if (cos < -0.35f) reversals++ // hard U-turn
+            if (cos < -0.1f) sharpCorners++ // very crisp corner
+        }
+        if (reversals > 12) return
+        if (sharpCorners > 8) return
+
+        // Don't steal a stroke that is actually a 3D solid (wireframe edges + connectors).
+        val bestSolid = ShapeKind.onPage(PAGE_SOLID).minOf { kind ->
+            score(sampled, trace(kind, left, top, right, bottom).solid, diagonal)
+        }
+        if (bestSolid <= MAX_MATCH_SCORE * 2.0f) return
+
+        val template = listOf(polylineOf(simplified))
+        val curveScore = score(sampled, template, diagonal)
+        // Generous threshold: hand-drawn curves vary, but the simplification score keeps it honest.
+        if (curveScore > MAX_MATCH_SCORE * 4.5f) return
+
+        // Emit a coarser control polyline so the seeded curve is smoothed toward a classic shape
+        // (less detailed than the raw hand-drawn trace).
+        var display = simplify(pairs, 0.055f * diagonal)
+        if (display.size < 3) display = simplify(pairs, 0.035f * diagonal)
+        if (display.size < 2) display = simplified
+        if (display.size > 7) display = thinPoints(display, 7)
+        val vertices = display.map { it.first to it.second }
+        matches += Match(
+            ShapeCandidate(
+                ShapeKind.Curve, left, top, right, bottom,
+                firstX, firstY, lastX, lastY, confidence(curveScore),
+                vertices = vertices,
+            ),
+            curveScore,
+        )
+    }
+
+    private fun maxDistanceFromChord(points: List<Pair<Float, Float>>): Float {
+        if (points.size < 3) return 0f
+        val first = points.first()
+        val last = points.last()
+        var maxDist = 0f
+        for (i in 1 until points.size - 1) {
+            val p = points[i]
+            val d = distanceToSegment(p.first, p.second, first.first, first.second, last.first, last.second)
+            if (d > maxDist) maxDist = d
+        }
+        return maxDist
+    }
+
+    private fun polylineOf(points: List<Pair<Float, Float>>): FloatArray {
+        val out = FloatArray(points.size * 2)
+        points.forEachIndexed { index, p ->
+            out[index * 2] = p.first
+            out[index * 2 + 1] = p.second
+        }
+        return out
+    }
+
     /** Multi-period sine/cosine template as one polyline. */
-    private fun waveTemplate(kind: ShapeKind, left: Float, top: Float, right: Float, bottom: Float, turns: Int): List<FloatArray> {
-        val periods = (turns / 2f).coerceAtLeast(1f) // 2 turns ~ 1 period
+    private fun waveTemplate(kind: ShapeKind, left: Float, top: Float, right: Float, bottom: Float, periods: Int): List<FloatArray> {
+        val count = periods.coerceIn(MIN_WAVE_FREQUENCY, MAX_WAVE_FREQUENCY)
         val midY = (top + bottom) / 2f
         val amp = (bottom - top) / 2f
         val w = right - left
-        val steps = (periods * 24).toInt().coerceAtLeast(24)
+        val steps = (count * 24).coerceAtLeast(24)
         val pts = FloatArray((steps + 1) * 2)
-        val phase = if (kind == ShapeKind.Cosine) 0.0 else -kotlin.math.PI / 2.0
+        // y = mid - amp * sin(angle): sine starts at the midline going up, cosine at the top.
+        val phase = if (kind == ShapeKind.Cosine) kotlin.math.PI / 2.0 else 0.0
         for (i in 0..steps) {
             val t = i.toFloat() / steps
-            val angle = phase + 2.0 * kotlin.math.PI * periods * t
+            val angle = phase + 2.0 * kotlin.math.PI * count * t
             pts[i * 2] = left + t * w
             pts[i * 2 + 1] = (midY - amp * kotlin.math.sin(angle)).toFloat()
         }
@@ -422,6 +554,17 @@ object ShapeFit {
         return corners
     }
 
+    /** Keep endpoints and thin interior points to a max count (evenly by index). */
+    private fun thinPoints(points: List<Pair<Float, Float>>, maxCount: Int): List<Pair<Float, Float>> {
+        if (points.size <= maxCount || maxCount < 2) return points
+        val out = ArrayList<Pair<Float, Float>>(maxCount)
+        for (i in 0 until maxCount) {
+            val idx = ((i.toLong() * (points.size - 1)) / (maxCount - 1)).toInt()
+            out += points[idx]
+        }
+        return out
+    }
+
     /** Ramer-Douglas-Peucker on an open stroke; rounded corners collapse into their corner point. */
     private fun simplify(
         points: List<Pair<Float, Float>>,
@@ -464,13 +607,6 @@ object ShapeFit {
                 base.mirrorY(left, right, top, bottom),
                 base.rotated(left, right, top, bottom, quarterTurns = 1),
                 base.rotated(left, right, top, bottom, quarterTurns = 3),
-            )
-            // The corner can sit in any of the four corners too.
-            ShapeKind.L -> listOf(
-                base,
-                base.mirrorX(left, right, top, bottom),
-                base.mirrorY(left, right, top, bottom),
-                base.mirrorX(left, right, top, bottom).mirrorY(left, right, top, bottom),
             )
             // The seed curve is an arch. Its bowl and both sideways turns are the same gesture
             // rotated, so a hook-like stroke gets a fair comparison too.

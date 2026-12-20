@@ -249,6 +249,7 @@ internal fun WorkspacePage(
         onShapeWidth = { width -> onStateChange { it.setSelectedShapeBorderWidth(width) } },
         onShapeFill = { argb -> onStateChange { it.setSelectedShapeFill(argb) } },
         onShapeKind = { kind -> onStateChange { it.setSelectedShapeKind(kind) } },
+        onWaveFrequency = { id, frequency -> onStateChange { it.setWaveFrequency(id, frequency) } },
         onMoveShapeEnd = { id, atEnd, x, y, history ->
             onStateChange { it.moveShapeEnd(id, atEnd, x, y, history) }
         },

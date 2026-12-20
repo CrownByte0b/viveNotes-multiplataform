@@ -12,7 +12,7 @@ class ShapeRecognitionGroupTest {
 
     @Test
     fun familiesPartitionEveryBasicShapeKind() {
-        assertEquals(9, ShapeRecognitionGroup.entries.size)
+        assertEquals(7, ShapeRecognitionGroup.entries.size)
         assertEquals(ShapeKind.onPage(PAGE_BASIC).toSet(),
             ShapeRecognitionGroup.entries.flatMap { it.kinds }.toSet())
         ShapeKind.onPage(PAGE_BASIC).forEach { kind ->
@@ -23,11 +23,14 @@ class ShapeRecognitionGroupTest {
 
     @Test
     fun lineFamilyShapesAreIndependent() {
-        listOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.Curve, ShapeKind.Sine, ShapeKind.Cosine, ShapeKind.L).forEach { kind ->
+        listOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.Curve).forEach { kind ->
             val group = ShapeRecognitionGroup.groupOf(kind)
             assertEquals(setOf(kind), group?.kinds)
             assertEquals(setOf(kind), group?.templates)
         }
+        val waves = ShapeRecognitionGroup.Waves
+        assertEquals(setOf(ShapeKind.Sine, ShapeKind.Cosine), waves.kinds)
+        assertEquals(setOf(ShapeKind.Sine, ShapeKind.Cosine), waves.templates)
     }
 
     @Test
@@ -38,6 +41,15 @@ class ShapeRecognitionGroupTest {
             ShapeRecognitionGroup.Polygons.templates)
         assertFalse(ShapeKind.onPage(PAGE_BASIC).size ==
             ShapeRecognitionGroup.entries.sumOf { it.templates.size }, "templates must be fewer than all variants")
+    }
+
+    @Test
+    fun wavesAreOneStyleFamilyWithTwoEditableVariants() {
+        assertEquals(setOf(ShapeKind.Sine, ShapeKind.Cosine), shapeVariants(ShapeKind.Sine))
+        assertEquals(setOf(ShapeKind.Sine, ShapeKind.Cosine), shapeVariants(ShapeKind.Cosine))
+        // Both variants are independent recognition templates: either toggle keeps its own match.
+        assertEquals(setOf(ShapeKind.Sine, ShapeKind.Cosine),
+            ShapeRecognitionGroup.templatesForEnabledKinds(setOf(ShapeKind.Sine, ShapeKind.Cosine)))
     }
 
     @Test

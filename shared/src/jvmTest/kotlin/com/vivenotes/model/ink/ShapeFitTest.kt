@@ -125,7 +125,7 @@ class ShapeFitTest {
         val right = 320f
         val bottom = 280f
         listOf(ShapeKind.Rectangle, ShapeKind.Ellipse, ShapeKind.Triangle,
-            ShapeKind.Pentagon, ShapeKind.Hexagon, ShapeKind.L, ShapeKind.Curve).forEach { kind ->
+            ShapeKind.Pentagon, ShapeKind.Hexagon, ShapeKind.Curve).forEach { kind ->
             val fitted = ShapeFit.classify(traced(kind, left, top, right, bottom))
             assertNotNull("$kind was refused", fitted)
             assertEquals("$kind was misread as ${fitted!!.kind}", kind, fitted.kind)
@@ -179,6 +179,65 @@ class ShapeFitTest {
             200f, 180f,
         )
         assertNull(ShapeFit.classify(scribble))
+    }
+
+    @Test
+    fun `an exponential like open curve is recognized as a curve`() {
+        val fitted = ShapeFit.classify(sampleFunction(100f, 360f, 320f, 140f) { t ->
+            val k = 3f
+            val denom = (1f - kotlin.math.exp(-k))
+            1f - kotlin.math.exp(-k * t) / denom
+        }, setOf(ShapeKind.Curve))
+
+        assertNotNull("exponential-like curve was not recognized", fitted)
+        assertEquals(ShapeKind.Curve, fitted!!.kind)
+        assertConfidence(fitted)
+    }
+
+    @Test
+    fun `a logarithmic like open curve is recognized as a curve`() {
+        val fitted = ShapeFit.classify(sampleFunction(100f, 360f, 120f, 300f) { t ->
+            (kotlin.math.ln(1f + 9f * t) / kotlin.math.ln(10f))
+        }, setOf(ShapeKind.Curve))
+
+        assertNotNull("log-like curve was not recognized", fitted)
+        assertEquals(ShapeKind.Curve, fitted!!.kind)
+        assertConfidence(fitted)
+    }
+
+    @Test
+    fun `a parabola arc is recognized as a curve`() {
+        val fitted = ShapeFit.classify(sampleFunction(80f, 380f, 100f, 320f) { t ->
+            val x = (t - 0.5f) * 2f
+            1f - x * x
+        }, setOf(ShapeKind.Curve))
+
+        assertNotNull("parabola arc was not recognized", fitted)
+        assertEquals(ShapeKind.Curve, fitted!!.kind)
+        assertConfidence(fitted)
+    }
+
+    @Test
+    fun `a gentle s curve is recognized as a curve`() {
+        val fitted = ShapeFit.classify(sampleFunction(100f, 380f, 100f, 300f) { t ->
+            (1f / (1f + kotlin.math.exp(-10f * (t - 0.5f)).toFloat()))
+        }, setOf(ShapeKind.Curve))
+
+        assertNotNull("S-curve was not recognized", fitted)
+        assertEquals(ShapeKind.Curve, fitted!!.kind)
+        assertConfidence(fitted)
+    }
+
+    @Test
+    fun `a drawn wave keeps its period count`() {
+        val fitted = ShapeFit.classify(sampleFunction(100f, 460f, 180f, 300f, 160) { t ->
+            0.5f + 0.5f * sin(4f * PI.toFloat() * t)
+        }, setOf(ShapeKind.Sine, ShapeKind.Cosine))
+
+        assertNotNull("two-period wave was not recognized", fitted)
+        assertEquals(ShapeKind.Sine, fitted!!.kind)
+        assertEquals(2, fitted.waveFrequency)
+        assertConfidence(fitted)
     }
 
     @Test
@@ -300,6 +359,26 @@ class ShapeFitTest {
         val out = points.copyOf()
         for (index in 2 until out.size - 2) {
             out[index] += (random.nextFloat() - 0.5f) * 2f * amount
+        }
+        return out
+    }
+
+    /** Samples y=f(t) over x in [left,right], t in [0,1], y mapped into [top,bottom] (inverted screen). */
+    private fun sampleFunction(
+        left: Float,
+        right: Float,
+        topY: Float,
+        bottomY: Float,
+        samples: Int = 96,
+        f: (Float) -> Float,
+    ): FloatArray {
+        val out = FloatArray(samples * 2)
+        val h = bottomY - topY
+        repeat(samples) { index ->
+            val t = index / (samples - 1f)
+            out[index * 2] = left + (right - left) * t
+            val v = f(t).coerceIn(0f, 1f)
+            out[index * 2 + 1] = bottomY - h * v
         }
         return out
     }

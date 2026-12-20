@@ -70,7 +70,6 @@
     <string name="diamond">Diamond</string>
     <string name="pentagon">Pentagon</string>
     <string name="hexagon">Hexagon</string>
-    <string name="l_shape">L shape</string>
     <string name="cube">Cube</string>
     <string name="pyramid">Pyramid</string>
     <string name="wedge">Wedge</string>
@@ -315,7 +314,7 @@
     <string name="shapes_to_recognize">Shapes to recognize</string>
     <string name="recognition_paths">Paths</string>
     <string name="recognition_quadrilaterals">Quadrilaterals</string>
-    <string name="recognition_conics">Conics</string>
+    <string name="recognition_conics">Ellipses and circles</string>
     <string name="recognition_polygons">Polygons</string>
     <string name="recognition_group_partial">Some shapes in this group are on</string>
     <string name="change_shape_style">Change shape style</string>
@@ -1455,6 +1454,11 @@
     <string name="shape_curve">Curve</string>
     <string name="shape_sine">Sine</string>
     <string name="shape_cosine">Cosine</string>
+    <string name="wave_frequency">Frequency</string>
+    <string name="wave_frequency_value">Frequency: %1$d</string>
+    <string name="wave_frequency_increase">Increase frequency</string>
+    <string name="wave_frequency_decrease">Decrease frequency</string>
+    <string name="wave_length">Wave length</string>
     <string name="shape_add_vertex">Add vertex</string>
     <string name="shape_insert_vertex_between">Add vertex between points %1$d and %2$d</string>
     <string name="shape_remove_vertex">Remove vertex</string>

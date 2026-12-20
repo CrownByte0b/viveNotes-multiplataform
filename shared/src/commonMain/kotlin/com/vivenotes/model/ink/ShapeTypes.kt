@@ -32,7 +32,6 @@ enum class ShapeKind(private val labelText: () -> String, val page: Int) {
     Diamond({ Strings.diamond }, PAGE_BASIC),
     Pentagon({ Strings.pentagon }, PAGE_BASIC),
     Hexagon({ Strings.hexagon }, PAGE_BASIC),
-    L({ Strings.l_shape }, PAGE_BASIC),
     Cube({ Strings.cube }, PAGE_SOLID),
     Pyramid({ Strings.pyramid }, PAGE_SOLID),
     Wedge({ Strings.wedge }, PAGE_SOLID),
@@ -46,10 +45,12 @@ enum class ShapeKind(private val labelText: () -> String, val page: Int) {
 
     val isSolid: Boolean get() = page == PAGE_SOLID
     val hasWallThickness: Boolean get() = this == HollowCylinder
-    val hasArms: Boolean get() = this == L
-    val hasEnds: Boolean get() = this == Line || this == Arrow
+    val hasArms: Boolean get() = false
+    /** A wave has a handle at each end of its run, like a line, but only the length is dragged. */
+    val isWave: Boolean get() = this == Sine || this == Cosine
+    val hasEnds: Boolean get() = this == Line || this == Arrow || isWave
     /** Open path shapes that are edited as curve vertices (not closed polygon templates). */
-    val isCurvePath: Boolean get() = this == Curve || this == Sine || this == Cosine
+    val isCurvePath: Boolean get() = this == Curve || isWave
 
     companion object {
         const val PAGE_COUNT = 2

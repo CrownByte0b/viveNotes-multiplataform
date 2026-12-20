@@ -16,4 +16,6 @@ data class ShapeCandidate(
     val startX: Float, val startY: Float, val endX: Float, val endY: Float,
     val confidence: Float,
     val vertices: List<Pair<Float, Float>>? = null,
+    /** Full periods of a recognised Sine/Cosine stroke; ignored by every other kind. */
+    val waveFrequency: Int = 1,
 )

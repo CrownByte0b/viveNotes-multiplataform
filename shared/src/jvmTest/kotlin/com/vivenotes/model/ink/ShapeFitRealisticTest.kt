@@ -20,7 +20,7 @@ class ShapeFitRealisticTest {
     @Test
     fun everyMotherShapeSurvivesARealisticStroke() {
         listOf(0L, 7L, 19L).forEach { seed ->
-            listOf(ShapeKind.Line, ShapeKind.Curve, ShapeKind.L, ShapeKind.Rectangle,
+            listOf(ShapeKind.Line, ShapeKind.Curve, ShapeKind.Rectangle,
                 ShapeKind.Ellipse, ShapeKind.Triangle, ShapeKind.Pentagon, ShapeKind.Hexagon).forEach { kind ->
                 val points = realistic(kind, 100f, 120f, 320f, 280f, 3f, seed)
                 val got = ShapeFit.classify(points)
@@ -249,7 +249,6 @@ class ShapeFitRealisticTest {
             ShapeKind.Diamond -> listOf(cx to t, r to cy, cx to b, l to cy, cx to t)
             ShapeKind.Pentagon -> regular(5, cx, cy, minOf(rx, ry), -PI / 2.0)
             ShapeKind.Hexagon -> regular(6, cx, cy, minOf(rx, ry), 0.0)
-            ShapeKind.L -> listOf(l to t, l to b, r to b)
             else -> tracedPoints(kind, l, t, r, b)
         }
     }

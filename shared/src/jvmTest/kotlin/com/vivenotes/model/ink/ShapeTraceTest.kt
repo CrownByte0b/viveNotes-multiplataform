@@ -82,7 +82,7 @@ class ShapeTraceTest {
 
     @Test
     fun `closed shapes close and open ones do not`() {
-        val open = setOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.Curve, ShapeKind.L)
+        val open = setOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.Curve)
         val closed = setOf(
             ShapeKind.Rectangle, ShapeKind.RoundedRectangle, ShapeKind.Ellipse,
             ShapeKind.Triangle, ShapeKind.RightTriangle, ShapeKind.Diamond,
@@ -162,17 +162,6 @@ class ShapeTraceTest {
         assertTrue("a 400dp shape took $page samples", page in 300..361)
     }
 
-    @Test
-    fun `an L is a corner at the bottom left with an arm up and an arm right`() {
-        // Which way round it opens is the whole shape: an L drawn any other way is a corner, and the
-        // arm handles are labelled by the axis each one runs along.
-        val outline = ShapeKind.L.traced().solid.single().points()
-
-        assertEquals(3, outline.size)
-        assertEquals("the vertical arm should start at the top", box.left to box.top, outline[0])
-        assertEquals("the corner should be bottom left", box.left to box.bottom, outline[1])
-        assertEquals("the horizontal arm should end at the right", box.right to box.bottom, outline[2])
-    }
 
     @Test
     fun `an arrow points at the end of the drag, not at a corner of its box`() {
@@ -234,7 +223,7 @@ class ShapeTraceTest {
 
         assertEquals(ShapeKind.entries.toSet(), paged.toSet())
         assertEquals("a kind is on two pages at once", ShapeKind.entries.size, paged.size)
-        assertEquals(14, ShapeKind.onPage(PAGE_BASIC).size)
+        assertEquals(13, ShapeKind.onPage(PAGE_BASIC).size)
         assertEquals(9, ShapeKind.onPage(PAGE_SOLID).size)
         assertTrue(ShapeKind.onPage(PAGE_SOLID).all(ShapeKind::isSolid))
     }

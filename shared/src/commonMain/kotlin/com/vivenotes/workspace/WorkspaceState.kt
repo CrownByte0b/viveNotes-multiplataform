@@ -38,6 +38,7 @@ import com.vivenotes.model.ink.ShapeArm
 import com.vivenotes.model.ink.ShapeEnd
 import com.vivenotes.model.ink.withArm
 import com.vivenotes.model.ink.withEnd
+import com.vivenotes.model.ink.withWaveFrequency
 import com.vivenotes.model.ink.withVertex
 import com.vivenotes.model.ink.withAddedVertex
 import com.vivenotes.model.ink.withRemovedVertex
@@ -611,7 +612,7 @@ data class WorkspaceState(
             borderArgb = settings.borderArgb, borderFollowsTheme = settings.colorFollowsTheme,
             borderWidth = settings.borderWidth.toFloat(), lineType = settings.lineType,
             fillArgb = settings.fillArgb.takeUnless {
-                settings.kind.isCurvePath || settings.kind == ShapeKind.Line || settings.kind == ShapeKind.Arrow || settings.kind == ShapeKind.L
+                settings.kind.isCurvePath || settings.kind == ShapeKind.Line || settings.kind == ShapeKind.Arrow
             },
         ).withRecomputedBounds()
         return editOutlines { it + shape }.copy(selectedObjectIds = setOf(shape.id),
@@ -708,7 +709,7 @@ data class WorkspaceState(
             com.vivenotes.model.ink.seedCurve(drawnCorners, ::newId)
         } else if (drawnCorners != null) {
             // Keep drawn/matched corners so recognition preserves orientation and drawn shape.
-            val closed = candidate.kind != ShapeKind.L && !candidate.kind.isCurvePath
+            val closed = !candidate.kind.isCurvePath
             val count = if (closed) drawnCorners.size else (drawnCorners.size - 1).coerceAtLeast(0)
             (0 until count).map { index ->
                 val from = drawnCorners[index]
@@ -717,11 +718,9 @@ data class WorkspaceState(
                     newId(), from.first, from.second, to.first, to.second,
                 )
             }
-        } else if (candidate.kind == ShapeKind.Sine || candidate.kind == ShapeKind.Cosine) {
-            val w = (candidate.right - candidate.left).coerceAtLeast(1f)
-            val h = (candidate.bottom - candidate.top).coerceAtLeast(1f)
-            val periods = ((w / (h * 1.2f)).toInt()).coerceIn(1, 8)
-            com.vivenotes.model.ink.seedWave(candidate.kind, candidate.left, candidate.top, candidate.right, candidate.bottom, ::newId, periods)
+        } else if (candidate.kind.isWave) {
+            com.vivenotes.model.ink.seedWave(candidate.kind, candidate.left, candidate.top, candidate.right, candidate.bottom,
+                ::newId, candidate.waveFrequency)
         } else {
             seedSegments(
                 candidate.kind,
@@ -736,6 +735,7 @@ data class WorkspaceState(
         return Outline.Shape(
             id = newId(), kind = candidate.kind,
             segments = segments,
+            waveFrequency = if (candidate.kind.isWave) candidate.waveFrequency else 1,
             borderArgb = settings.colorArgb,
             borderFollowsTheme = settings.colorFollowsTheme,
             borderWidth = settings.sizeDp,
@@ -756,7 +756,7 @@ data class WorkspaceState(
 
     fun setSelectedShapeFill(argb: Int?): WorkspaceState = editOutlines { outlines ->
         outlines.map { if (it.id in selectedObjectIds && it is Outline.Shape &&
-            !it.kind.isCurvePath && it.kind !in setOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.L)) it.copy(fillArgb = argb) else it }
+            !it.kind.isCurvePath && it.kind !in setOf(ShapeKind.Line, ShapeKind.Arrow)) it.copy(fillArgb = argb) else it }
     }
 
     fun moveShapeEnd(id: String, atEnd: Boolean, x: Float, y: Float,
@@ -771,6 +771,13 @@ data class WorkspaceState(
         editOutlines(recordHistory) { outlines -> outlines.map { outline ->
             if (outline.id == id && outline is Outline.Shape && outline.lockGroup == null)
                 outline.withArm(arm, along) else outline
+        } }
+
+    /** Rebuilds a selected wave at [frequency] full periods, keeping its box and style. */
+    fun setWaveFrequency(id: String, frequency: Int): WorkspaceState =
+        editOutlines { outlines -> outlines.map { outline ->
+            if (outline.id == id && outline is Outline.Shape && outline.kind.isWave && outline.lockGroup == null)
+                outline.withWaveFrequency(frequency, ::newId) else outline
         } }
 
     fun moveShapeVertex(id: String, index: Int, x: Float, y: Float,

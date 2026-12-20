@@ -51,7 +51,7 @@ class WorkspaceStateTest {
             assertEquals(LineType.Dashed, shape.lineType)
             assertEquals(7f, shape.borderWidth)
             assertEquals(settings.borderArgb, shape.borderArgb)
-            assertEquals(if (kind.isCurvePath || kind in setOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.L)) null
+            assertEquals(if (kind.isCurvePath || kind in setOf(ShapeKind.Line, ShapeKind.Arrow)) null
                 else settings.fillArgb, shape.fillArgb)
             assertEquals(shape, JsonDocumentCodec.decode(
                 JsonDocumentCodec.encode(placed.selectedPage!!.document)).outlines.last())
@@ -144,6 +144,41 @@ class WorkspaceStateTest {
         assertEquals(2, curve.segments.size)
         assertEquals(300f, curve.segments.first().y2)
         assertTrue(curve.segments.all { it.cubic != null })
+    }
+
+    @Test
+    fun recognizedWaveKeepsItsDrawnFrequency() {
+        val initial = WorkspaceState.demo().selectInkTool(InkTool.Pen)
+        val candidate = ShapeCandidate(ShapeKind.Sine, 100f, 200f, 460f, 300f,
+            100f, 250f, 460f, 250f, 0.91f, waveFrequency = 3)
+
+        val shape = initial.createRecognizedShape(candidate, InkPenSettings())
+            .selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().last()
+
+        assertEquals(ShapeKind.Sine, shape.kind)
+        assertEquals(3, shape.waveFrequency)
+        assertEquals(12, shape.segments.size)
+    }
+
+    @Test
+    fun waveFrequencyAndEndHandlesEditTheSameShape() {
+        val created = WorkspaceState.demo()
+            .setShapeSettings(com.vivenotes.workspace.ShapeToolSettings(kind = ShapeKind.Sine))
+            .toggleShapeTool().createShape(120f, 240f, 420f, 320f)
+        val id = created.selectedObjectIds.single()
+
+        val doubled = created.setWaveFrequency(id, 2)
+        val wave = doubled.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().single()
+        assertEquals(2, wave.waveFrequency)
+        assertEquals(8, wave.segments.size)
+
+        val stretched = doubled.moveShapeEnd(id, true, 540f, 900f)
+        val changed = stretched.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().single()
+        assertEquals(2, changed.waveFrequency)
+        assertEquals(8, changed.segments.size)
+        assertTrue(changed.width > wave.width)
+        assertEquals(wave.y, changed.y, 0.01f)
+        assertEquals(wave.height, changed.height, 0.01f)
     }
 
     @Test
@@ -309,7 +344,7 @@ class WorkspaceStateTest {
     }
 
     @Test
-    fun lineEndsAndLArmsRemainEditableAfterPlacement() {
+    fun lineEndsRemainEditableAndClosedShapesHaveNoArmsAfterPlacement() {
         val line = WorkspaceState.demo().setShapeSettings(ShapeToolSettings(kind = ShapeKind.Arrow))
             .toggleShapeTool().createShape(200f, 300f, 350f, 350f)
         val arrow = line.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().last()
@@ -318,12 +353,15 @@ class WorkspaceStateTest {
         assertEquals(410f, moved.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>()
             .last().ends().last().x)
 
-        val ell = WorkspaceState.demo().setShapeSettings(ShapeToolSettings(kind = ShapeKind.L))
+        // The L shape is gone: a triangle's corners are resized, not pulled by an arm handle.
+        val triangleState = WorkspaceState.demo().setShapeSettings(ShapeToolSettings(kind = ShapeKind.Triangle))
             .toggleShapeTool().createShape(200f, 300f, 350f, 400f)
-        val lShape = ell.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().last()
-        val arm = lShape.arms().last()
-        val stretched = ell.moveShapeArm(lShape.id, arm, arm.along + arm.outward * 20f)
-        assertNotEquals(lShape.segments, stretched.selectedPage!!.document.outlines
+        val triangle = triangleState.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().last()
+        assertTrue(triangle.arms().isEmpty())
+        val untouched = triangleState.moveShapeArm(triangle.id,
+            com.vivenotes.model.ink.ShapeArm("", true, 0f, 0f,
+                com.vivenotes.model.ink.ShapeAxis.Horizontal, 1f), 20f)
+        assertEquals(triangle.segments, untouched.selectedPage!!.document.outlines
             .filterIsInstance<Outline.Shape>().last().segments)
     }
 

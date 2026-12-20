@@ -32,6 +32,17 @@ class ShapeEndTest {
         ).withRecomputedBounds()
     }
 
+    private fun seededWave(kind: ShapeKind, left: Float, top: Float, right: Float, bottom: Float,
+                           frequency: Int): Outline.Shape {
+        var next = 0
+        return Outline.Shape(
+            id = kind.name.lowercase(),
+            kind = kind,
+            segments = seedWave(kind, left, top, right, bottom, { "seg-${next++}" }, frequency),
+            waveFrequency = frequency,
+        ).withRecomputedBounds()
+    }
+
     private fun Outline.Shape.end(atEnd: Boolean): ShapeEnd = ends().single { it.atEnd == atEnd }
 
     /** Where the arrow's head meets: the point both of its wing segments share. */
@@ -68,9 +79,55 @@ class ShapeEndTest {
     @Test
     fun `a shape with a box offers no ends at all`() {
         // The gate is the kind. A rectangle's ends are its corners, which are the resize handles.
-        listOf(ShapeKind.Rectangle, ShapeKind.Ellipse, ShapeKind.L).forEach { kind ->
+        listOf(ShapeKind.Rectangle, ShapeKind.Ellipse, ShapeKind.Curve).forEach { kind ->
             assertTrue("$kind offered ends", seeded(kind, 0f, 0f, 80f, 40f).ends().isEmpty())
         }
+    }
+
+    @Test
+    fun `a wave offers handles at the two ends of its run`() {
+        listOf(ShapeKind.Sine, ShapeKind.Cosine).forEach { kind ->
+            val wave = seededWave(kind, 100f, 200f, 420f, 280f, 2)
+
+            val ends = wave.ends()
+
+            assertEquals(2, ends.size)
+            assertEquals(100f, ends.first { !it.atEnd }.x, TOLERANCE)
+            assertEquals(420f, ends.first { it.atEnd }.x, TOLERANCE)
+        }
+    }
+
+    @Test
+    fun `a wave end stretches the run without changing its height or rhythm`() {
+        val wave = seededWave(ShapeKind.Sine, 100f, 200f, 420f, 280f, 2)
+
+        val stretched = wave.withEnd(wave.end(atEnd = true), x = 540f, y = 900f)
+
+        assertEquals(100f, stretched.ends().first { !it.atEnd }.x, TOLERANCE)
+        assertEquals(540f, stretched.ends().first { it.atEnd }.x, TOLERANCE)
+        assertEquals(wave.y, stretched.y, TOLERANCE)
+        assertEquals(wave.height, stretched.height, TOLERANCE)
+        assertEquals(2, stretched.waveFrequency)
+        assertEquals(wave.segments.map { it.id }, stretched.segments.map { it.id })
+    }
+
+    @Test
+    fun `a wave end may be dragged past the page origin`() {
+        val wave = seededWave(ShapeKind.Sine, 100f, 200f, 420f, 280f, 1)
+
+        val moved = wave.withEnd(wave.end(atEnd = false), x = -80f, y = 240f)
+
+        assertEquals(-80f, moved.ends().first { !it.atEnd }.x, TOLERANCE)
+        assertEquals(420f, moved.ends().first { it.atEnd }.x, TOLERANCE)
+    }
+
+    @Test
+    fun `a wave keeps a minimum length when its ends cross`() {
+        val wave = seededWave(ShapeKind.Cosine, 100f, 200f, 420f, 280f, 1)
+
+        val crushed = wave.withEnd(wave.end(atEnd = true), x = 0f, y = 240f)
+
+        assertEquals(100f + MIN_WAVE_LENGTH, crushed.ends().last().x, TOLERANCE)
     }
 
     @Test
