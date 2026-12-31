@@ -227,6 +227,59 @@ class SympyMathEngineTest {
         assertNotNull(engine.analyze("\\theta _ { 2 } ^ { \\circ }").error)
     }
 
+    @Test
+    fun functionNamesOutsideTheGrammarAreNotReadAsProducts() = runBlocking {
+        // parse_latex takes an unknown macro for a variable, so before function_names.py the
+        // derivative of coth x was the letter coth, and an operator name was its letters.
+        listOf(
+            "\\operatorname{arctan} x" to "\\operatorname{atan}{\\left(x \\right)}",
+            "\\operatorname{a r c t a n} x" to "\\operatorname{atan}{\\left(x \\right)}",
+            "\\mathrm{arcsin} x" to "\\operatorname{asin}{\\left(x \\right)}",
+            "\\arcsinh x" to "\\operatorname{asinh}{\\left(x \\right)}",
+            "\\coth^{2} x" to "\\coth^{2}{\\left(x \\right)}",
+            "\\coth^{-1} x" to "\\operatorname{acoth}{\\left(x \\right)}",
+            "\\sech x" to "\\operatorname{sech}{\\left(x \\right)}",
+            "\\cosec x" to "\\csc{\\left(x \\right)}",
+        ).forEach { (latex, read) ->
+            assertEquals(latex, read, engine.analyze(latex).normalizedLatex)
+            // SymPy prints these names itself, so what the app shows has to read back.
+            assertEquals(read, read, engine.analyze(read).normalizedLatex)
+        }
+        assertEquals(
+            "- \\frac{1}{\\sinh^{2}{\\left(x \\right)}}",
+            engine.execute("\\frac{d}{dx}\\coth x", "evaluate").latex,
+        )
+
+        // A name with no reading is refused. atan_2(y, x) would otherwise be read as atan(y).
+        assertNotNull(engine.analyze("\\operatorname{lcm}(4,6)").error)
+        assertNotNull(engine.analyze("\\operatorname{atan}_{2}(y,x)").error)
+    }
+
+    @Test
+    fun sizedDelimitersAreThePlainDelimiters() = runBlocking {
+        // \bigl was read as the name of a function, and \bigr as a factor.
+        listOf(
+            "\\tan\\bigl(\\frac{\\pi}{4}\\bigr)",
+            "\\tan\\Bigl(\\frac{\\pi}{4}\\Bigr)",
+            "\\displaystyle\\tan\\big(\\frac{\\pi}{4}\\big)",
+        ).forEach { latex ->
+            val result = engine.execute(latex, "simplify")
+            assertNull("$latex: ${result.error}", result.error)
+            assertEquals(latex, "1", result.latex)
+        }
+    }
+
+    @Test
+    fun anUprightLetterIsThatLetter() = runBlocking {
+        // \mathrm was a variable named mathrm, which multiplied every integral written this way.
+        assertEquals(
+            "\\frac{1}{3}",
+            engine.execute("\\int_0^1 x^2\\,\\mathrm{d}x", "evaluate").latex,
+        )
+        assertEquals("2 x", engine.execute("\\frac{\\mathrm{d}}{\\mathrm{d}x} x^2", "evaluate").latex)
+        assertEquals("e^{x}", engine.analyze("\\mathrm{e}^{x}").normalizedLatex)
+    }
+
     /** What ≈ swaps in: every number evaluated, and nothing where that would read the same. */
     @Test
     fun resultsCarryADecimalFormOnlyWhereItSaysSomethingNew() = runBlocking {

@@ -9,7 +9,7 @@ import java.security.MessageDigest
 
 /**
  * The uv project the app carries under `math-engine/` in its resources: the Android app's
- * `math_engine.py`, `degrees.py` and `greeks.py` unchanged, the pipe that stands in for Chaquopy,
+ * `math_engine.py`, `degrees.py`, `function_names.py` and `greeks.py` unchanged, the desktop JSON pipe,
  * and the lock and version pin that say exactly what uv installs. Its sources are
  * `shared/src/jvmMain/python`.
  */
@@ -69,7 +69,7 @@ internal class MathEngineProject(
         /** Everything in the project. `MathEngineProjectTest` holds this to the source directory. */
         val FILES = listOf(
             "pyproject.toml", "uv.lock", PYTHON_VERSION,
-            "math_engine.py", "degrees.py", "greeks.py", SERVER,
+            "math_engine.py", "degrees.py", "function_names.py", "greeks.py", SERVER,
         )
 
         /** The files that decide what uv installs; see [environmentDigest]. */

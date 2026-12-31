@@ -17,6 +17,7 @@ from sympy.parsing.latex import parse_latex
 from sympy.solvers.solveset import NonlinearError
 
 import degrees
+import function_names
 import greeks
 
 
@@ -140,6 +141,7 @@ def _parse(source: str) -> ParsedInput:
     if expression is None:
         # strict=True prevents the ANTLR backend from accepting only a valid prefix such as `x -`.
         expression = parse_latex(source, backend="antlr", strict=True)
+    expression = function_names.bind_stand_ins(expression)
     expression = greeks.bind_functions(expression)
     expression = _bind_constants(expression)
     _check_complexity(expression)
@@ -179,6 +181,10 @@ _LIMIT_PLACEMENT_DIRECTIVE = re.compile(r"\\(?:no)?limits(?![A-Za-z])\s*")
 _VERTICAL_BAR = re.compile(r"(?:\\(?:left|right|[bB]igg?[lmr]?)\s*)?(?:\\[lr]?vert(?![A-Za-z])|\|)")
 
 
+#: The sizes of delimiters and the math styles. Those before a bar have gone with the bar.
+_TYPESETTING = re.compile(r"\\(?:[bB]igg?[lmr]?|displaystyle|textstyle)(?![A-Za-z])")
+
+
 def _normalize_latex(source: str) -> str:
     """Rewrite notation the ANTLR grammar rejects into the mathematics it stands for."""
     # FormulaNet can emit ``\int\limits_0^1``. ``\limits`` and ``\nolimits`` only control where
@@ -189,10 +195,17 @@ def _normalize_latex(source: str) -> str:
     # the bar as ``\vert``, which it reads as a variable named vert, so ``\vert x-3\vert=5`` was
     # solved as a product. ``\left|`` and ``\right|`` lex as bra-ket halves instead, and fail.
     source = _VERTICAL_BAR.sub("|", source)
+    # A size or style only controls typesetting, but the grammar reads it as a variable:
+    # ``\tan\bigl(x\bigr)`` was the tangent of a function named bigl, with bigr as a factor.
+    source = _TYPESETTING.sub(" ", source)
     source = degrees.to_radians(source)
     if degrees.has_stray_mark(source):
         raise MathInputError("A degree mark must follow a number, a variable, or a bracketed group.")
-    return source
+    # The grammar reads a function name it does not know as a product of variables.
+    try:
+        return function_names.respell(source)
+    except function_names.UnreadableName as error:
+        raise MathInputError(str(error)) from error
 
 
 _MATRIX_ENVIRONMENT = re.compile(
