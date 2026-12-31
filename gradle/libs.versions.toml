@@ -18,7 +18,7 @@ mocha = "11.7.6"
 # ONNX Runtime's JVM package. The Android app runs `onnxruntime-android` 1.27.0, the line its
 # recognition models were validated on; the shared model tests hold this one to the same outputs.
 onnxruntime = "1.32.0"
-ratex = "0.1.16"
+ratex = "0.1.16.1"
 # The Android app's Room line (2.8.1 there), so both builds compile the same schema. Room 2.8 is
 # tested against androidx.sqlite 2.6.
 room = "2.8.5"
