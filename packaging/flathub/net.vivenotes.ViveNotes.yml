@@ -98,8 +98,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/CrownByte0b/ByteInk.git
-        tag: v0.2.0
-        commit: 3f34dba14f073ffbf758f9c93c3214267bd4d05a
+        tag: v0.2.2
+        commit: 4f874511884ea40945d94b9bd666cad45ee546e0
         dest: byteink
       - type: patch
         path: patches/byteink-install-libink.patch
@@ -154,11 +154,15 @@ modules:
             BYTEINK_PLATFORM: linux-arm64
     build-commands:
       - rm gradle/gradle-daemon-jvm.properties
+      # Match the published ByteInk version and model variants for Kotlin's dependency checks.
+      # stageFlatpak builds only the desktop target.
       - >-
         gradle-dist/bin/gradle --offline --no-daemon --no-configuration-cache
         --init-script packaging/flathub/offline-repository.init.gradle.kts
         -Porg.gradle.java.installations.auto-download=false
         -PbyteinkCompositePath=byteink
+        -PbyteinkVersion=0.2.2
+        -PbyteinkWasm=true
         -PbyteinkBundledPlatforms=${BYTEINK_PLATFORM}
         -PbyteinkLinuxLibrary=/app/lib/libink.so
         -PbyteinkLinuxArm64Library=/app/lib/libink.so
@@ -173,26 +177,21 @@ modules:
     sources:
       - type: git
         url: https://github.com/CrownByte0b/viveNotes-multiplataform.git
-        tag: v1.2.1
-        commit: 681d208ad7db8c76721ad68a44f4fc76f3bc44ec
+        tag: v1.2.5
+        commit: d1bd8cc262daf4fa11b7e32cdf1529e1b57d42b0
       - type: git
         url: https://github.com/CrownByte0b/ByteInk.git
-        tag: v0.2.0
-        commit: 3f34dba14f073ffbf758f9c93c3214267bd4d05a
+        tag: v0.2.2
+        commit: 4f874511884ea40945d94b9bd666cad45ee546e0
         dest: byteink
       # File ▸ Import ▸ Notebook: the OneNote converter's JNI library from its release, built from
       # this tag with onenote_parser 2.1.0 from crates.io (its BUILD-INFO.json). The build copies the
-      # library and the converter's licence into the app. The v1.2.1 application's Gradle script also
-      # copies the licence of an onenote.rs checkout beside the converter; v1.2.2 and later do not.
+      # library and the converter's licence into the app.
       - type: git
         url: https://github.com/CrownByte0b/vive-converter.git
         tag: v1.1.2
         commit: cc968f7a37052dc03fa0cfbae51429cefee6f99f
         dest: onenote/vive-converter
-      - type: git
-        url: https://github.com/msiemens/onenote.rs.git
-        commit: fa4d7a044324af3bfe68727704a9789a08b36a3c
-        dest: onenote/onenote.rs
       - type: archive
         only-arches:
           - x86_64
@@ -208,8 +207,8 @@ modules:
         strip-components: 0
         dest: onenote/library
       - type: archive
-        url: https://services.gradle.org/distributions/gradle-9.8.2-bin.zip
-        sha256: 21bd5da2de49b642904077f38c0efdc7778e92b3ed0889392dca61b97e389607
+        url: https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+        sha256: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
         dest: gradle-dist
       - type: file
         path: vivenotes

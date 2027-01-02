@@ -17,10 +17,11 @@ public final class FlathubSmoke {
         if (!System.getProperty("java.vendor.version", "").startsWith("JBR-"))
             throw new AssertionError("Not the JetBrains Runtime: " + System.getProperty("java.vendor.version"));
 
-        // The UI probe stays offline; production first runs automatically download Small.
+        // Skip both first-launch downloads, including WebGPU on machines with a dedicated GPU.
         Path config = Path.of(System.getenv("XDG_CONFIG_HOME"), "vivenotes");
         Files.createDirectories(config);
-        Files.writeString(config.resolve("ai.properties"), "deletedFormulaModels=UniMerNetSmall\n");
+        Files.writeString(config.resolve("ai.properties"),
+            "deletedFormulaModels=UniMerNetSmall\nuseGraphicsCard=false\ngraphicsCardDecided=true\n");
 
         String python = System.getProperty("vivenotes.mathPython");
         Process imports = new ProcessBuilder(python, "-E", "-s", "-c",

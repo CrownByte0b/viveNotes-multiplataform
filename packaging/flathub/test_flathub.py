@@ -58,6 +58,15 @@ def git_source(module_name, dest=None):
                 if isinstance(s, dict) and s["type"] == "git" and s.get("dest") == dest)
 
 
+def release_file(path):
+    app = git_source("vivenotes")
+    revision = app["commit"]
+    if subprocess.run(["git", "-C", ROOT, "cat-file", "-e", f"{revision}^{{commit}}"],
+                      capture_output=True).returncode:
+        raise unittest.SkipTest(f"this checkout lacks {app['tag']}")
+    return subprocess.check_output(["git", "-C", ROOT, "show", f"{revision}:{path}"], text=True)
+
+
 def gradle_command():
     return next(c for c in module("vivenotes")["build-commands"] if ":desktopApp:stageFlatpak" in c)
 
@@ -241,13 +250,9 @@ class FlathubConverterTest(unittest.TestCase):
     def test_parser_is_checked_out_only_while_the_applications_build_copies_its_licence(self):
         # The converter takes onenote_parser from crates.io; only older application tags' Gradle
         # scripts still copy the licence of an onenote.rs checkout beside the converter.
-        application = git_source("vivenotes")
-        script = subprocess.run(["git", "-C", str(ROOT), "show", f"{application['commit']}:gradle/onenote-converter.gradle.kts"],
-                                capture_output=True, text=True)
-        if script.returncode:
-            self.skipTest(f"this checkout lacks {application['tag']}")
+        script = release_file("gradle/onenote-converter.gradle.kts")
         parser = self.parser_checkout()
-        self.assertEqual("onenote.rs/LICENSE" in script.stdout, parser is not None)
+        self.assertEqual("onenote.rs/LICENSE" in script, parser is not None)
         if parser is not None:
             self.assertEqual("https://github.com/msiemens/onenote.rs.git", parser["url"])
 
@@ -302,19 +307,26 @@ class FlathubApplicationSourceTest(unittest.TestCase):
         properties = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{source['commit']}:gradle.properties"], text=True)
         self.assertEqual(source["tag"].removeprefix("v"), re.search(r"^version=(.+)$", properties, re.M)[1])
 
-    def test_offline_maven_sources_fetch_each_compose_platform_for_its_architecture_only(self):
-        # compose.desktop.currentOs names the build machine's platform; Gradle resolves no other.
+    def test_byteink_and_converter_match_the_application_release(self):
+        workflow = yaml.safe_load(release_file(".github/workflows/flatpak.yml"))
+        version = workflow["jobs"]["bundle"]["env"]["ORG_GRADLE_PROJECT_byteinkVersion"]
+        self.assertEqual(f"v{version}", git_source("vivenotes", "byteink")["tag"])
+        self.assertEqual(version, gradle_flag("byteinkVersion"))
+        self.assertEqual("true", gradle_flag("byteinkWasm"))
+        self.assertEqual(git_source("vivenotes", "byteink"), git_source("libink", "byteink"))
+        action = yaml.safe_load(release_file(".github/actions/one-note-converter/action.yml"))
+        checkout = next(step["with"] for step in action["runs"]["steps"]
+                        if step.get("with", {}).get("repository") == "CrownByte0b/vive-converter")
+        self.assertEqual(checkout["ref"], git_source("vivenotes", gradle_flag("viveConverterDir"))["commit"])
+
+    def test_offline_maven_sources_supply_both_architectures_with_the_shared_native_runtime(self):
         sources = json.loads((HERE / "maven-sources.json").read_text())
-        compose = {"x86_64": "linux-x64", "aarch64": "linux-arm64"}
-        for entry in sources:
-            for arch in entry.get("only-arches", []):
-                self.assertIn(arch, architectures(), entry["dest"])
-        for arch in architectures():
-            with self.subTest(arch=arch):
-                platform = [entry for entry in sources if entry["dest"].startswith(
-                    f"offline-repository/org/jetbrains/compose/desktop/desktop-jvm-{compose[arch]}/")]
-                self.assertTrue(platform, f"no desktop-jvm-{compose[arch]}")
-                self.assertTrue(all(entry.get("only-arches") == [arch] for entry in platform), platform)
+        # The release uses Compose UI directly. Both builds resolve the same Skiko and RaTeX jars.
+        self.assertFalse([s["dest"] for s in sources if "only-arches" in s])
+        self.assertFalse([s["dest"] for s in sources if "/desktop-jvm-linux-" in s["dest"]])
+        jars = {Path(s["dest"]).parent.name for s in sources if s["dest-filename"].endswith(".jar")}
+        for module_name in ("skiko-awt-runtime-all", "ratex-native-linux-x86-64", "ratex-native-linux-aarch64"):
+            self.assertIn(module_name, jars)
 
 
 class FlathubNativeSourcesTest(unittest.TestCase):
@@ -401,6 +413,7 @@ class FlathubLauncherTest(unittest.TestCase):
         self.assertIn("-Dvivenotes.mathPython=/usr/bin/python3", args)
         self.assertIn("-Dbyteink.ink.library=/app/lib/libink.so", args)
         self.assertNotIn("-Dvivenotes.uv=/app/bin/uv", args)
+        self.assertEqual(args[:args.index("-cp")], smoke_test.launcher_options())
         self.assertFalse([arg for arg in args if arg.startswith("-Dvivenotes.updates")], "Flathub updates the app")
         local = (ROOT / "packaging/flatpak/vivenotes").read_text()
         for option in re.findall(r"(--[a-z-]+=\S+)", local):

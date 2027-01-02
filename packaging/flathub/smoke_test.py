@@ -25,7 +25,8 @@ def launcher_options():
     """The JVM options packaging/flathub/vivenotes passes, so the probe runs the app as installed."""
     words = shlex.split((HERE / "vivenotes").read_text().replace("\\\n", " "), comments=True)
     java = words.index("/app/jbr/bin/java")
-    return [word for word in words[java + 1:words.index("-cp")]]
+    # The probe has a different classpath. Leave out the launcher's optional AOT cache expansions.
+    return [word for word in words[java + 1:words.index("-cp")] if not word.startswith("${vive_aot_")]
 
 
 def runtime_location(manifest):
@@ -57,7 +58,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="probe-", dir=work) as folder:
         subprocess.run(["javac", "--release", "25", "-cp", str(work / "app/files/lib/*"),
                         "-d", folder, str(HERE / "FlathubSmoke.java")], check=True)
-        command = ["flatpak", "run", "--user", "--command=/app/jbr/bin/java", f"--filesystem={folder}:ro"]
+        command = ["flatpak", "run", "--user", "--unshare=network", "--command=/app/jbr/bin/java", f"--filesystem={folder}:ro"]
         if args.wayland:
             command += ["--env=XDG_SESSION_TYPE=wayland", "--env=WAYLAND_DISPLAY=" + os.environ["WAYLAND_DISPLAY"]]
         else:
@@ -72,6 +73,8 @@ def main():
             result = subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=90)
         text = log.read_text()
         print(text)
+        if any("[ai]" in line and "download started" in line for line in text.splitlines()):
+            raise SystemExit("Packaged UI tried to download a model or runtime during the offline probe")
         for marker in ["FLATHUB_SMOKE_PYTHON", "FLATHUB_SMOKE_INK /app/lib/libink.so", "FLATHUB_SMOKE_WINDOW_OK", "[app] closed"]:
             if marker not in text:
                 raise SystemExit(f"Packaged UI smoke test failed: no {marker}")
