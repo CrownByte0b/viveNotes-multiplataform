@@ -25,7 +25,6 @@ import com.vivenotes.model.Block
 import com.vivenotes.model.Outline
 import com.vivenotes.model.PageDoc
 import com.vivenotes.model.ink.ShapeKind
-import com.vivenotes.model.ink.arms
 import com.vivenotes.model.ink.seedSegments
 import com.vivenotes.model.ink.vertices
 import com.vivenotes.model.newId
@@ -46,8 +45,8 @@ import kotlin.test.assertTrue
 /**
  * A right-click on one of an object's handles opens the menu a right-click on the object opens.
  * Handles lie over their object or beside it, so before this the object never saw the press: the
- * move bar, the resize corners, a line's ends, an L's arms, a table's gutter bars and scale knob, a
- * curve's vertices, a selection's corners and a text box's bar and resize handle all did nothing.
+ * move bar, the resize corners, a line's ends, a wave's ends, a table's gutter bars and scale knob,
+ * a curve's vertices, a selection's corners and a text box's bar and resize handle all did nothing.
  */
 @OptIn(ExperimentalTestApi::class)
 class HandleMenuTest {
@@ -57,12 +56,12 @@ class HandleMenuTest {
     fun aShapesHandlesOpenItsMenu() = runDesktopComposeUiTest(width = 1500, height = 1000) {
         val rectangle = shape(RECTANGLE, ShapeKind.Rectangle, 200f)
         val line = shape(LINE, ShapeKind.Line, 500f)
-        val elbow = shape(ELBOW, ShapeKind.L, 800f)
-        val state = showWorkspace(workspace(listOf(rectangle, line, elbow)))
+        val wave = shape(WAVE, ShapeKind.Sine, 800f)
+        val state = showWorkspace(workspace(listOf(rectangle, line, wave)))
         val handles = listOf(
             RECTANGLE to WorkspaceTestTags.objectCorner(RECTANGLE, 3),
             LINE to "workspace-shape-end-$LINE-true",
-            ELBOW to elbow.arms().first().let { "workspace-shape-arm-$ELBOW-${it.segmentId}-${it.atEnd}" },
+            WAVE to "workspace-shape-end-$WAVE-false",
         )
 
         for ((id, handle) in handles) {
@@ -71,7 +70,7 @@ class HandleMenuTest {
             onNodeWithTag(ObjectMenuTags.Copy).assertIsEnabled().performClick()
             runOnIdle {
                 assertEquals(listOf(id), state.value.canvasClipboard.objects.map { it.id }, handle)
-                assertEquals(listOf(rectangle, line, elbow), state.value.outlines(), "$handle moved nothing")
+                assertEquals(listOf(rectangle, line, wave), state.value.outlines(), "$handle moved nothing")
             }
         }
     }
@@ -309,7 +308,7 @@ class HandleMenuTest {
     private companion object {
         const val RECTANGLE = "handle-rectangle"
         const val LINE = "handle-line"
-        const val ELBOW = "handle-elbow"
+        const val WAVE = "handle-wave"
         const val CURVE = "handle-curve"
         const val TABLE = "handle-table"
         const val BOX = "handle-box"

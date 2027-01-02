@@ -39,10 +39,20 @@ data class ShapeEnd(
  * [ShapeKind.hasArms]: loose ends alone do not make a handle. An arrow's head has two of its own,
  * and pulling on one of those would take the head off the shaft — so the ends offered are the
  * **shaft's**, which for both kinds is the first segment, and the head is carried along by the
- * re-trace in [withEnd] rather than being dragged itself.
+ * re-trace in [withEnd] rather than being dragged itself. A wave's ends are the leftmost and
+ * rightmost points of its run: the handles stretch its length, not its amplitude.
  */
 fun Outline.Shape.ends(): List<ShapeEnd> {
     if (!kind.hasEnds) return emptyList()
+    if (kind.isWave) {
+        val points = vertices()
+        val left = points.minByOrNull { it.x } ?: return emptyList()
+        val right = points.maxByOrNull { it.x } ?: return emptyList()
+        return listOf(
+            ShapeEnd(atEnd = false, x = left.x, y = left.y),
+            ShapeEnd(atEnd = true, x = right.x, y = right.y),
+        )
+    }
     val shaft = segments.firstOrNull() ?: return emptyList()
     return listOf(
         ShapeEnd(atEnd = false, x = shaft.x1, y = shaft.y1),
@@ -70,6 +80,9 @@ fun Outline.Shape.ends(): List<ShapeEnd> {
  */
 fun Outline.Shape.withEnd(end: ShapeEnd, x: Float, y: Float): Outline.Shape {
     if (!kind.hasEnds) return this
+    // A wave's end moves along its own run: only the length changes. Its amplitude and frequency are
+    // not a property of one endpoint, so they stay where they were and the path is reseeded.
+    if (kind.isWave) return withWaveLength(end.atEnd, x)
     val shaft = segments.firstOrNull() ?: return this
 
     val fixedX = if (end.atEnd) shaft.x1 else shaft.x2

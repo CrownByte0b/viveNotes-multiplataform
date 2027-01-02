@@ -137,7 +137,7 @@ private fun TabRibbon(
             onLinkPreviewsChange = { enabled -> onViewChange(view.copy(linkPreviews = enabled)) },
             onAbout = onAbout, modelsAvailable = aiModels != null,
             modelsOpen = openPane == DockedPane.Models, onModels = { togglePane(DockedPane.Models) },
-            dictionaryAvailable = dictionaryAvailable, dictionaryOpen = openPane == DockedPane.Dictionary,
-            onDictionary = { togglePane(DockedPane.Dictionary) })
-    }
+            dictionaryAvailable = dictionaryAvailable,
+            dictionaryOpen = openPane == DockedPane.Dictionary, onDictionary = { togglePane(DockedPane.Dictionary) },
+            recognitionOpen = openPane == DockedPane.Recognition, onRecognition = { togglePane(DockedPane.Recognition) })    }
 }

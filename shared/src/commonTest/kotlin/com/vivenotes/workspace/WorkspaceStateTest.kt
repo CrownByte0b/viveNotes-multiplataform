@@ -1,25 +1,40 @@
 package com.vivenotes.workspace
 
 import com.vivenotes.data.ImportedPicture
+import com.vivenotes.data.InkEdit
 import com.vivenotes.model.Block
 import com.vivenotes.model.BlockType
+import com.vivenotes.model.PageDoc
 import com.vivenotes.model.PageStyle
 import com.vivenotes.model.PaperSize
 import com.vivenotes.model.Run
 import com.vivenotes.model.Mark
 import com.vivenotes.model.Outline
+import com.vivenotes.model.ink.PAGE_BASIC
+import com.vivenotes.model.ink.PAGE_SOLID
 import com.vivenotes.model.ink.ShapeSegment
+import com.vivenotes.model.ink.seedSegments
+import com.vivenotes.model.ink.ShapeCandidate
 import com.vivenotes.model.ink.ShapeKind
 import com.vivenotes.model.ink.LineType
+import com.vivenotes.model.ink.InkPage
+import com.vivenotes.model.ink.InkSample
+import com.vivenotes.model.ink.InkSelection
+import com.vivenotes.model.ink.InkSelectionBounds
+import com.vivenotes.model.ink.InkSelectionChange
+import com.vivenotes.model.ink.VisibleInkStroke
 import com.vivenotes.model.ink.ends
 import com.vivenotes.model.ink.arms
 import com.vivenotes.model.JsonDocumentCodec
+import com.vivenotes.localization.Strings
 import com.vivenotes.richtext.TextSelection
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 
 class WorkspaceStateTest {
 
@@ -36,7 +51,7 @@ class WorkspaceStateTest {
             assertEquals(LineType.Dashed, shape.lineType)
             assertEquals(7f, shape.borderWidth)
             assertEquals(settings.borderArgb, shape.borderArgb)
-            assertEquals(if (kind in setOf(ShapeKind.Line, ShapeKind.Arrow, ShapeKind.Curve, ShapeKind.L)) null
+            assertEquals(if (kind.isCurvePath || kind in setOf(ShapeKind.Line, ShapeKind.Arrow)) null
                 else settings.fillArgb, shape.fillArgb)
             assertEquals(shape, JsonDocumentCodec.decode(
                 JsonDocumentCodec.encode(placed.selectedPage!!.document)).outlines.last())
@@ -61,6 +76,225 @@ class WorkspaceStateTest {
         assertEquals(setOf(shape.id), styled.toggleObjectLock().selectedObjectIds)
         assertFalse(styled.selectPointer().shapeToolArmed)
         assertEquals(initial, initial.createShape(200f, 0f))
+    }
+
+    @Test
+    fun recognizedRectangleIsSelectedStyledAndUndoable() {
+        val initial = WorkspaceState.demo().selectInkTool(InkTool.Pen)
+        val bodyId = initial.bodyTextOutline!!.id
+        val ready = initial.focusBody().copy(selectedTextOutlineIds = setOf(bodyId))
+        val pen = InkPenSettings(sizeDp = 6f, colorArgb = 0x33123456.toInt(),
+            colorFollowsTheme = false, lineType = LineType.Dotted)
+        val candidate = ShapeCandidate(
+            kind = ShapeKind.Rectangle,
+            left = 100f, top = 200f, right = 300f, bottom = 320f,
+            startX = 100f, startY = 200f, endX = 300f, endY = 320f,
+            confidence = 0.92f,
+        )
+
+        val placed = ready.createRecognizedShape(candidate, pen)
+        val shapes = placed.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>()
+        assertEquals(ready.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().size + 1, shapes.size)
+        val shape = shapes.last()
+        assertEquals(ShapeKind.Rectangle, shape.kind)
+        assertEquals(4, shape.segments.size)
+        assertEquals(100f, shape.x); assertEquals(200f, shape.y)
+        assertEquals(200f, shape.width); assertEquals(120f, shape.height)
+        assertEquals(pen.normalized().colorArgb, shape.borderArgb)
+        assertEquals(false, shape.borderFollowsTheme)
+        assertEquals(6f, shape.borderWidth)
+        assertEquals(LineType.Dotted, shape.lineType)
+        assertEquals(null, shape.fillArgb)
+        assertEquals(setOf(shape.id), placed.selectedObjectIds)
+        assertEquals(emptySet<String>(), placed.selectedTextOutlineIds)
+        assertEquals(null, placed.focusedTextOutlineId)
+        assertEquals(ready.structuralUndo.size + 1, placed.structuralUndo.size)
+        assertEquals(ready.selectedPage!!.document, placed.undoStructure().selectedPage!!.document)
+    }
+
+    @Test
+    fun recognizedArrowKeepsTheStrokeDirectionInItsSegments() {
+        val initial = WorkspaceState.demo().selectInkTool(InkTool.Pen)
+        val candidate = ShapeCandidate(
+            kind = ShapeKind.Arrow,
+            left = 120f, top = 180f, right = 300f, bottom = 260f,
+            startX = 300f, startY = 260f, endX = 120f, endY = 180f,
+            confidence = 0.87f,
+        )
+
+        val placed = initial.createRecognizedShape(candidate, InkPenSettings())
+        val arrow = placed.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().last()
+        val shaft = arrow.segments.first()
+        assertEquals(ShapeKind.Arrow, arrow.kind)
+        assertEquals(candidate.startX, shaft.x1)
+        assertEquals(candidate.startY, shaft.y1)
+        assertEquals(candidate.endX, shaft.x2)
+        assertEquals(candidate.endY, shaft.y2)
+    }
+
+    @Test
+    fun recognizedCurveUsesTheMatchedOrientationAndRemainsSmooth() {
+        val initial = WorkspaceState.demo().selectInkTool(InkTool.Pen)
+        val vertices = listOf(100f to 200f, 200f to 300f, 300f to 200f)
+        val candidate = ShapeCandidate(ShapeKind.Curve, 100f, 200f, 300f, 300f,
+            100f, 200f, 300f, 200f, 0.9f, vertices)
+        val curve = initial.createRecognizedShape(candidate, InkPenSettings())
+            .selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().last()
+
+        assertEquals(2, curve.segments.size)
+        assertEquals(300f, curve.segments.first().y2)
+        assertTrue(curve.segments.all { it.cubic != null })
+    }
+
+    @Test
+    fun recognizedWaveKeepsItsDrawnFrequency() {
+        val initial = WorkspaceState.demo().selectInkTool(InkTool.Pen)
+        val candidate = ShapeCandidate(ShapeKind.Sine, 100f, 200f, 460f, 300f,
+            100f, 250f, 460f, 250f, 0.91f, waveFrequency = 3)
+
+        val shape = initial.createRecognizedShape(candidate, InkPenSettings())
+            .selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().last()
+
+        assertEquals(ShapeKind.Sine, shape.kind)
+        assertEquals(3, shape.waveFrequency)
+        assertEquals(12, shape.segments.size)
+    }
+
+    @Test
+    fun waveFrequencyAndEndHandlesEditTheSameShape() {
+        val created = WorkspaceState.demo()
+            .setShapeSettings(com.vivenotes.workspace.ShapeToolSettings(kind = ShapeKind.Sine))
+            .toggleShapeTool().createShape(120f, 240f, 420f, 320f)
+        val id = created.selectedObjectIds.single()
+
+        val doubled = created.setWaveFrequency(id, 2)
+        val wave = doubled.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().single()
+        assertEquals(2, wave.waveFrequency)
+        assertEquals(8, wave.segments.size)
+
+        val stretched = doubled.moveShapeEnd(id, true, 540f, 900f)
+        val changed = stretched.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().single()
+        assertEquals(2, changed.waveFrequency)
+        assertEquals(8, changed.segments.size)
+        assertTrue(changed.width > wave.width)
+        assertEquals(wave.y, changed.y, 0.01f)
+        assertEquals(wave.height, changed.height, 0.01f)
+    }
+
+    @Test
+    fun recognizedScaleneTriangleKeepsItsDrawnCorners() {
+        val initial = WorkspaceState.demo().selectInkTool(InkTool.Pen)
+        val corners = listOf(105f to 275f, 185f to 121f, 318f to 263f)
+        val candidate = ShapeCandidate(
+            kind = ShapeKind.Triangle,
+            left = 105f, top = 121f, right = 318f, bottom = 275f,
+            startX = 105f, startY = 275f, endX = 105f, endY = 275f,
+            confidence = 0.88f,
+            vertices = corners,
+        )
+
+        val placed = initial.createRecognizedShape(candidate, InkPenSettings())
+        val shape = placed.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().last()
+        assertEquals(ShapeKind.Triangle, shape.kind)
+        assertEquals(3, shape.segments.size)
+        corners.forEachIndexed { index, from ->
+            val to = corners[(index + 1) % corners.size]
+            val edge = shape.segments[index]
+            assertEquals(from.first, edge.x1)
+            assertEquals(from.second, edge.y1)
+            assertEquals(to.first, edge.x2)
+            assertEquals(to.second, edge.y2)
+        }
+        // The bounds must cover the drawn corners, not a symmetrical box template.
+        assertEquals(105f, shape.x)
+        assertEquals(121f, shape.y)
+        assertEquals(318f - 105f, shape.width)
+        assertEquals(275f - 121f, shape.height)
+        assertEquals(initial.structuralUndo.size + 1, placed.structuralUndo.size)
+        assertEquals(initial.selectedPage!!.document, placed.undoStructure().selectedPage!!.document)
+    }
+
+    @Test
+    fun changingAShapeStyleReseedsTheSelectedVariantInPlace() {
+        val first = shapeOutline("first", 100f, fillArgb = 0xFF112233.toInt())
+        val second = shapeOutline("second", 300f)
+        val base = WorkspaceState.demo().updatePage(WorkspaceState.demo().selectedPageId) {
+            it.copy(document = PageDoc(outlines = listOf(first, second)))
+        }.copy(selectedObjectIds = setOf("first"))
+
+        val changed = base.setSelectedShapeKind(ShapeKind.RoundedRectangle)
+        val outlines = changed.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>()
+
+        assertEquals(2, outlines.size)
+        assertEquals("first", outlines[0].id, "the shape is replaced, not duplicated")
+        assertEquals(ShapeKind.RoundedRectangle, outlines[0].kind)
+        assertEquals(first.x, outlines[0].x, 0.01f)
+        assertEquals(first.y, outlines[0].y, 0.01f)
+        assertEquals(first.width, outlines[0].width, 0.01f)
+        assertEquals(first.height, outlines[0].height, 0.01f)
+        assertEquals(first.borderArgb, outlines[0].borderArgb)
+        assertEquals(first.lineType, outlines[0].lineType)
+        assertEquals(first.fillArgb, outlines[0].fillArgb)
+        assertEquals(ShapeKind.Rectangle, outlines[1].kind, "an unselected shape keeps its variant")
+        assertEquals(base.structuralUndo.size + 1, changed.structuralUndo.size)
+        assertEquals(first, changed.undoStructure().selectedPage!!.document.outlines[0])
+    }
+
+    @Test
+    fun changingAShapeStyleCannotCrossRecognitionFamilies() {
+        val shape = shapeOutline("shape", 100f)
+        val base = WorkspaceState.demo().updatePage(WorkspaceState.demo().selectedPageId) {
+            it.copy(document = PageDoc(outlines = listOf(shape)))
+        }.copy(selectedObjectIds = setOf("shape"))
+
+        assertSame(base, base.setSelectedShapeKind(ShapeKind.Ellipse))
+    }
+
+    @Test
+    fun polygonStyleCannotChangeCornerCount() {
+        val initial = WorkspaceState.demo().toggleShapeTool()
+            .setShapeSettings(ShapeToolSettings(kind = ShapeKind.Triangle))
+            .createShape(200f, 300f, 400f, 430f)
+        assertSame(initial, initial.setSelectedShapeKind(ShapeKind.Pentagon))
+        assertSame(initial, initial.setSelectedShapeKind(ShapeKind.Hexagon))
+        val changed = initial.setSelectedShapeKind(ShapeKind.RightTriangle)
+        assertEquals(ShapeKind.RightTriangle, (changed.selectedPrimeObjects.single() as Outline.Shape).kind)
+    }
+
+    @Test
+    fun recognizedShapeAboveTheTitleFloorIsRefused() {
+        val initial = WorkspaceState.demo().selectInkTool(InkTool.Pen)
+        val floor = initial.selectedPage!!.document.style.titleFloor
+        val candidate = ShapeCandidate(
+            kind = ShapeKind.Rectangle,
+            left = 100f, top = floor - 1f, right = 300f, bottom = floor + 80f,
+            startX = 100f, startY = floor - 1f, endX = 300f, endY = floor + 80f,
+            confidence = 0.75f,
+        )
+
+        assertSame(initial, initial.createRecognizedShape(candidate, InkPenSettings()))
+    }
+
+    @Test
+    fun recognizedPreferencesKeepTheMainSwitchAndTheSelectedKinds() {
+        val initial = WorkspaceState.demo()
+        assertEquals(ShapeKind.onPage(PAGE_BASIC).toSet(), initial.recognitionSettings.enabledKinds)
+        assertTrue(ShapeKind.onPage(PAGE_SOLID).none { it in initial.recognitionSettings.enabledKinds })
+        assertTrue(initial.recognitionSettings.automatic)
+
+        val chosen = ShapeRecognitionSettings(automatic = false,
+            enabledKinds = setOf(ShapeKind.Line, ShapeKind.Arrow))
+        val changed = initial.setRecognitionSettings(chosen)
+
+        assertEquals(chosen, changed.recognitionSettings)
+        assertTrue(chosen.enabledKinds.contains(ShapeKind.Arrow))
+        assertFalse(chosen.allows(ShapeKind.Arrow), "the main switch gates every kind")
+        val armed = chosen.copy(automatic = true)
+        assertTrue(armed.allows(ShapeKind.Arrow))
+        assertFalse(armed.allows(ShapeKind.Rectangle))
+        assertEquals(setOf(ShapeKind.Rectangle), chosen.withKind(ShapeKind.Rectangle, true).enabledKinds -
+            setOf(ShapeKind.Line, ShapeKind.Arrow))
+        assertEquals(setOf(ShapeKind.Line), chosen.withKind(ShapeKind.Arrow, false).enabledKinds)
     }
 
     @Test
@@ -110,7 +344,7 @@ class WorkspaceStateTest {
     }
 
     @Test
-    fun lineEndsAndLArmsRemainEditableAfterPlacement() {
+    fun lineEndsRemainEditableAndClosedShapesHaveNoArmsAfterPlacement() {
         val line = WorkspaceState.demo().setShapeSettings(ShapeToolSettings(kind = ShapeKind.Arrow))
             .toggleShapeTool().createShape(200f, 300f, 350f, 350f)
         val arrow = line.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().last()
@@ -119,12 +353,15 @@ class WorkspaceStateTest {
         assertEquals(410f, moved.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>()
             .last().ends().last().x)
 
-        val ell = WorkspaceState.demo().setShapeSettings(ShapeToolSettings(kind = ShapeKind.L))
+        // The L shape is gone: a triangle's corners are resized, not pulled by an arm handle.
+        val triangleState = WorkspaceState.demo().setShapeSettings(ShapeToolSettings(kind = ShapeKind.Triangle))
             .toggleShapeTool().createShape(200f, 300f, 350f, 400f)
-        val lShape = ell.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().last()
-        val arm = lShape.arms().last()
-        val stretched = ell.moveShapeArm(lShape.id, arm, arm.along + arm.outward * 20f)
-        assertNotEquals(lShape.segments, stretched.selectedPage!!.document.outlines
+        val triangle = triangleState.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().last()
+        assertTrue(triangle.arms().isEmpty())
+        val untouched = triangleState.moveShapeArm(triangle.id,
+            com.vivenotes.model.ink.ShapeArm("", true, 0f, 0f,
+                com.vivenotes.model.ink.ShapeAxis.Horizontal, 1f), 20f)
+        assertEquals(triangle.segments, untouched.selectedPage!!.document.outlines
             .filterIsInstance<Outline.Shape>().last().segments)
     }
 
@@ -630,5 +867,112 @@ class WorkspaceStateTest {
         val edited = second.updateSelectedPage(body = "Replaced")
         assertEquals("Replaced", edited.selectedPage!!.body)
         assertEquals("other", edited.richText!!.text, "the focused box is not the body")
+    }
+
+    @Test
+    fun forcedShapeRecognitionReplacesSelectedInkInOneUndoStep() {
+        val (ready, selection, beforeInk) = forcedRecognitionState(setOf(ShapeKind.Rectangle))
+
+        val result = ready.forceShapeRecognition(selection)
+        assertNull(result.reason)
+        val placed = result.state
+        val shape = placed.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().single()
+        assertEquals(ShapeKind.Rectangle, shape.kind)
+        assertEquals(100f, shape.x, 0.01f)
+        assertEquals(120f, shape.y, 0.01f)
+        assertEquals(200f, shape.width, 0.01f)
+        assertEquals(160f, shape.height, 0.01f)
+        assertEquals(0xff336699.toInt(), shape.borderArgb, "the shape keeps the ink's colour")
+        assertEquals(false, shape.borderFollowsTheme)
+        assertEquals(4f, shape.borderWidth, "the shape keeps the stroke's width")
+        assertEquals(emptyList<VisibleInkStroke>(), placed.selectedPage!!.ink!!.strokes)
+        assertEquals(null, placed.selectedInk)
+        assertEquals(setOf(shape.id), placed.selectedObjectIds)
+        assertEquals(ready.structuralUndo.size + 1, placed.structuralUndo.size)
+        val undone = placed.undoStructure()
+        assertEquals(beforeInk, undone.selectedPage!!.ink)
+        assertEquals(ready.selectedPage!!.document, undone.selectedPage!!.document)
+    }
+
+    @Test
+    fun forcedShapeRecognitionIgnoresDisabledKindsAndTheAutomaticSwitch() {
+        val (ready, selection, _) = forcedRecognitionState(emptySet())
+
+        val result = ready.forceShapeRecognition(selection)
+        assertNull(result.reason)
+        val placed = result.state
+        assertEquals(ShapeKind.Rectangle,
+            placed.selectedPage!!.document.outlines.filterIsInstance<Outline.Shape>().single().kind)
+    }
+
+    @Test
+    fun forcedShapeRecognitionLeavesUnreadableInkAlone() {
+        val scribble = floatArrayOf(100f, 100f, 300f, 260f, 100f, 260f, 300f, 100f, 200f, 180f)
+        val (ready, selection, _) = forcedRecognitionState(ShapeKind.entries.toSet(), scribble)
+
+        val result = ready.forceShapeRecognition(selection)
+        assertEquals(Strings.shape_recognition_failed_not_recognized, result.reason)
+        assertSame(ready, result.state)
+    }
+
+    private class HeldRecognition(
+        override val page: InkPage,
+        override val targetIds: Set<String>,
+        private val points: FloatArray,
+        private val deletion: InkSelectionChange,
+    ) : InkSelection {
+        override val bounds = InkSelectionBounds(100f, 120f, 300f, 280f)
+        override fun recognitionPoints(): FloatArray = points
+        override fun move(dx: Float, dy: Float): InkSelectionChange? = null
+        override fun delete(): InkSelectionChange = deletion
+    }
+
+    private fun forcedRecognitionState(
+        enabledKinds: Set<ShapeKind>,
+        points: FloatArray = rectanglePoints(100f, 120f, 300f, 280f),
+    ): Triple<WorkspaceState, HeldRecognition, InkPage> {
+        val samples = points.asList().chunked(2).map { (x, y) -> InkSample(x, y) }
+        val base = WorkspaceState.demo()
+        val ink = InkPage(base.selectedPageId,
+            listOf(VisibleInkStroke("ink", "marker", 1, 4f, 0xff336699.toInt(), false, samples)))
+        val deletion = InkSelectionChange(ink, ink.copy(strokes = emptyList()),
+            listOf(InkEdit.EraseStrokes(setOf("ink"))),
+            listOf(InkEdit.RestoreStrokes(setOf("ink"), ink)))
+        val selection = HeldRecognition(ink, setOf("ink"), points, deletion)
+        val ready = base.updatePage(base.selectedPageId) { page ->
+            page.copy(document = PageDoc(outlines = emptyList()), ink = ink)
+        }.copy(selectedInk = selection).setRecognitionSettings(
+            ShapeRecognitionSettings(automatic = false, enabledKinds = enabledKinds))
+        return Triple(ready, selection, ink)
+    }
+
+    private fun shapeOutline(
+        id: String,
+        x: Float,
+        kind: ShapeKind = ShapeKind.Rectangle,
+        fillArgb: Int? = null,
+    ): Outline.Shape {
+        var segment = 0
+        return Outline.Shape(
+            id = id, kind = kind,
+            segments = seedSegments(kind, x, 200f, x + 120f, 280f) { "seg-${id}-${segment++}" },
+            borderArgb = 0xFF334455.toInt(), borderWidth = 3f,
+            lineType = LineType.Dashed, fillArgb = fillArgb,
+        ).withRecomputedBounds()
+    }
+
+    private fun rectanglePoints(left: Float, top: Float, right: Float, bottom: Float): FloatArray {
+        val corners = listOf(left to top, right to top, right to bottom, left to bottom, left to top)
+        val points = ArrayList<Float>()
+        for (index in 0 until corners.size - 1) {
+            val (fromX, fromY) = corners[index]
+            val (toX, toY) = corners[index + 1]
+            repeat(24) { step ->
+                val t = step / 23f
+                points += fromX + (toX - fromX) * t
+                points += fromY + (toY - fromY) * t
+            }
+        }
+        return points.toFloatArray()
     }
 }

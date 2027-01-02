@@ -25,6 +25,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.onRoot
@@ -76,6 +77,7 @@ import com.vivenotes.model.ink.LineType
 import com.vivenotes.model.ink.ends
 import com.vivenotes.richtext.TextSelection
 import com.vivenotes.workspace.RibbonTab
+import com.vivenotes.workspace.InputSettings
 import com.vivenotes.workspace.WorkspaceState
 import com.vivenotes.workspace.focusBody
 import kotlin.test.Test
@@ -828,6 +830,22 @@ class WorkspaceScreenTest {
         }
 
     @Test
+    fun fingerCanUseSelectedObjectToolbarWhileLassoIsArmed() =
+        runDesktopComposeUiTest(width = 1400, height = 900) {
+            val base = WorkspaceState.demo().copy(activeTab = RibbonTab.Draw)
+            val id = base.selectedPageId
+            val shape = Outline.Shape(id = "lasso-toolbar-shape", x = 300f, y = 350f)
+            val initial = base.updatePage(id) { page ->
+                page.copy(document = page.document.copy(outlines = page.document.outlines + shape))
+            }.toggleObjectLasso().selectObject(shape.id)
+            var observed = initial
+            setWorkspace(initial = initial, inputSettings = InputSettings(drawWithFinger = true)) { observed = it }
+
+            onNodeWithTag(WorkspaceTestTags.ObjectCopy).performTouchInput { click() }
+            runOnIdle { assertEquals(listOf(shape.id), observed.canvasClipboard.objects.map { it.id }) }
+        }
+
+    @Test
     fun mouseLassoSelectsAndCanDeleteWrittenTextBoxes() =
         runDesktopComposeUiTest(width = 1400, height = 900) {
             val first = WorkspaceState.demo().toggleTextTool().createTextBox(300f, 350f)
@@ -1567,6 +1585,7 @@ class WorkspaceScreenTest {
         initial: WorkspaceState = WorkspaceState.demo(),
         clipboard: TextClipboard? = null,
         accountHost: AccountHost? = null,
+        inputSettings: InputSettings = InputSettings(),
         onStateChange: (WorkspaceState) -> Unit = {},
     ) {
         setContent {
@@ -1574,11 +1593,11 @@ class WorkspaceScreenTest {
             ViveNotesTheme(darkTheme = true) {
                 if (clipboard == null) {
                     WorkspaceScreen(state = state, onStateChange = { state = it(state); onStateChange(state) },
-                        accountHost = accountHost)
+                        accountHost = accountHost, inputSettings = inputSettings)
                 } else {
                     CompositionLocalProvider(LocalTextClipboard provides clipboard) {
                         WorkspaceScreen(state = state, onStateChange = { state = it(state); onStateChange(state) },
-                            accountHost = accountHost)
+                            accountHost = accountHost, inputSettings = inputSettings)
                     }
                 }
             }
